@@ -1,3 +1,9 @@
+## [1.7.0](https://github.com/MaybeItsSoftware/intention/compare/v1.6.1...v1.7.0) (2026-11-28)
+
+### Features
+
+* **server:** count promo-code credit separately from sales in operator stats ([d54f606](https://github.com/MaybeItsSoftware/intention/commit/d54f606b2ea075cd964e3a54f0199ea338325a70))
+
 ## [1.6.1](https://github.com/MaybeItsSoftware/intention/compare/v1.6.0...v1.6.1) (2026-11-28)
 
 ### Bug Fixes
