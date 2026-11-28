@@ -60,6 +60,9 @@ const AUDIT = () => {
   const bad = [];
   for (const el of document.querySelectorAll('body *')) {
     if (el.closest('[hidden]') || el.hidden) continue;
+    // WCAG 1.4.3 exempts inactive controls: a disabled button is meant to read
+    // as dimmed (e.g. a stepper's "+" at its maximum).
+    if (el.closest(':disabled, [aria-disabled="true"]')) continue;
     const cs = getComputedStyle(el);
     if (cs.display === 'none' || cs.visibility === 'hidden' || cs.opacity === '0') continue;
     const rect = el.getBoundingClientRect();

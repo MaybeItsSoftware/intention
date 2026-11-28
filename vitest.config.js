@@ -19,6 +19,9 @@ import { defineConfig } from 'vitest/config';
 export default defineConfig({
   test: {
     setupFiles: ['tests/setup-clock.js'],
+    // Agent worktrees under .claude/ hold whole copies of the repo, often
+    // mid-edit; their tests are not this checkout's.
+    exclude: ['**/node_modules/**', '**/.claude/**'],
     coverage: {
       provider: 'v8',
       reporter: ['text', 'html'],
