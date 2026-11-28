@@ -1365,6 +1365,33 @@ function pruneStaleTranscripts(histories) {
   }
 }
 
+// The transcripts still on this device, for the user to read back. Only the
+// per-(site, day) ones: the context and settings-gate conversations are
+// deleted as their modals close, so there is nothing durable there to show.
+// Reads what is already stored and keeps nothing new — a day's transcript is
+// still gone after the first chat of the next day (pruneStaleTranscripts).
+// Synthetic turns are filtered exactly as getHistory filters them. Newest day
+// first, then by site, so the list reads the same on every open.
+async function listChatLogs() {
+  const { chatHistories = {}, appLabels = {} } = await getStorage(['chatHistories', 'appLabels']);
+  const logs = [];
+  for (const [key, history] of Object.entries(chatHistories)) {
+    const match = TRANSCRIPT_KEY.exec(key);
+    if (!match || !Array.isArray(history)) continue;
+    const turns = history
+      .filter(t => t && (t.role === 'user' || t.role === 'assistant') &&
+        typeof t.content === 'string' && !isSyntheticUserTurn(t.content))
+      .map(t => ({ role: t.role, content: t.content }));
+    if (!turns.length) continue;
+    const domain = match[1];
+    logs.push({ domain, date: match[2], label: appLabels[domain] || '', turns });
+  }
+  logs.sort((a, b) => (a.date === b.date
+    ? a.domain.localeCompare(b.domain)
+    : (a.date < b.date ? 1 : -1)));
+  return { logs };
+}
+
 function pageContextMatchesDomain(pageCtx, domain) {
   const url = pageCtx && typeof pageCtx.url === 'string' ? pageCtx.url : '';
   if (!url || !domain) return false;
@@ -1508,6 +1535,13 @@ async function handleMessage(message, sender) {
         .map(t => ({ role: t.role, content: t.content }));
       return { turns };
     }
+    case 'listChatLogs':
+      // Every site's transcript at once — the settings page's read-only
+      // "Conversations" card. Strictly wider than getHistory, so a content
+      // script gets nothing at all; our own pages and the native hosts (which
+      // carry the settings page on Android and iOS) get the lot.
+      if (senderTrust(sender) === 'content') return { logs: [] };
+      return listChatLogs();
     case 'endSession':
       // A hostile page must not inflate another site's walk-away streak — the
       // prompt trusts that number as evidence. Content senders may only end

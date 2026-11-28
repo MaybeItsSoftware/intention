@@ -455,6 +455,11 @@ function setSettingsSection(name) {
   activeSettingsSection = section;
   try { localStorage.setItem('activeSettingsSection', section); } catch (e) {}
   applySettingsSection();
+  // A conversation may have happened since the page loaded; re-read on the
+  // way in rather than keep a storage listener for a read-only card.
+  if (section === 'coach') {
+    renderChatLogs().catch((e) => console.warn('Intention: could not read conversations', e));
+  }
 }
 
 function applySettingsSection() {
@@ -678,6 +683,50 @@ async function renderCoachObservations() {
   }
 }
 
+// The "Conversations" card: the day's per-site transcripts, read back. The
+// background owns the filtering (synthetic turns out, content senders
+// refused); this only lays it out. Each site is a closed <details> so a long
+// day doesn't push the rest of the Coach section off the page.
+async function renderChatLogs() {
+  const list = document.getElementById('chat-logs-list');
+  if (!list) return;
+  const res = await sendBg({ action: 'listChatLogs' });
+  const logs = Array.isArray(res?.logs) ? res.logs : [];
+  list.textContent = '';
+  if (!logs.length) {
+    const li = document.createElement('li');
+    li.className = 'muted chat-logs-empty';
+    li.textContent = 'No conversations today.';
+    list.appendChild(li);
+    return;
+  }
+  for (const log of logs) {
+    const li = document.createElement('li');
+    const details = document.createElement('details');
+    details.className = 'chat-log';
+    const summary = document.createElement('summary');
+    const name = document.createElement('span');
+    name.className = 'chat-log-name';
+    name.textContent = log.label || log.domain;
+    const meta = document.createElement('span');
+    meta.className = 'micro-label';
+    const count = log.turns.length;
+    meta.textContent = `${formatLogDate(log.date)} · ${count} message${count === 1 ? '' : 's'}`;
+    summary.append(name, meta);
+    const messages = document.createElement('div');
+    messages.className = 'chat-log-messages';
+    for (const turn of log.turns) {
+      const msg = document.createElement('div');
+      msg.className = `int-msg int-msg-${turn.role === 'user' ? 'user' : 'assistant'}`;
+      // Model-authored (and user-typed) text: textContent only.
+      msg.textContent = turn.content;
+      messages.appendChild(msg);
+    }
+    details.append(summary, messages);
+    li.appendChild(details);
+    list.appendChild(li);
+  }
+}
 
 // default hard/pass behavior + pass length. The per-row Coach/Simple toggle
 // (buildRowModeToggle) lets individual sites/apps override this global default
@@ -714,6 +763,7 @@ async function showSettingsView(state) {
 
   renderContextCard(state.userContext);
   await renderCoachObservations();
+  renderChatLogs().catch((e) => console.warn('Intention: could not read conversations', e));
 
   bindOnce('clear-observations-btn', 'click', async () => {
     await new Promise(resolve => chrome.storage.local.set({ coachObservations: [] }, resolve));

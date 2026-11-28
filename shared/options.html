@@ -318,6 +318,17 @@
               <div id="observations-status" class="status"></div>
             </section>
 
+            <!-- Read-only. Shows the per-site transcripts background.js already
+                 keeps on this device (chatHistories); nothing new is stored. -->
+            <section class="card" id="chat-logs-card" data-section="coach">
+              <div class="card-head">
+                <h2>Conversations</h2>
+                <span class="micro-label">On this device · today</span>
+              </div>
+              <p class="subtitle">What you and your coach said at each blocked site today. These stay on this device and are cleared after the day ends.</p>
+              <ul id="chat-logs-list" class="chat-logs-list"></ul>
+            </section>
+
             <div id="settings-tabs" class="settings-tabs" data-section="intentions" hidden>
               <button type="button" id="tab-apps-btn" class="tab-btn" data-tab="apps">Apps</button>
               <button type="button" id="tab-websites-btn" class="tab-btn" data-tab="websites">Websites</button>

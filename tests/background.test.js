@@ -2853,6 +2853,68 @@ describe('getHistory', () => {
   });
 });
 
+// The settings page's read-only "Conversations" card. It reads every site's
+// transcript at once, so it is closed to content scripts entirely.
+describe('listChatLogs', () => {
+  const seed = () => ({
+    ...CONFIGURED,
+    appLabels: { 'com.instagram.android': 'Instagram' },
+    chatHistories: {
+      context: [{ role: 'user', content: 'about me' }],
+      'settings_gate:loosen:x.com': [{ role: 'user', content: 'let me in' }],
+      'site:youtube.com:2026-01-01': [{ role: 'assistant', content: 'old day' }],
+      [transcript('youtube.com')]: [
+        { role: 'user', content: '(user just opened the conversation)' },
+        { role: 'assistant', content: 'why youtube?' },
+        { role: 'user', content: 'a tutorial' }
+      ],
+      [transcript('com.instagram.android')]: [
+        { role: 'assistant', content: 'hi' }
+      ],
+      // Nothing but machinery: not a conversation worth listing.
+      [transcript('reddit.com')]: [
+        { role: 'user', content: '(user just opened the conversation)' }
+      ]
+    }
+  });
+
+  it('lists site transcripts newest day first, synthetic turns filtered', async () => {
+    const { ctx } = loadBackground({ seed: seed() });
+    const res = await ctx.handleMessage({ action: 'listChatLogs' }, EXT_PAGE);
+    expect(res.logs.map(l => `${l.domain}@${l.date}`)).toEqual([
+      `com.instagram.android@${today()}`,
+      `youtube.com@${today()}`,
+      'youtube.com@2026-01-01'
+    ]);
+    expect(res.logs[0].label).toBe('Instagram');
+    expect(res.logs[1].turns).toEqual([
+      { role: 'assistant', content: 'why youtube?' },
+      { role: 'user', content: 'a tutorial' }
+    ]);
+    const all = JSON.stringify(res.logs);
+    expect(all).not.toContain('about me');
+    expect(all).not.toContain('let me in');
+  });
+
+  it('serves the native hosts, which carry the settings page on mobile', async () => {
+    const { ctx } = loadBackground({ seed: seed() });
+    const res = await ctx.handleMessage({ action: 'listChatLogs' }, NATIVE);
+    expect(res.logs.length).toBe(3);
+  });
+
+  it('gives a content script nothing, even on a site with a transcript', async () => {
+    const { ctx } = loadBackground({ seed: seed() });
+    const res = await ctx.handleMessage({ action: 'listChatLogs' }, tab(3, 'www.youtube.com'));
+    expect(res.logs).toEqual([]);
+  });
+
+  it('is empty with no history at all', async () => {
+    const { ctx } = loadBackground({ seed: CONFIGURED });
+    const res = await ctx.handleMessage({ action: 'listChatLogs' }, EXT_PAGE);
+    expect(res.logs).toEqual([]);
+  });
+});
+
 describe('walking away from the gate', () => {
   it('counts the walk-away and leaves tab closing to the client', async () => {
     const { ctx, chrome } = loadBackground({ seed: CONFIGURED });
