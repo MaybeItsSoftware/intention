@@ -1,5 +1,5 @@
 import { readFileSync } from 'node:fs';
-import { config, microsToCredits } from './config.js';
+import { config, microsToCredits, findTopUp } from './config.js';
 
 // GET /v1/admin/stats: aggregate counts for the operator dashboard, which
 // polls every app's backend with one generic envelope. Counts only — no
@@ -96,8 +96,24 @@ function emptyAggregate() {
     sandboxPurchases30d: 0,
     refunds30d: 0,
     creditedMicros30d: 0,
-    promos: { d30: 0, all: 0, micros30d: 0, microsAll: 0 }
+    promos: { d30: 0, all: 0, micros30d: 0, microsAll: 0 },
+    // Money on paid, unrefunded sales, in GBP. `sales` is the tier's ex-VAT
+    // price (the store adds VAT on top: a £1 tier sells for £1.19 in the UK),
+    // `fees` the store's commission on it, `credit` what the buyer got.
+    money: {
+      d30: { sales: 0, fees: 0, credit: 0 },
+      all: { sales: 0, fees: 0, credit: 0 }
+    }
   };
+}
+
+function addSale(bucket, platform, rec) {
+  const tier = findTopUp(platform, rec.productId);
+  if (!tier) return;
+  const rate = config.storeCommission[platform] ?? 0.15;
+  bucket.sales += tier.priceGbp;
+  bucket.fees += tier.priceGbp * rate;
+  bucket.credit += (Number(rec.creditMicros) || 0) / 1_000_000;
 }
 
 // Whether a credit record came from a redeemed promo code rather than a sale.
@@ -157,6 +173,10 @@ function aggregate(backing, now) {
         continue;
       }
       counts.all += 1;
+      if (!rec.refundedAt && !rec.refunded) {
+        addSale(agg.money.all, platform, rec);
+        if (recent30) addSale(agg.money.d30, platform, rec);
+      }
       if (recent30) {
         counts.d30 += 1;
         agg.creditedMicros30d += Number(rec.creditMicros) || 0;
@@ -206,6 +226,25 @@ function serverVersion() {
 
 const metric = (key, label, value, unit = null, window = null) => ({ key, label, value, unit, window });
 const round2 = (n) => Math.round(n * 100) / 100;
+
+// Where the money from paid sales goes, in the order it flows: the ex-VAT
+// sale, the store's cut, the payout that reaches the developer, the credit
+// handed to buyers, what that credit costs at OpenAI once used (usage is
+// charged at cost × marginMultiplier, so credit buys cost / multiplier), and
+// what is left once it all is.
+function moneyMetrics(m, window) {
+  const suffix = window === 'all time' ? '_total' : `_${window}`;
+  const payout = m.sales - m.fees;
+  const llmCost = m.credit / config.llm.marginMultiplier;
+  return [
+    metric(`sales_ex_vat_gbp${suffix}`, 'Sales (ex VAT)', round2(m.sales), 'GBP', window),
+    metric(`store_fees_gbp${suffix}`, 'Store fees', round2(m.fees), 'GBP', window),
+    metric(`payout_gbp${suffix}`, 'Your payout', round2(payout), 'GBP', window),
+    metric(`credit_issued_gbp${suffix}`, 'Credit given to buyers', round2(m.credit), 'GBP', window),
+    metric(`llm_cost_if_used_gbp${suffix}`, 'OpenAI cost if all used', round2(llmCost), 'GBP', window),
+    metric(`margin_gbp${suffix}`, 'Your margin (if all used)', round2(payout - llmCost), 'GBP', window)
+  ];
+}
 
 export function configAlerts() {
   const alerts = [];
@@ -267,11 +306,14 @@ export function buildStats({ backing, usage = chatUsage, storeHealthy, now = Dat
       metric('purchases_apple_30d', 'Apple purchases', agg.purchases.apple.d30, null, '30d'),
       metric('purchases_google_30d', 'Google purchases', agg.purchases.google.d30, null, '30d'),
       metric('purchases_total', 'Paid purchases', agg.purchases.apple.all + agg.purchases.google.all),
-      metric('credit_sold_gbp_30d', 'Credit sold (net)', round2(agg.creditedMicros30d / 1_000_000), 'GBP', '30d'),
+      ...moneyMetrics(agg.money.d30, '30d'),
+      ...moneyMetrics(agg.money.all, 'all time'),
+      metric('openai_exposure_gbp', 'OpenAI cost if all outstanding credit is used',
+        round2(agg.balanceMicros / 1_000_000 / config.llm.marginMultiplier), 'GBP'),
       metric('promo_redemptions_30d', 'Promo codes redeemed', agg.promos.d30, null, '30d'),
       metric('promo_credit_gbp_30d', 'Promo credit given', round2(agg.promos.micros30d / 1_000_000), 'GBP', '30d'),
-      metric('promo_redemptions_total', 'Promo codes redeemed', agg.promos.all),
-      metric('promo_credit_gbp_total', 'Promo credit given', round2(agg.promos.microsAll / 1_000_000), 'GBP'),
+      metric('promo_redemptions_total', 'Promo codes redeemed', agg.promos.all, null, 'all time'),
+      metric('promo_credit_gbp_total', 'Promo credit given', round2(agg.promos.microsAll / 1_000_000), 'GBP', 'all time'),
       metric('sandbox_purchases_30d', 'Sandbox purchases', agg.sandboxPurchases30d, null, '30d'),
       metric('refunds_30d', 'Refunds', agg.refunds30d, null, '30d'),
       metric('revoked_accounts_total', 'Accounts with revoked tokens', agg.revokedSubjects)

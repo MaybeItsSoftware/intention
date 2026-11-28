@@ -783,6 +783,15 @@ describe('GET /v1/admin/stats', () => {
     expect(m.purchases_apple_30d.value).toBe(1);
     expect(m.purchases_total.value).toBe(2);
     expect(m.revoked_accounts_total.value).toBe(1);
+    // Two £1-tier sales (one per store) at the default 15% commissions.
+    expect(m.sales_ex_vat_gbp_30d).toMatchObject({ value: 2, unit: 'GBP', window: '30d' });
+    expect(m.store_fees_gbp_30d.value).toBe(0.3);
+    expect(m.payout_gbp_30d.value).toBe(1.7);
+    expect(m.credit_issued_gbp_30d.value).toBe(1.36);
+    expect(m.llm_cost_if_used_gbp_30d.value).toBe(1.18);
+    expect(m.margin_gbp_30d.value).toBe(0.52);
+    expect(m.payout_gbp_total.value).toBe(1.7);
+    expect(m.openai_exposure_gbp.value).toBeGreaterThan(0);
     expect(m.credit_liability_gbp.unit).toBe('GBP');
     expect(m.credit_liability_gbp.value).toBeGreaterThan(0);
     expect(m.chat_requests_24h.value).toBe(1);
@@ -814,7 +823,8 @@ describe('GET /v1/admin/stats', () => {
     expect(m.promo_credit_gbp_30d.value).toBeGreaterThan(0);
     expect(m.purchases_google_30d.value).toBe(0);
     expect(m.purchases_total.value).toBe(0);
-    expect(m.credit_sold_gbp_30d.value).toBe(0);
+    expect(m.sales_ex_vat_gbp_30d.value).toBe(0);
+    expect(m.credit_issued_gbp_total.value).toBe(0);
   });
 
   it('upgrades the legacy guess: an old Google record without a GPA order id was a promo', () => {
