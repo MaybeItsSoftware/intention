@@ -1,3 +1,15 @@
+## [1.5.0](https://github.com/MaybeItsSoftware/intention/compare/v1.4.0...v1.5.0) (2026-11-28)
+
+### Features
+
+* **coach:** let users read back today's coach conversations ([5f77e27](https://github.com/MaybeItsSoftware/intention/commit/5f77e27c07cfe1673d0db707fd41fd536c660172))
+* **gate:** choose a shorter length for a fixed-length open ([51c626a](https://github.com/MaybeItsSoftware/intention/commit/51c626afa6207294d2acf184e76a04bd24b85bcb))
+* **server:** read-only admin stats endpoint for the operator dashboard ([6a1eb12](https://github.com/MaybeItsSoftware/intention/commit/6a1eb123cd1da362612acf17da474356bd712d76))
+
+### Bug Fixes
+
+* **options:** line Reddit's add buttons up with every other site's ([d20adba](https://github.com/MaybeItsSoftware/intention/commit/d20adbaf5984e63c9e226b34bf141fc69c5d5a78))
+
 ## [1.4.0](https://github.com/MaybeItsSoftware/intention/compare/v1.3.4...v1.4.0) (2026-11-22)
 
 ### Features
