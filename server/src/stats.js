@@ -95,8 +95,21 @@ function emptyAggregate() {
     },
     sandboxPurchases30d: 0,
     refunds30d: 0,
-    creditedMicros30d: 0
+    creditedMicros30d: 0,
+    promos: { d30: 0, all: 0, micros30d: 0, microsAll: 0 }
   };
+}
+
+// Whether a credit record came from a redeemed promo code rather than a sale.
+// Records written since the flag was added carry `promo: true`. Older Google
+// ones are still recognisable: every Play sale has a "GPA." order id, and a
+// promo-code redemption has none, so its credit id fell back to the purchase
+// token. Older Apple promo records left no trace and count as sales.
+export function isPromoRecord(platform, rec) {
+  if (typeof rec.promo === 'boolean') return rec.promo;
+  if (platform !== 'google') return false;
+  const id = String(rec.creditId || '');
+  return id !== '' && !id.startsWith('GPA.');
 }
 
 // One pass over the live entries. Returns null for a backing that cannot be
@@ -131,6 +144,16 @@ function aggregate(backing, now) {
       if (rec.refundedAt && now - rec.refundedAt <= 30 * DAY_MS) agg.refunds30d += 1;
       if (rec.environment === 'sandbox') {
         if (recent30) agg.sandboxPurchases30d += 1;
+        continue;
+      }
+      if (isPromoRecord(platform, rec)) {
+        const micros = Number(rec.creditMicros) || 0;
+        agg.promos.all += 1;
+        agg.promos.microsAll += micros;
+        if (recent30) {
+          agg.promos.d30 += 1;
+          agg.promos.micros30d += micros;
+        }
         continue;
       }
       counts.all += 1;
@@ -243,8 +266,12 @@ export function buildStats({ backing, usage = chatUsage, storeHealthy, now = Dat
       metric('purchases_google_24h', 'Google purchases', agg.purchases.google.d1, null, '24h'),
       metric('purchases_apple_30d', 'Apple purchases', agg.purchases.apple.d30, null, '30d'),
       metric('purchases_google_30d', 'Google purchases', agg.purchases.google.d30, null, '30d'),
-      metric('purchases_total', 'Purchases', agg.purchases.apple.all + agg.purchases.google.all),
+      metric('purchases_total', 'Paid purchases', agg.purchases.apple.all + agg.purchases.google.all),
       metric('credit_sold_gbp_30d', 'Credit sold (net)', round2(agg.creditedMicros30d / 1_000_000), 'GBP', '30d'),
+      metric('promo_redemptions_30d', 'Promo codes redeemed', agg.promos.d30, null, '30d'),
+      metric('promo_credit_gbp_30d', 'Promo credit given', round2(agg.promos.micros30d / 1_000_000), 'GBP', '30d'),
+      metric('promo_redemptions_total', 'Promo codes redeemed', agg.promos.all),
+      metric('promo_credit_gbp_total', 'Promo credit given', round2(agg.promos.microsAll / 1_000_000), 'GBP'),
       metric('sandbox_purchases_30d', 'Sandbox purchases', agg.sandboxPurchases30d, null, '30d'),
       metric('refunds_30d', 'Refunds', agg.refunds30d, null, '30d'),
       metric('revoked_accounts_total', 'Accounts with revoked tokens', agg.revokedSubjects)

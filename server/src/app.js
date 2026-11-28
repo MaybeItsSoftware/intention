@@ -372,7 +372,10 @@ async function creditTopUp(platform, subject, result, backing, deps = {}) {
       // Kept on the record so a refund clawback deducts what was actually
       // credited, and so a capped purchase is legible in an audit rather than
       // looking like a pricing bug.
-      ...(sandbox ? { environment: 'sandbox', faceMicros } : {})
+      ...(sandbox ? { environment: 'sandbox', faceMicros } : {}),
+      // Whether this was a redeemed promo code rather than a sale, so the
+      // operator stats can count it as credit given away, not credit sold.
+      promo: Boolean(result.isPromo)
     };
     // One batch: the idempotency marker and the credit land on disk together
     // or not at all. Written separately, a failed flush after the marker used

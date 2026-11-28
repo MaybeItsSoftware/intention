@@ -33,7 +33,7 @@ const {
 } = await import('../server/src/apple.js');
 const { verifyGooglePurchase } = await import('../server/src/google.js');
 const { callCoachLLM, UpstreamError } = await import('../server/src/llm.js');
-const { ChatUsage } = await import('../server/src/stats.js');
+const { ChatUsage, isPromoRecord } = await import('../server/src/stats.js');
 const { Reservations } = await import('../server/src/reservations.js');
 const { RateLimiter } = await import('../server/src/ratelimit.js');
 const { MemoryReportStore, FileReportStore } = await import('../server/src/reports.js');
@@ -794,6 +794,35 @@ describe('GET /v1/admin/stats', () => {
     for (const secret of [subjectFor('apple', 'acct-apple-1'), 'txn-1', 'ptoken-1', 'order-1', verified.body.token]) {
       expect(text).not.toContain(secret);
     }
+  });
+
+  it('counts promo-code credit as given away, not sold', async () => {
+    const d = deps({
+      verifyGoogle: async () => ({
+        productId: 'intention_coach_credit_1', creditId: 'ptoken-promo', purchaseToken: 'ptoken-promo',
+        obfuscatedExternalAccountId: '', isPromo: true
+      })
+    });
+    const redeemed = await post('/v1/entitlement/verify',
+      { platform: 'google', receipt: { purchaseToken: 'ptoken-promo' }, accountToken: '11111111-2222-4333-8444-555555555555' }, {}, d);
+    expect(redeemed.status).toBe(200);
+    expect(getCreditRecord('google', 'ptoken-promo', d.store).promo).toBe(true);
+
+    const m = byKey((await get(admin, d)).body);
+    expect(m.promo_redemptions_30d.value).toBe(1);
+    expect(m.promo_redemptions_total.value).toBe(1);
+    expect(m.promo_credit_gbp_30d.value).toBeGreaterThan(0);
+    expect(m.purchases_google_30d.value).toBe(0);
+    expect(m.purchases_total.value).toBe(0);
+    expect(m.credit_sold_gbp_30d.value).toBe(0);
+  });
+
+  it('upgrades the legacy guess: an old Google record without a GPA order id was a promo', () => {
+    expect(isPromoRecord('google', { creditId: 'GPA.3312-1111-2222-33333' })).toBe(false);
+    expect(isPromoRecord('google', { creditId: 'mmhgpldkk...token' })).toBe(true);
+    expect(isPromoRecord('google', { creditId: 'order-1', promo: false })).toBe(false);
+    expect(isPromoRecord('apple', { creditId: '2000000123' })).toBe(false);
+    expect(isPromoRecord('apple', { creditId: '2000000123', promo: true })).toBe(true);
   });
 
   it('counts upstream LLM failures and warns when they dominate', async () => {
