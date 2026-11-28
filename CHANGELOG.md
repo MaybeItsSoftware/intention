@@ -1,3 +1,9 @@
+## [1.6.1](https://github.com/MaybeItsSoftware/intention/compare/v1.6.0...v1.6.1) (2026-11-28)
+
+### Bug Fixes
+
+* **privacy:** delete the coach's notes with my coaching data ([5523705](https://github.com/MaybeItsSoftware/intention/commit/55237057684cd0c3226379f2e895d2a886488290))
+
 ## [1.6.0](https://github.com/MaybeItsSoftware/intention/compare/v1.5.0...v1.6.0) (2026-11-28)
 
 ### Features
