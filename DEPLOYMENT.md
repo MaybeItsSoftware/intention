@@ -27,7 +27,7 @@ Do these once, before the first submission of each platform.
    - Tags the commit and creates a GitHub Release with build zips and `CHANGELOG.md`.
 4. **Publishing to Stores**: Successful completion of the `Automated Release` workflow triggers the store publishing workflows via `workflow_run` (pushing a tag by hand does **not** trigger them):
    - **`publish-chrome.yml`** — uploads a draft build to the Chrome Web Store, *if* the secrets below are configured. This only primes the new version in the dashboard; it does **not** submit it for review — do that manually in the Developer Dashboard when ready.
-   - **`publish-firefox.yml`** — submits to AMO, *if* configured.
+   - **`publish-firefox.yml`** — **held**: posts a notice instead of publishing. Run it by hand with the tag to make the release public on AMO once it has passed internal testing.
    - **`publish-android.yml`** — publishes a Google Play internal release, *if* configured.
    - **`publish-apple.yml`** — uploads signed iOS + macOS builds to App Store Connect, *if* configured. Like Chrome, this only primes the build — it does not attach it to a version or submit for review; do that manually when ready.
    
@@ -202,7 +202,7 @@ In Play Console, select Intention → **Monetise with Play → Promo codes → C
 | `ci.yml` | push/PR to `main` | ESLint, unit tests with coverage, manifest/version validation, JS syntax, `web-ext lint`, platform-file and cross-platform sync checks, Chromium smoke tests, Android unit tests + debug and release (R8) builds, Apple macOS + iOS compiles |
 | `auto-release.yml` | `CI` passing on a push to `main` (or manual, which requires a passing CI run for `main`'s current commit) | Calculates next version, bumps versions, zips Chrome + Firefox, tags the commit, and creates a GitHub Release |
 | `publish-chrome.yml` | `Automated Release` completion (or manual, for a given `vX.Y.Z` tag) | Uploads a draft of the released commit to the Chrome Web Store (not submitted for review). **Fails** if secrets are missing |
-| `publish-firefox.yml` | `Automated Release` completion (or manual, for a given `vX.Y.Z` tag) | Submits the released commit to AMO (listed, so public). **Fails** if secrets are missing |
+| `publish-firefox.yml` | Manual, for a given `vX.Y.Z` tag (`gh workflow run publish-firefox.yml -f tag=vX.Y.Z`). On `Automated Release` completion it only posts a notice that the release is held | Submits the released commit to AMO (listed, so public). Held on automatic releases because AMO is the one store that goes straight to the public; promote once the build has passed internal testing. **Fails** if secrets are missing |
 | `publish-android.yml` | `Automated Release` completion (or manual, for a given `vX.Y.Z` tag) | Publishes the released commit as a Google Play internal release. **Fails** if secrets are missing |
 | `publish-apple.yml` | `Automated Release` completion (or manual, for a given `vX.Y.Z` tag) | Builds + uploads signed iOS/macOS binaries of the released commit to App Store Connect via Fastlane + match (not submitted for review). **Fails** if secrets are missing |
 

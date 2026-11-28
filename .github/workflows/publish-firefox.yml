@@ -1,7 +1,13 @@
 name: Publish to Firefox Add-ons (AMO)
 
-# Submits the listed (public) AMO version for every release Automated Release
-# cuts, using the AMO_* secrets (see DEPLOYMENT.md). FAILS the run if those
+# Submits the listed (public) AMO version of a release, using the AMO_*
+# secrets (see DEPLOYMENT.md). Firefox is the only store where a release goes
+# straight to the public, so it is HELD on automatic releases: Automated
+# Release only announces it here, and you publish it by running this workflow
+# by hand with the tag once the build has been tried on internal testing (Play
+# internal, TestFlight). An unlisted upload is not used instead because AMO
+# version numbers are unique across channels, which would block the listed
+# release of the same version later. FAILS the run if those
 # secrets are missing, so a release channel that is publishing nothing cannot
 # keep reporting success — use the allow_missing_secrets input for a
 # deliberate dry run.
@@ -50,10 +56,22 @@ jobs:
         with:
           tag: ${{ inputs.tag }}
 
+  held:
+    name: Held for manual promotion
+    needs: check-release
+    if: github.event_name == 'workflow_run' && needs.check-release.outputs.released == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Explain how to publish
+        env:
+          TAG: ${{ needs.check-release.outputs.tag }}
+        run: |
+          echo "::notice::$TAG was NOT sent to Firefox Add-ons. Once it has been tested on internal testing, publish it: Actions → Publish to Firefox Add-ons (AMO) → Run workflow → tag $TAG (or: gh workflow run publish-firefox.yml -f tag=$TAG)."
+
   firefox:
     name: Publish to Firefox Add-ons (AMO)
     needs: check-release
-    if: needs.check-release.outputs.released == 'true'
+    if: github.event_name == 'workflow_dispatch' && needs.check-release.outputs.released == 'true'
     runs-on: ubuntu-latest
     environment: release
     steps:
