@@ -1,3 +1,9 @@
+## [1.8.1](https://github.com/MaybeItsSoftware/intention/compare/v1.8.0...v1.8.1) (2026-11-28)
+
+### Bug Fixes
+
+* **ios:** make the Screen Time pre-prompt lead straight to the system request ([e592303](https://github.com/MaybeItsSoftware/intention/commit/e592303aa9196381490df3936d9f55314d007b53))
+
 ## [1.8.0](https://github.com/MaybeItsSoftware/intention/compare/v1.7.0...v1.8.0) (2026-11-28)
 
 ### Features
