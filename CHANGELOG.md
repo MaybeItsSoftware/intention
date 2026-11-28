@@ -1,3 +1,9 @@
+## [1.6.0](https://github.com/MaybeItsSoftware/intention/compare/v1.5.0...v1.6.0) (2026-11-28)
+
+### Features
+
+* **coach:** remember the past month of conversations ([7595a95](https://github.com/MaybeItsSoftware/intention/commit/7595a958dc764107bb58428e526e4f2137290ad4))
+
 ## [1.5.0](https://github.com/MaybeItsSoftware/intention/compare/v1.4.0...v1.5.0) (2026-11-28)
 
 ### Features
