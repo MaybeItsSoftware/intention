@@ -77,7 +77,11 @@
         </div>
         <button type="button" id="setup-open-add-app-btn" class="secondary add-row-btn">+ Find another app</button>
         <p class="setup-check" id="setup-ios-apps-status" hidden></p>
-        <button type="button" id="setup-ios-authorize-btn" class="secondary add-row-btn" hidden>Allow Screen Time</button>
+        <!-- Only after iOS's Screen Time prompt has been answered with a no.
+             Before it, this page is Apple's pre-permission screen and its one
+             action is the nav's Continue, which goes straight to the system
+             request (see setupIOSNeedsPrompt in options-wizard.js). -->
+        <button type="button" id="setup-ios-settings-btn" class="secondary add-row-btn" hidden>Open Settings</button>
       </section>
 
       <section class="setup-step setup-page" id="setup-step-sites" hidden>
@@ -367,7 +371,7 @@
                 <p class="subtitle" id="ios-apps-status"></p>
                 <p class="subtitle" id="ios-apps-reminder" hidden></p>
                 <div id="ios-apps-intention" class="ios-apps-intention" hidden></div>
-                <button id="ios-authorize-btn" class="secondary" style="width: 100%; margin-bottom: 8px;" hidden>Enable Screen Time access</button>
+                <button id="ios-settings-btn" class="secondary" style="width: 100%; margin-bottom: 8px;" hidden>Open Settings</button>
                 <!-- Site rows carry a "Parts of the site" control and app rows do
                      not, and on iOS that gap is permanent rather than pending. A
                      Screen Time shield takes an opaque ApplicationToken and hides

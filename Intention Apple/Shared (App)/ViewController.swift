@@ -581,6 +581,16 @@ class ViewController: PlatformViewController, WKNavigationDelegate, WKScriptMess
         case "endPass":
             manager.endPass()
             invokeBridgeCallback(callbackId, result: ["ok": true])
+        case "openSettings":
+            // Offered only after the Screen Time prompt was declined (App
+            // Review 5.1.1(iv): explain and link to Settings, never re-ask
+            // ahead of the system prompt). The switch itself lives under
+            // Settings > Screen Time; this app's own page is the nearest
+            // public URL, and the page spells out the rest of the path.
+            if let settingsURL = URL(string: UIApplication.openSettingsURLString) {
+                UIApplication.shared.open(settingsURL)
+            }
+            invokeBridgeCallback(callbackId, result: ["ok": true])
         case "clear":
             manager.clearAllBlocking()
             invokeBridgeCallback(callbackId, result: ["ok": true, "selectionCount": 0])

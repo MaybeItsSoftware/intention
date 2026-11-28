@@ -626,9 +626,7 @@ function wireAddModals() {
     document.getElementById('setup-open-add-app-btn')?.addEventListener('click', () => {
       window.intentionScreenTime.pickApps(() => refreshSetupIOSApps());
     });
-    document.getElementById('setup-ios-authorize-btn')?.addEventListener('click', () => {
-      window.intentionScreenTime.authorize(() => refreshSetupIOSApps());
-    });
+    document.getElementById('setup-ios-settings-btn')?.addEventListener('click', openIOSScreenTimeSettings);
   }
 }
 
@@ -1106,6 +1104,13 @@ function iosScreenTimeStatus() {
   return new Promise(resolve => window.intentionScreenTime.status(resolve));
 }
 
+// After a declined Screen Time prompt iOS may never ask again, so the way back
+// is Settings. Older app builds have no bridge call for it; the guidance text
+// spells out the path either way.
+function openIOSScreenTimeSettings() {
+  if (window.intentionScreenTime.openSettings) window.intentionScreenTime.openSettings(() => {});
+}
+
 function wireIOSAppsCard() {
   document.getElementById('apps-card').hidden = false;
   document.getElementById('apps-card-subtitle').textContent =
@@ -1120,9 +1125,17 @@ function wireIOSAppsCard() {
     window.intentionScreenTime.pickApps(() => refreshIOSAppsCard());
   });
 
-  bindOnce('ios-authorize-btn', 'click', () => {
-    window.intentionScreenTime.authorize(() => refreshIOSAppsCard());
-  });
+  // Only shown after the Screen Time prompt was declined. Nothing here asks
+  // for access ahead of iOS: "Choose apps to block" goes straight to the
+  // system request when it is needed.
+  bindOnce('ios-settings-btn', 'click', openIOSScreenTimeSettings);
+  // Coming back from Settings is when that answer may have changed.
+  if (!boundOnce.has('ios-apps-card:app-active')) {
+    boundOnce.add('ios-apps-card:app-active');
+    window.addEventListener('intention-app-active', () => {
+      if (!document.getElementById('settings-view').hidden) refreshIOSAppsCard();
+    });
+  }
 
   document.getElementById('unlock-card').hidden = false;
   bindOnce('ios-request-time-btn', 'click', () => {
@@ -1166,7 +1179,7 @@ async function refreshIOSAppsCard() {
   reminderEl.hidden = !reminderEl.textContent;
 
   const statusEl = document.getElementById('ios-apps-status');
-  const authorizeBtn = document.getElementById('ios-authorize-btn');
+  const settingsBtn = document.getElementById('ios-settings-btn');
   const unlockStatusEl = document.getElementById('unlock-status');
   const requestBtn = document.getElementById('ios-request-time-btn');
   const endPassBtn = document.getElementById('ios-end-pass-btn');
@@ -1175,19 +1188,19 @@ async function refreshIOSAppsCard() {
 
   if (!st || !st.available) {
     statusEl.textContent = 'App blocking needs iOS 16 or later.';
-    authorizeBtn.hidden = true;
+    settingsBtn.hidden = true;
     unlockStatusEl.textContent = 'App blocking needs iOS 16 or later.';
     requestBtn.hidden = true;
     return;
   }
   if (!st.authorized) {
     statusEl.textContent = iosAuthGuidance(st);
-    authorizeBtn.hidden = false;
-    unlockStatusEl.textContent = 'Allow Screen Time access under Intentions first.';
+    settingsBtn.hidden = st.authorizationStatus !== 'denied';
+    unlockStatusEl.textContent = 'App blocking needs Screen Time access. Choose apps under Intentions first.';
     requestBtn.hidden = true;
     return;
   }
-  authorizeBtn.hidden = true;
+  settingsBtn.hidden = true;
   const n = st.selectionCount || 0;
   if (n === 0) {
     statusEl.textContent = 'No apps blocked yet.';

@@ -319,37 +319,91 @@ function renderSetupApps() {
 // per-app tiles would all just open the same blank picker. Instead: name
 // popular picks as plain text and drive everything through the one real
 // "Choose apps to block" button, mirroring wireIOSAppsCard.
+//
+// Until iOS has asked for Screen Time access, this page is the explanation in
+// front of that system prompt, and App Review (5.1.1(iv)) holds it to two
+// rules: its one action reads "Continue", and that action always goes on to
+// the prompt — no Back, no skip, no way to leave with the question unasked.
+// The nav's Continue does that here (requestSetupIOSAccess) and
+// refreshSetupNav hides Back meanwhile. Only once iOS has had its answer does
+// the page become the picker or, on a no, a pointer to Settings.
 function renderSetupIOSApps() {
   document.getElementById('setup-apps-title').textContent = 'Block distracting apps';
-  document.getElementById('setup-apps-subtitle').textContent =
-    `Apps are blocked through Apple's Screen Time, so the picker below is Apple's own. Intention never learns which apps are on your phone, only how many you chose. Most people start with ${COMMON_APPS.slice(0, 4).map(a => a.label).join(', ')}. You can skip this and add apps later.`;
   document.getElementById('setup-open-add-app-btn').textContent = 'Choose apps to block';
   document.getElementById('setup-apps-recommend-grid').hidden = true;
   document.getElementById('setup-apps-recommend-grid').innerHTML = '';
   document.getElementById('setup-apps-recommend-more').hidden = true;
   document.getElementById('setup-apps-list').hidden = true;
-  document.getElementById('setup-ios-apps-status').hidden = false;
+  // Returning from Settings is when a declined answer can have changed.
+  if (!boundOnce.has('setup-ios-apps:app-active')) {
+    boundOnce.add('setup-ios-apps:app-active');
+    window.addEventListener('intention-app-active', () => {
+      if (sectionOf(setupStepOrder[setupStep - 1]) === 'setup-step-apps') refreshSetupIOSApps();
+    });
+  }
+  applySetupIOSAppsMode();
   refreshSetupIOSApps();
+}
+
+// Before the system prompt: nothing on the page but the explanation, so the
+// nav's Continue is the only thing to press. After it: the picker, or the way
+// to Settings.
+function applySetupIOSAppsMode() {
+  const subtitle = document.getElementById('setup-apps-subtitle');
+  const prompt = setupIOSNeedsPrompt();
+  const approved = setupIOSAuthStatus === 'approved';
+  if (prompt) {
+    subtitle.textContent = 'Intention blocks apps with Apple\'s Screen Time, so iOS asks for Screen Time access next. ' +
+      'You choose the apps in Apple\'s own picker: Intention only learns how many you chose, never which.';
+  } else if (approved) {
+    subtitle.textContent = `Apps are blocked through Apple's Screen Time, so the picker below is Apple's own. Intention never learns which apps are on your phone, only how many you chose. Most people start with ${COMMON_APPS.slice(0, 4).map(a => a.label).join(', ')}. You can skip this and add apps later.`;
+  } else {
+    subtitle.textContent = 'Apps are blocked through Apple\'s Screen Time.';
+  }
+  document.getElementById('setup-open-add-app-btn').hidden = !approved;
+  document.getElementById('setup-ios-apps-status').hidden = prompt;
+  document.getElementById('setup-ios-settings-btn').hidden =
+    prompt || approved || setupIOSAuthStatus === 'unavailable';
+}
+
+// The page's Continue while the system prompt is still to come: straight to
+// iOS's own Screen Time request, and the page redraws around the answer.
+function requestSetupIOSAccess() {
+  if (setupIOSAuthPending) return;
+  setupIOSAuthPending = true;
+  refreshSetupNav();
+  window.intentionScreenTime.authorize(() => {
+    setupIOSAuthPending = false;
+    // Asked is asked, whatever came back: an error that leaves the status
+    // undetermined (no passcode, a restriction) must not trap someone on a
+    // page whose only button asks again.
+    setupIOSAsked = true;
+    refreshSetupIOSApps();
+  });
 }
 
 async function refreshSetupIOSApps() {
   const statusEl = document.getElementById('setup-ios-apps-status');
-  const authorizeBtn = document.getElementById('setup-ios-authorize-btn');
   const st = await iosScreenTimeStatus();
 
   if (!st || !st.available) {
+    setupIOSAuthStatus = 'unavailable';
+    applySetupIOSAppsMode();
     statusEl.textContent = 'App blocking needs iOS 16 or later. Website blocking still works.';
     statusEl.className = 'setup-check';
-    authorizeBtn.hidden = true;
+    refreshSetupNav();
     return;
   }
+  setupIOSAuthStatus = st.authorized ? 'approved' : (st.authorizationStatus || 'notDetermined');
+  applySetupIOSAppsMode();
   if (!st.authorized) {
-    statusEl.textContent = iosAuthGuidance(st);
+    // Reached only once iOS has answered (or failed to): before that the
+    // status line is hidden and the page is the pre-prompt explanation.
+    statusEl.textContent = iosAuthGuidance({ authorizationStatus: 'denied' });
     statusEl.className = 'setup-check';
-    authorizeBtn.hidden = false;
+    refreshSetupNav();
     return;
   }
-  authorizeBtn.hidden = true;
   const n = st.selectionCount || 0;
   // Apple's picker is opaque — a count is all the web layer ever learns — so
   // this is also the only way the finish guard can tell whether an iOS user
@@ -362,12 +416,13 @@ async function refreshSetupIOSApps() {
     : `${n} app${n === 1 ? '' : 's or categories'} chosen.`;
 }
 
-// Unauthorized states need different guidance: before the first prompt it's a
-// simple ask, but after a decline iOS may stop re-prompting, so point at the
-// Screen Time settings page where access can be turned back on.
+// Before the first prompt there is nothing to say beyond the feature button
+// that raises it. After a decline iOS may never ask again, so point at the
+// Screen Time settings page where access can be turned back on, and offer no
+// button that asks again ahead of iOS.
 function iosAuthGuidance(st) {
   if (st.authorizationStatus === 'denied') {
-    return 'Screen Time access was declined, so Apple\'s app picker can\'t load. Tap "Allow Screen Time" to try again; if no prompt appears, iOS has stopped asking, so open Settings → Screen Time → Apps with Screen Time Access and turn on Intention.';
+    return 'Screen Time access is off, so Intention can\'t block apps on this device. Websites are still blocked. To turn it on, open Settings → Screen Time → Apps with Screen Time Access and switch on Intention.';
   }
-  return 'iOS will ask you to allow Screen Time access the first time you choose apps. Say yes: without it, Intention has no way to shield an app.';
+  return 'Tap "Choose apps to block" and iOS will ask for Screen Time access, which Intention needs to shield an app.';
 }

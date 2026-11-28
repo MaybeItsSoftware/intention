@@ -153,6 +153,8 @@
     status: function(callback) { screenTimeCall('status', null, callback); },
     authorize: function(callback) { screenTimeCall('authorize', null, callback); },
     pickApps: function(callback) { screenTimeCall('pickApps', null, callback); },
+    // This app's page in Settings, for after the Screen Time prompt was declined.
+    openSettings: function(callback) { screenTimeCall('openSettings', null, callback); },
     grantPass: function(minutes, callback) { screenTimeCall('grantPass', { minutes: minutes }, callback); },
     // Puts the shields back before the pass runs out. The caller ends the
     // session in the shared worker, which is what records it.

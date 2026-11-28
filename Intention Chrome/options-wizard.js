@@ -49,6 +49,22 @@ let installedAppsCache = null;
 // How many apps/categories the iOS Screen Time picker currently holds. Apple
 // only ever tells us the count, never which ones — see refreshSetupIOSApps.
 let setupIOSSelectionCount = 0;
+// Screen Time authorization as last read: null until the first read, then
+// 'approved' | 'denied' | 'notDetermined' | 'unavailable'. setupIOSAsked is
+// set once this wizard has put the system prompt up, whatever came of it, and
+// setupIOSAuthPending while that prompt is on screen.
+let setupIOSAuthStatus = null;
+let setupIOSAsked = false;
+let setupIOSAuthPending = false;
+
+// Whether the iOS apps page is still the explanation in front of Screen
+// Time's system prompt, whose one action has to lead to that prompt (see
+// renderSetupIOSApps). Unknown counts as yes: asking when access is already
+// granted returns at once, with nothing on screen.
+function setupIOSNeedsPrompt() {
+  if (!HAS_IOS_APP_BLOCKING || setupIOSAsked) return false;
+  return setupIOSAuthStatus === null || setupIOSAuthStatus === 'notDetermined';
+}
 
 function getInstalledApps() {
   if (installedAppsCache) return Promise.resolve(installedAppsCache);
@@ -135,7 +151,14 @@ function showSetupView(mode = 'full') {
   showSetupStep = showStep;
 
   backBtn.onclick = () => { if (setupStep > 1) showStep(setupStep - 1); };
-  nextBtn.onclick = () => { if (setupStep < setupStepOrder.length) showStep(setupStep + 1); };
+  nextBtn.onclick = () => {
+    // Before Screen Time's prompt, the apps page's Continue is that prompt.
+    if (sectionOf(setupStepOrder[setupStep - 1]) === 'setup-step-apps' && setupIOSNeedsPrompt()) {
+      requestSetupIOSAccess();
+      return;
+    }
+    if (setupStep < setupStepOrder.length) showStep(setupStep + 1);
+  };
   saveBtn.onclick = () => (setupMode === 'mac-tour' ? finishMacTour() : finishSetup());
 
   document.getElementById('setup-reasons-yes-btn').onclick = () => {
@@ -293,7 +316,9 @@ function refreshSetupNav() {
   const section = sectionOf(pageId);
   const last = setupStep === setupStepOrder.length;
 
-  backBtn.hidden = setupStep === 1;
+  // The page in front of Screen Time's prompt may only go on to the prompt.
+  const iosPrompt = section === 'setup-step-apps' && setupIOSNeedsPrompt();
+  backBtn.hidden = setupStep === 1 || iosPrompt;
   nextBtn.hidden = last || section === 'setup-step-reasons';
   saveBtn.hidden = !last;
   // The tour changes no rules, so there is nothing it could be finished without.
@@ -302,7 +327,7 @@ function refreshSetupNav() {
   nextBtn.textContent = section === 'setup-step-welcome' ? 'Begin' : 'Continue';
   // Leaving the last pick page with nothing picked would walk into a run of
   // pages about nothing. Every other page can always be left.
-  nextBtn.disabled = section === 'setup-step-sites' && !ok;
+  nextBtn.disabled = (section === 'setup-step-sites' && !ok) || (iosPrompt && setupIOSAuthPending);
 
   const label = document.getElementById('setup-progress-label');
   const fill = document.getElementById('setup-progress-fill');
