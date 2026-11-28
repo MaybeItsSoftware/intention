@@ -683,24 +683,42 @@ async function renderCoachObservations() {
   }
 }
 
-// The "Conversations" card: the day's per-site transcripts, read back. The
-// background owns the filtering (synthetic turns out, content senders
-// refused); this only lays it out. Each site is a closed <details> so a long
-// day doesn't push the rest of the Coach section off the page.
+// The "Conversations" card: the past month's per-site transcripts, read back,
+// grouped under one heading per day (Today, Yesterday, then dates). The
+// background owns the filtering (synthetic turns out, anything past retention
+// out, content senders refused) and the order (newest day first); this only
+// lays it out. Each site is a closed <details> so a long month doesn't push
+// the rest of the Coach section off the page.
 async function renderChatLogs() {
   const list = document.getElementById('chat-logs-list');
   if (!list) return;
   const res = await sendBg({ action: 'listChatLogs' });
   const logs = Array.isArray(res?.logs) ? res.logs : [];
+  const clearBtn = document.getElementById('clear-chat-logs-btn');
+  if (clearBtn) clearBtn.hidden = !logs.length;
   list.textContent = '';
   if (!logs.length) {
-    const li = document.createElement('li');
-    li.className = 'muted chat-logs-empty';
-    li.textContent = 'No conversations today.';
-    list.appendChild(li);
+    const empty = document.createElement('p');
+    empty.className = 'muted chat-logs-empty';
+    empty.textContent = 'No conversations in the past 30 days.';
+    list.appendChild(empty);
     return;
   }
+  let dayList = null;
+  let currentDate = null;
   for (const log of logs) {
+    if (log.date !== currentDate) {
+      currentDate = log.date;
+      const group = document.createElement('section');
+      group.className = 'chat-logs-group';
+      const heading = document.createElement('h3');
+      heading.className = 'micro-label chat-logs-day-label';
+      heading.textContent = formatLogDate(log.date);
+      dayList = document.createElement('ul');
+      dayList.className = 'chat-logs-day';
+      group.append(heading, dayList);
+      list.appendChild(group);
+    }
     const li = document.createElement('li');
     const details = document.createElement('details');
     details.className = 'chat-log';
@@ -711,7 +729,7 @@ async function renderChatLogs() {
     const meta = document.createElement('span');
     meta.className = 'micro-label';
     const count = log.turns.length;
-    meta.textContent = `${formatLogDate(log.date)} · ${count} message${count === 1 ? '' : 's'}`;
+    meta.textContent = `${count} message${count === 1 ? '' : 's'}`;
     summary.append(name, meta);
     const messages = document.createElement('div');
     messages.className = 'chat-log-messages';
@@ -724,8 +742,24 @@ async function renderChatLogs() {
     }
     details.append(summary, messages);
     li.appendChild(details);
-    list.appendChild(li);
+    dayList.appendChild(li);
   }
+}
+
+// "Clear conversations": every stored transcript, after a confirm. Through
+// the background so it lands under the same storage lock a chat being saved
+// in another tab writes under.
+async function clearChatLogsFlow() {
+  const ok = window.confirm('Clear all your coach conversations?\n\n' +
+    'This deletes every conversation kept on this device, and your coach will no longer remember them. It can’t be undone.');
+  if (!ok) return;
+  const res = await sendBg({ action: 'clearChatLogs' });
+  if (!res?.ok) {
+    setStatus('chat-logs-status', 'Couldn’t clear your conversations. Try again.', 'error');
+    return;
+  }
+  await renderChatLogs();
+  setStatus('chat-logs-status', 'Cleared.', 'success');
 }
 
 // default hard/pass behavior + pass length. The per-row Coach/Simple toggle
@@ -764,6 +798,9 @@ async function showSettingsView(state) {
   renderContextCard(state.userContext);
   await renderCoachObservations();
   renderChatLogs().catch((e) => console.warn('Intention: could not read conversations', e));
+  bindOnce('clear-chat-logs-btn', 'click', () => {
+    clearChatLogsFlow().catch((e) => setStatus('chat-logs-status', `Couldn’t clear your conversations: ${e?.message || e}`, 'error'));
+  });
 
   bindOnce('clear-observations-btn', 'click', async () => {
     await new Promise(resolve => chrome.storage.local.set({ coachObservations: [] }, resolve));
@@ -997,18 +1034,29 @@ async function importBlocklistFile(event) {
   }
 }
 
-// The user's own deletion request (Privacy card, store builds only). What it
-// removes lives on the server; what is on this device stays until the app is
-// removed, and the confirm says both so nobody is surprised either way.
+// The user's own deletion request (Privacy card, store builds only). It
+// removes what lives on the server, plus the coach conversations kept on this
+// device; settings and usage stay until the app is removed, and the confirm
+// says which is which so nobody is surprised either way.
 async function deleteCoachingDataFlow() {
   const btn = document.getElementById('delete-data-btn');
   const ok = window.confirm('Delete your coaching data from the developer’s server?\n\n' +
     'This removes your coaching credit balance, the purchase records linked to it, and any coach messages you reported. ' +
     'Any unused credit is lost and can’t be restored or refunded.\n\n' +
-    'Your blocked sites, apps and history stay on this device until you remove Intention.');
+    'Your coach conversations kept on this device are deleted too. ' +
+    'Your blocked sites, apps and usage history stay on this device until you remove Intention.');
   if (!ok) return;
   if (btn) btn.disabled = true;
   setStatus('delete-data-status', 'Deleting…', '');
+  // The local transcripts go first and regardless of the server: they are
+  // coaching data too, and an offline device must not keep them just because
+  // the request below could not reach the developer.
+  try {
+    await sendBg({ action: 'clearChatLogs' });
+    renderChatLogs().catch(() => {});
+  } catch (e) {
+    console.warn('Intention: could not clear local conversations', e);
+  }
   try {
     const result = await deleteCoachingData(await currentBackendUrl());
     // Cleared locally whatever the server held: the token is revoked either

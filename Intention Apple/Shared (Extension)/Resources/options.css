@@ -2496,10 +2496,13 @@ button.history-more:hover { background: none; color: var(--ink); }
 
 /* The Coach section's read-only "Conversations" card: one hairline-ruled row
    per site, each a <details> that opens onto the transcript in the same
-   bubbles the coach modal uses. */
-.chat-logs-list { list-style: none; margin: 0; padding: 0; }
-.chat-logs-list > li { border-top: 1px solid var(--border-muted); }
-.chat-logs-list > li:first-child { border-top: 0; }
+   bubbles the coach modal uses, grouped under a micro-label per day. */
+.chat-logs-list { margin: 0 0 12px; }
+.chat-logs-group + .chat-logs-group { border-top: 1px solid var(--border); margin-top: 6px; padding-top: 10px; }
+.chat-logs-day-label { margin: 0 0 2px; }
+.chat-logs-day { list-style: none; margin: 0; padding: 0; }
+.chat-logs-day > li { border-top: 1px solid var(--border-muted); }
+.chat-logs-day > li:first-child { border-top: 0; }
 .chat-log summary {
   list-style: none;
   cursor: pointer;

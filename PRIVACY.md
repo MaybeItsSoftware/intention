@@ -1,6 +1,6 @@
 # Privacy Policy — Intention
 
-_Last updated: 2026-10-12_
+_Last updated: 2026-11-28_
 
 _Published at <https://maybeitssoftware.co.uk/intention/privacy> — that URL is what the App Store and Google Play listings point at, so this file is the source of it and any change here is a change to the published policy._
 
@@ -19,10 +19,10 @@ There is one deliberate exception to that second path, described under "Reportin
 
 **On the coaching-credit path**, the backend receives, for the duration of each request:
 
-- The conversation being sent to the coach (see "What is sent" below).
+- The conversation being sent to the coach, including the short form of your earlier days' conversations that goes with it (see "What is sent" below).
 - An entitlement token proving a verified purchase. It identifies your purchase account, not you: it holds a one-way hash of a client-generated account identifier (never your name, email, Apple Account, or Google account — the stores don't share those with us) and the product ID.
 
-Requests are processed and returned; conversations are not stored, not logged, and not used to train anything. A running coaching-credit balance (how much of your top-up is left) is stored against that same hashed identifier and decreases as the coach is used; it holds no message content, and it persists so that credit you have paid for survives a server restart.
+Requests are processed and returned; conversations — today's and the earlier days' that travel with them — are not stored, not logged, and not used to train anything. The month of conversation history described below lives only on your device. A running coaching-credit balance (how much of your top-up is left) is stored against that same hashed identifier and decreases as the coach is used; it holds no message content, and it persists so that credit you have paid for survives a server restart.
 
 Like almost any web server, the backend also writes an access log of the requests it receives: a request id, the method, the path (never the query string), the response status, how long it took, and the client IP address. Alongside it the backend logs the few events it has to be able to account for — a coach request's token counts and what it cost, a change to a balance, and the fact that a device asked for a balance it had lost — each against the same one-way hashed identifier described above. None of it contains message content or an entitlement token. It exists to debug outages, to reconcile spend, and to spot abuse.
 
@@ -34,6 +34,7 @@ On your device only — `chrome.storage.local` (or the equivalent Firefox/Safari
 - Your coaching-credit status (product and the entitlement token above, plus a locally cached copy of your remaining balance), or — if you use the advanced override — your LLM provider choice and the API key you enter.
 - Your "about you" context (the profile the coach uses), and its edit history.
 - Daily/weekly/all-time usage statistics per blocked domain or app (minutes spent, grants given, reasons given).
+- Your conversations with the coach at each blocked site or app, one per site per day, kept for 30 days and then deleted automatically. You can read them back, and delete them all at any time, under Settings → Coach → Conversations. (The conversations you have about loosening a setting, and with the coach about your "about you" context, are not kept: each is deleted when you close it.)
 - A visit count for the sites on the extension's built-in suggestion list, used only to put the ones you actually open at the top of that list. It is limited to that fixed list of well-known distracting sites — a site you visit that isn't on it is never counted or written down — and it is not sent anywhere, including to the native app on Apple platforms.
 - If you set a cool-off in front of removing Intention (Settings → Blocking → Leaving Intention), the length you chose, the date you finished setup, and — only while one is outstanding — the fact that you have asked to remove Intention and when the wait ends. On Apple platforms the cool-off length is shared with the native app through the App Group described below, because the settings screen you change it on lives there; the request and the fifteen-minute quiet period after any leaving conversation are per-device and are not shared or synced anywhere.
 
@@ -57,6 +58,7 @@ To detect when you open a blocked app, the native apps need OS-level visibility 
 When you open a blocked site or app and talk to your coach, Intention sends an HTTPS request containing:
 
 - Your chat messages to the coach.
+- Your earlier conversations with the coach from the past 30 days, so it can remember them: that site's or app's first, then other sites and apps, newest first. They are sent in a shortened form with a fixed size limit (about 4,000 characters, roughly 1,000 tokens of AI-provider input): the most recent couple of days as the last few messages, older days as just the words you typed, and the oldest left out once the limit is reached. They are sent with every message you send to the coach, and are read from your device each time — not kept anywhere else.
 - Your saved "about you" context.
 - Usage stats needed for the coach's judgment: which domain or app you're on (by name, e.g. "Instagram" or "example.com"), minutes spent today/this week/all-time on it, and today's grant count.
 - The reasons you gave for earlier visits to that same site or app, so the coach can notice when one keeps coming back: today's and the past week's day by day, and the three months before that grouped by repeats (how many times, first and last date, how those visits ended). Reasons for other sites and apps are not included.
@@ -120,7 +122,7 @@ For app-store data-safety disclosures (Firefox Add-ons, Google Play, Apple App S
 
 - **Browsing activity** — domain names and time-on-site are read from your local usage stats and included in coach requests.
 - **App activity** (Android/iOS) — which blocked app you opened and time-on-app, read from your local usage stats and included in coach requests.
-- **Personal communications** — your chat messages with the coach are transmitted to the LLM provider you configured, and a message you choose to report is transmitted to Intention.
+- **Personal communications** — your chat messages with the coach, together with a shortened form of your conversations from the past 30 days, are transmitted to the LLM provider you configured (via Intention's backend on the coaching-credit path, which does not store them), and a message you choose to report is transmitted to Intention.
 - **Website content** — details of the page you were opening (its address, page title, and where one exists a one-line summary such as a video's title and channel, a thread's title and forum, or a search's text) are included in coach requests, as described under "What is sent, and where".
 
 On the coaching-credit path these are sent to Intention's backend and on to its LLM provider; on the Custom API key path they are sent only to the provider you chose, using your own key, and never to the developer. The list of apps installed on your Android device (used only for the block-list picker, see above) is not included in any of these categories because it is never transmitted anywhere.
@@ -128,10 +130,11 @@ On the coaching-credit path these are sent to Intention's backend and on to its 
 ## Your controls
 
 - Change or remove your blocklist, context, or custom API key at any time from the Options page (extension) or Settings (Android/iOS app).
+- Read back or delete your coach conversations under Settings → Coach → Conversations. "Clear conversations" deletes every one kept on the device, and the coach stops remembering them. "Delete my coaching data" (below) deletes them too.
 - View your purchase history in the App Store or Google Play. Coaching credit is a one-time top-up, not a subscription — there's nothing recurring to manage or cancel.
 - Save a copy of your blocklist from Settings → Blocking → Leaving Intention. The file it writes stays on your device; nothing is uploaded, and it deliberately excludes your API key, your coaching credit and your usage history.
 - Uninstalling the extension or app deletes all locally stored data (blocklist, stats, context, entitlement, key) per your browser's or OS's standard app/extension-storage cleanup behavior. One exception on Android: the random identifier your coaching credit is attached to (and the date it was created) is kept outside the app, deliberately, so that credit you have paid for is still yours if you reinstall. It is stored in two places. The first is Android's own app backup. The second is Google's Block Store, a small store run by Google Play services: it keeps the identifier on the device across an uninstall and reinstall (when Backup is turned on under Settings → Google → Backup), and it is also backed up to your Google account, end-to-end encrypted where your device supports it (Android 9 or later with a screen lock), so that it can be carried to a new phone when you restore that phone from your Google backup. Because Block Store belongs to Google Play services rather than to Intention, uninstalling Intention or clearing its app data does not remove it. Deleting your device backup from your Google account removes the backed-up copy, and clearing Google Play services' storage on the device removes the local one. It is a random value with nothing else attached to it, and Intention sends it nowhere except to its own backend in the coaching-credit requests described above.
-- There is no account and no telemetry opt-out to make. To have the developer-side record removed, use **Settings → Privacy → Delete my coaching data** in the app. It deletes your balance and the reports you sent, and unlinks your purchases, straight away. If you no longer have the app, follow the steps at <https://maybeitssoftware.co.uk/intention/delete-data>. Any unused credit is lost when you delete.
+- There is no account and no telemetry opt-out to make. To have the developer-side record removed, use **Settings → Privacy → Delete my coaching data** in the app. It deletes your balance and the reports you sent, and unlinks your purchases, straight away, and deletes the coach conversations kept on that device. If you no longer have the app, follow the steps at <https://maybeitssoftware.co.uk/intention/delete-data>. Any unused credit is lost when you delete.
 
 ## Changes to this policy
 

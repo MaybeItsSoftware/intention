@@ -1108,6 +1108,9 @@ syncBlockingRules();
 // no-op once there is nothing left in the old shape. The native hosts get here
 // via their own reconcileSessions call on start.
 migrateSessionKeys();
+// Transcripts past TRANSCRIPT_RETENTION_DAYS, for anyone who has not chatted
+// (and so not triggered the prune on save) since they aged out.
+pruneTranscriptStorage().catch(e => console.warn(INT_LOG, 'pruneTranscriptStorage:', e));
 // No-op outside the Safari Web Extension runtime — see tracking.js.
 syncConfigFromNative();
 // Likewise: hands the apps this browser's recent website time, so their
@@ -1273,6 +1276,7 @@ async function migrateSessionKeys() {
 
 async function reconcileSessions() {
   await migrateSessionKeys();
+  await pruneTranscriptStorage().catch(e => console.warn(INT_LOG, 'pruneTranscriptStorage:', e));
   await applyDuePendingChanges();
   const { activeSessions = {} } = await getStorage(['activeSessions']);
   const banked = [];
@@ -1342,8 +1346,11 @@ function hostMatchesDomain(host, domain) {
 // meant the coach forgot an argument it had two minutes earlier the moment you
 // opened the site in a second tab, and forgot it again every time a pass
 // ended, so "you already told me that" was unsayable. Per (target, day)
-// instead: continuous within the day the usage stats are also scoped to, and
-// gone the next morning, which is the fresh start the user actually wants.
+// instead: continuous within the day the usage stats are also scoped to. The
+// day's transcript is the conversation the model is handed as messages;
+// earlier days reach it only as the bounded summary in the system prompt
+// (pastConversationLogs, renderPastConversationsBlock), so a fresh day still
+// starts a fresh conversation.
 //
 // The gate never replays stored history — every visit opens on an empty chat —
 // so this decides what the coach remembers, not what the user sees.
@@ -1354,42 +1361,96 @@ function transcriptKeyFor(mode, { domain, changeType }) {
   return `site:${domain}:${dateKey()}`;
 }
 
-// Yesterday's conversations are never read again — the key has the date in it
-// — so they would otherwise accumulate in storage forever.
+// Site transcripts are kept on the device for a month, so the coach can see
+// the past month's conversations (and the user can read them back in
+// Settings). Older ones are deleted — the date is in the key, so nothing else
+// would ever clear them. A transcript from exactly TRANSCRIPT_RETENTION_DAYS
+// days ago is kept; one from the day before that is not.
+const TRANSCRIPT_RETENTION_DAYS = 30;
 const TRANSCRIPT_KEY = /^site:(.+):(\d{4}-\d{2}-\d{2})$/;
+// Local calendar arithmetic, not 30 x 86400000 ms: across a clock change
+// the millisecond version lands on the wrong side of midnight.
+function transcriptCutoffKey(now) {
+  const d = now ? new Date(now) : new Date();
+  return dateKey(new Date(d.getFullYear(), d.getMonth(), d.getDate() - TRANSCRIPT_RETENTION_DAYS));
+}
 function pruneStaleTranscripts(histories) {
-  const today = dateKey();
+  const cutoff = transcriptCutoffKey();
+  let pruned = 0;
   for (const key of Object.keys(histories)) {
     const match = TRANSCRIPT_KEY.exec(key);
-    if (match && match[2] !== today) delete histories[key];
+    if (match && match[2] < cutoff) {
+      delete histories[key];
+      pruned++;
+    }
   }
+  return pruned;
 }
 
-// The transcripts still on this device, for the user to read back. Only the
-// per-(site, day) ones: the context and settings-gate conversations are
-// deleted as their modals close, so there is nothing durable there to show.
-// Reads what is already stored and keeps nothing new — a day's transcript is
-// still gone after the first chat of the next day (pruneStaleTranscripts).
-// Synthetic turns are filtered exactly as getHistory filters them. Newest day
-// first, then by site, so the list reads the same on every open.
-async function listChatLogs() {
-  const { chatHistories = {}, appLabels = {} } = await getStorage(['chatHistories', 'appLabels']);
-  const logs = [];
-  for (const [key, history] of Object.entries(chatHistories)) {
+// The prune above runs when a chat is saved, which is not enough on its own:
+// someone who stops talking to the coach would keep their last month's
+// transcripts forever. Run on start as well. Writes only when there is
+// something to delete.
+async function pruneTranscriptStorage() {
+  const { chatHistories = {} } = await getStorage(['chatHistories']);
+  const cutoff = transcriptCutoffKey();
+  const stale = Object.keys(chatHistories).some((key) => {
     const match = TRANSCRIPT_KEY.exec(key);
-    if (!match || !Array.isArray(history)) continue;
+    return match && match[2] < cutoff;
+  });
+  if (!stale) return { pruned: 0 };
+  let pruned = 0;
+  await mutateStorage('chatHistories', (histories) => { pruned = pruneStaleTranscripts(histories); });
+  return { pruned };
+}
+
+// Every site transcript still within retention, as { domain, date, label,
+// turns }. Only the per-(site, day) ones: the context and settings-gate
+// conversations are deleted as their modals close, so there is nothing
+// durable there. Synthetic turns are filtered exactly as getHistory filters
+// them. Newest day first, then by site, so the list reads the same on every
+// open. Shared by the Conversations card and the coach's past-days context.
+function collectTranscriptLogs(chatHistories, appLabels) {
+  const cutoff = transcriptCutoffKey();
+  const logs = [];
+  for (const [key, history] of Object.entries(chatHistories || {})) {
+    const match = TRANSCRIPT_KEY.exec(key);
+    if (!match || match[2] < cutoff || !Array.isArray(history)) continue;
     const turns = history
       .filter(t => t && (t.role === 'user' || t.role === 'assistant') &&
         typeof t.content === 'string' && !isSyntheticUserTurn(t.content))
       .map(t => ({ role: t.role, content: t.content }));
     if (!turns.length) continue;
     const domain = match[1];
-    logs.push({ domain, date: match[2], label: appLabels[domain] || '', turns });
+    logs.push({ domain, date: match[2], label: (appLabels || {})[domain] || '', turns });
   }
   logs.sort((a, b) => (a.date === b.date
     ? a.domain.localeCompare(b.domain)
     : (a.date < b.date ? 1 : -1)));
-  return { logs };
+  return logs;
+}
+
+// What the coach is shown of earlier days: every retained transcript except
+// today's, which it already has in full as the messages array.
+function pastConversationLogs(chatHistories, appLabels) {
+  const today = dateKey();
+  return collectTranscriptLogs(chatHistories, appLabels).filter(l => l.date !== today);
+}
+
+// The transcripts still on this device, for the user to read back.
+async function listChatLogs() {
+  const { chatHistories = {}, appLabels = {} } = await getStorage(['chatHistories', 'appLabels']);
+  return { logs: collectTranscriptLogs(chatHistories, appLabels) };
+}
+
+// The Conversations card's "Clear conversations", and part of "Delete my
+// coaching data". Everything in chatHistories goes, not only the site
+// transcripts: what the user asked for is that the coach stops remembering,
+// and a context or settings-gate conversation open in another tab losing its
+// thread is exactly that.
+async function clearChatLogs() {
+  await mutateStorage('chatHistories', () => ({}));
+  return { ok: true };
 }
 
 function pageContextMatchesDomain(pageCtx, domain) {
@@ -1542,6 +1603,11 @@ async function handleMessage(message, sender) {
       // carry the settings page on Android and iOS) get the lot.
       if (senderTrust(sender) === 'content') return { logs: [] };
       return listChatLogs();
+    case 'clearChatLogs':
+      // Destructive and every site at once: our own pages and the native
+      // hosts only, never a content script.
+      if (senderTrust(sender) === 'content') return { ok: false };
+      return clearChatLogs();
     case 'endSession':
       // A hostile page must not inflate another site's walk-away streak — the
       // prompt trusts that number as evidence. Content senders may only end
@@ -2865,6 +2931,17 @@ async function handleChat({ tabId, mode, domain, isApp, appLabel, userMessage, c
   // persistence step at the end.
   const priorLength = history.length;
 
+  // The past month's conversations, as the coach's memory of earlier days.
+  // Site conversations only (gate and check-in): those are the ones kept
+  // across days, and the settings gate and context chat are about the user's
+  // rules, not about a visit. Bounded and condensed by
+  // renderPastConversationsBlock — every character is billed on every message.
+  let pastConversations = '';
+  if (mode === 'gate' || mode === 'checkin') {
+    const { appLabels: pastLabels = {} } = await getStorage(['appLabels']);
+    pastConversations = renderPastConversationsBlock(pastConversationLogs(chatHistories, pastLabels), domain);
+  }
+
   let systemPrompt = '';
   let tools = [];
 
@@ -2872,6 +2949,7 @@ async function handleChat({ tabId, mode, domain, isApp, appLabel, userMessage, c
     const stats = await getStatsForDomain(domain);
     const limits = await getLimitsForDomain(domain);
     systemPrompt = buildGateSystemPrompt({
+      pastConversations,
       domain: displayName,
       userContext,
       contextProjects,
@@ -2910,6 +2988,7 @@ async function handleChat({ tabId, mode, domain, isApp, appLabel, userMessage, c
     const stats = await getStatsForDomain(domain);
     const limits = await getLimitsForDomain(domain);
     systemPrompt = buildCheckinSystemPrompt({
+      pastConversations,
       domain: displayName,
       userContext,
       contextProjects,

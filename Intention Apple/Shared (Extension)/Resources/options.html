@@ -318,15 +318,18 @@
               <div id="observations-status" class="status"></div>
             </section>
 
-            <!-- Read-only. Shows the per-site transcripts background.js already
-                 keeps on this device (chatHistories); nothing new is stored. -->
+            <!-- The per-site transcripts background.js keeps on this device
+                 (chatHistories) for TRANSCRIPT_RETENTION_DAYS, grouped by day.
+                 Read-only apart from clearing them all. -->
             <section class="card" id="chat-logs-card" data-section="coach">
               <div class="card-head">
                 <h2>Conversations</h2>
-                <span class="micro-label">On this device · today</span>
+                <span class="micro-label">On this device · 30 days</span>
               </div>
-              <p class="subtitle">What you and your coach said at each blocked site today. These stay on this device and are cleared after the day ends.</p>
-              <ul id="chat-logs-list" class="chat-logs-list"></ul>
+              <p class="subtitle">What you and your coach said at each blocked site over the past 30 days. Each time you talk to your coach, a short form of earlier days goes with your message so it can remember them. They are kept on this device and deleted after 30 days.</p>
+              <div id="chat-logs-list" class="chat-logs-list"></div>
+              <button type="button" id="clear-chat-logs-btn" class="secondary danger" style="width: 100%;" hidden>Clear conversations</button>
+              <div id="chat-logs-status" class="status" role="status" aria-live="polite"></div>
             </section>
 
             <div id="settings-tabs" class="settings-tabs" data-section="intentions" hidden>
@@ -431,7 +434,7 @@
                    to this device's account id. Google Play's data-deletion
                    link points users here: maybeitssoftware.co.uk/intention/delete-data -->
               <div id="delete-data-block" hidden>
-                <p class="subtitle" style="margin-top: 12px;">Delete your coaching credit balance, the purchase records linked to it and any coach messages you reported from the developer’s server. Unused credit is lost and can’t be restored.</p>
+                <p class="subtitle" style="margin-top: 12px;">Delete your coaching credit balance, the purchase records linked to it and any coach messages you reported from the developer’s server, and the coach conversations kept on this device. Unused credit is lost and can’t be restored.</p>
                 <button type="button" id="delete-data-btn" class="secondary danger" style="width: 100%;">Delete my coaching data</button>
                 <div id="delete-data-status" class="status" role="status" aria-live="polite"></div>
               </div>

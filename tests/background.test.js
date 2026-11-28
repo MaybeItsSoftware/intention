@@ -35,6 +35,13 @@ const today = () => {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 };
 const transcript = (domain) => `site:${domain}:${today()}`;
+// A date key `n` local calendar days back, and the transcript key on it.
+const daysAgo = (n) => {
+  const d = new Date();
+  const back = new Date(d.getFullYear(), d.getMonth(), d.getDate() - n);
+  return `${back.getFullYear()}-${String(back.getMonth() + 1).padStart(2, '0')}-${String(back.getDate()).padStart(2, '0')}`;
+};
+const pastTranscript = (domain, n) => `site:${domain}:${daysAgo(n)}`;
 
 // An LLM reply that grants `minutes`, in Anthropic's response shape.
 function grantingFetch(minutes = 10, reason = 'check DMs') {
@@ -2618,6 +2625,168 @@ describe('transcripts expire with the day', () => {
   });
 });
 
+// Site transcripts are kept for a month so the coach can see the past month's
+// conversations. A transcript exactly TRANSCRIPT_RETENTION_DAYS old is kept;
+// anything older goes.
+describe('a month of transcripts', () => {
+  const SEED = { ...CONFIGURED, blockedDomains: ['instagram.com', 'reddit.com', 'youtube.com'] };
+
+  it('keeps 30 days on write and drops anything older', async () => {
+    const { ctx, chrome } = loadBackground({ seed: SEED });
+    chrome.storage._store.chatHistories = {
+      [pastTranscript('instagram.com', 1)]: [{ role: 'user', content: 'yesterday' }],
+      [pastTranscript('reddit.com', 30)]: [{ role: 'user', content: 'a month ago' }],
+      [pastTranscript('reddit.com', 31)]: [{ role: 'user', content: 'too old' }],
+      [pastTranscript('youtube.com', 90)]: [{ role: 'user', content: 'ancient' }]
+    };
+    await ctx.handleMessage(
+      { action: 'chat', mode: 'gate', domain: 'instagram.com', userMessage: 'today' },
+      tab(1)
+    );
+    expect(Object.keys(chrome.storage._store.chatHistories).sort()).toEqual([
+      pastTranscript('instagram.com', 1),
+      pastTranscript('reddit.com', 30),
+      transcript('instagram.com')
+    ].sort());
+  });
+
+  it('prunes on start too, for someone who has stopped chatting', async () => {
+    const { ctx, chrome } = loadBackground({ seed: SEED });
+    chrome.storage._store.chatHistories = {
+      [pastTranscript('reddit.com', 29)]: [{ role: 'user', content: 'recent' }],
+      [pastTranscript('reddit.com', 45)]: [{ role: 'user', content: 'old' }]
+    };
+    expect((await ctx.pruneTranscriptStorage()).pruned).toBe(1);
+    expect(Object.keys(chrome.storage._store.chatHistories)).toEqual([pastTranscript('reddit.com', 29)]);
+    // Nothing left to do: no write at all.
+    expect((await ctx.pruneTranscriptStorage()).pruned).toBe(0);
+  });
+
+  it('computes the cutoff in calendar days', () => {
+    const { ctx } = loadBackground({ seed: SEED });
+    expect(ctx.TRANSCRIPT_RETENTION_DAYS).toBe(30);
+    expect(ctx.transcriptCutoffKey()).toBe(daysAgo(30));
+    expect(ctx.transcriptCutoffKey(new Date(2026, 2, 31, 12))).toBe('2026-03-01');
+  });
+});
+
+// What reaches the model: today's transcript as messages (unchanged), earlier
+// days as a bounded block in the system prompt.
+describe('the coach sees the past month', () => {
+  const SEED = { ...CONFIGURED, blockedDomains: ['instagram.com', 'reddit.com'] };
+
+  it('puts earlier days in the system prompt and never in the messages', async () => {
+    const { ctx, chrome, fetch } = loadBackground({ seed: SEED });
+    chrome.storage._store.chatHistories = {
+      [pastTranscript('instagram.com', 2)]: [
+        { role: 'user', content: '(user just opened the conversation)' },
+        { role: 'assistant', content: 'What brings you here?' },
+        { role: 'user', content: 'INSTA-TWO-DAYS-AGO' }
+      ],
+      [pastTranscript('reddit.com', 1)]: [{ role: 'user', content: 'REDDIT-YESTERDAY' }],
+      [transcript('instagram.com')]: [{ role: 'user', content: 'TODAY-EARLIER' }, { role: 'assistant', content: 'ok' }]
+    };
+    await ctx.handleMessage(
+      { action: 'chat', mode: 'gate', domain: 'instagram.com', userMessage: 'hello' },
+      tab(1)
+    );
+    const system = systemPromptOf(fetch);
+    const sent = JSON.parse(fetch.calls.at(-1).init.body);
+    expect(system).toContain('EARLIER DAYS');
+    expect(system).toContain('INSTA-TWO-DAYS-AGO');
+    expect(system).toContain('REDDIT-YESTERDAY');
+    // Same site first, even though the other site's day is newer.
+    expect(system.indexOf('INSTA-TWO-DAYS-AGO')).toBeLessThan(system.indexOf('REDDIT-YESTERDAY'));
+    // Today's is the conversation itself, not repeated as history.
+    expect(system).not.toContain('TODAY-EARLIER');
+    expect(JSON.stringify(sent.messages)).toContain('TODAY-EARLIER');
+    expect(JSON.stringify(sent.messages)).not.toContain('INSTA-TWO-DAYS-AGO');
+    // Machinery never shows up as something they said.
+    expect(system).not.toContain('them: (user just opened');
+    // Cacheable: it does not change within the day.
+    expect(sent.system[0].text).toContain('INSTA-TWO-DAYS-AGO');
+  });
+
+  it('holds the block to its budget with a month of long transcripts', async () => {
+    const histories = {};
+    for (let n = 1; n <= 30; n++) {
+      histories[pastTranscript('instagram.com', n)] = Array.from({ length: 40 }, (_, i) => ({
+        role: i % 2 ? 'user' : 'assistant', content: `day ${n} turn ${i} ` + 'y'.repeat(600)
+      }));
+    }
+    const { ctx, chrome, fetch } = loadBackground({ seed: SEED });
+    chrome.storage._store.chatHistories = histories;
+    await ctx.handleMessage(
+      { action: 'chat', mode: 'gate', domain: 'instagram.com', userMessage: 'hello' },
+      tab(1)
+    );
+    const system = systemPromptOf(fetch);
+    const start = system.indexOf('\n\nYour conversations with them on EARLIER DAYS');
+    const end = system.indexOf('still waiting for a reply.') + 'still waiting for a reply.'.length;
+    expect(start).toBeGreaterThan(-1);
+    expect(end - start).toBeLessThanOrEqual(ctx.PAST_CHAT_CHAR_BUDGET);
+    // Well inside the server's 32k system cap even with the rest of the prompt.
+    expect(system.length).toBeLessThan(32000);
+  });
+
+  it('leaves the settings gate out of it', async () => {
+    const { ctx, chrome, fetch } = loadBackground({ seed: SEED });
+    chrome.storage._store.chatHistories = {
+      [pastTranscript('instagram.com', 1)]: [{ role: 'user', content: 'PAST-DAY' }]
+    };
+    await ctx.handleMessage(
+      { action: 'chat', mode: 'settings_gate', domain: 'instagram.com', changeType: 'remove', userMessage: 'hi' },
+      EXT_PAGE
+    );
+    expect(systemPromptOf(fetch)).not.toContain('PAST-DAY');
+  });
+
+  it('sends nothing extra when there is no earlier day', async () => {
+    const { ctx, fetch } = loadBackground({ seed: SEED });
+    await ctx.handleMessage(
+      { action: 'chat', mode: 'gate', domain: 'instagram.com', userMessage: 'hello' },
+      tab(1)
+    );
+    expect(systemPromptOf(fetch)).not.toContain('past_conversations');
+  });
+});
+
+describe('clearChatLogs', () => {
+  const seed = () => ({
+    ...CONFIGURED,
+    chatHistories: {
+      [transcript('instagram.com')]: [{ role: 'user', content: 'today' }],
+      [pastTranscript('reddit.com', 4)]: [{ role: 'user', content: 'earlier' }],
+      context: [{ role: 'user', content: 'about me' }]
+    }
+  });
+
+  it('deletes every stored conversation for our own pages and the native hosts', async () => {
+    for (const sender of [EXT_PAGE, NATIVE]) {
+      const { ctx, chrome } = loadBackground({ seed: seed() });
+      expect(await ctx.handleMessage({ action: 'clearChatLogs' }, sender)).toEqual({ ok: true });
+      expect(chrome.storage._store.chatHistories).toEqual({});
+      expect((await ctx.handleMessage({ action: 'listChatLogs' }, sender)).logs).toEqual([]);
+    }
+  });
+
+  it('refuses a content script', async () => {
+    const { ctx, chrome } = loadBackground({ seed: seed() });
+    expect(await ctx.handleMessage({ action: 'clearChatLogs' }, tab(1))).toEqual({ ok: false });
+    expect(Object.keys(chrome.storage._store.chatHistories)).toHaveLength(3);
+  });
+
+  it('leaves the coach nothing to remember afterwards', async () => {
+    const { ctx, fetch } = loadBackground({ seed: seed() });
+    await ctx.handleMessage({ action: 'clearChatLogs' }, EXT_PAGE);
+    await ctx.handleMessage(
+      { action: 'chat', mode: 'gate', domain: 'reddit.com', userMessage: 'hi' },
+      tab(1, 'reddit.com')
+    );
+    expect(systemPromptOf(fetch)).not.toContain('past_conversations');
+  });
+});
+
 // The coach speaks first now: an empty send means Intention opened the
 // conversation, and a synthetic user turn tells the model which situation it
 // is opening into.
@@ -2862,7 +3031,9 @@ describe('listChatLogs', () => {
     chatHistories: {
       context: [{ role: 'user', content: 'about me' }],
       'settings_gate:loosen:x.com': [{ role: 'user', content: 'let me in' }],
-      'site:youtube.com:2026-01-01': [{ role: 'assistant', content: 'old day' }],
+      [pastTranscript('youtube.com', 3)]: [{ role: 'assistant', content: 'earlier this week' }],
+      // Past retention: listed nowhere, even before the prune gets to it.
+      [pastTranscript('youtube.com', 31)]: [{ role: 'assistant', content: 'too old' }],
       [transcript('youtube.com')]: [
         { role: 'user', content: '(user just opened the conversation)' },
         { role: 'assistant', content: 'why youtube?' },
@@ -2884,7 +3055,7 @@ describe('listChatLogs', () => {
     expect(res.logs.map(l => `${l.domain}@${l.date}`)).toEqual([
       `com.instagram.android@${today()}`,
       `youtube.com@${today()}`,
-      'youtube.com@2026-01-01'
+      `youtube.com@${daysAgo(3)}`
     ]);
     expect(res.logs[0].label).toBe('Instagram');
     expect(res.logs[1].turns).toEqual([
@@ -2894,6 +3065,7 @@ describe('listChatLogs', () => {
     const all = JSON.stringify(res.logs);
     expect(all).not.toContain('about me');
     expect(all).not.toContain('let me in');
+    expect(all).not.toContain('too old');
   });
 
   it('serves the native hosts, which carry the settings page on mobile', async () => {
