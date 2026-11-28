@@ -684,20 +684,24 @@ ul#app-list li.list-empty, ul#setup-apps-list li.list-empty {
   .row-parts-list > .row-parts-add { min-height: 44px; }
 }
 
-/* Always-allowed accounts reuse the parts band wholesale — helper, chips, the
-   small add button. Only the typed handle is new: one box and its button on a
-   line, the box taking the room. */
-.row-accounts-input {
+/* Every always-allowed list (accounts, subreddits, Reddit posts) reuses the
+   parts band wholesale — helper, chips, the small add button. Only the typed
+   entry is new: one box and its button on a line, the box taking the room.
+   Keyed on the shared .row-allow-input, not on each list's own class: the
+   Reddit lists once fell through to the bare .row-parts-add (top-aligned,
+   nudged down 2px, box running the full width), so Reddit's "Add" buttons
+   sat crooked beside their inputs where every other site's lined up. */
+.row-allow-input {
   max-width: 34em;
   margin: 2px 0 0;
 }
 
-.row-accounts-input input {
+.row-allow-input input {
   flex: 1;
   min-width: 0;
 }
 
-.row-accounts-input .row-parts-add {
+.row-allow-input .row-parts-add {
   align-self: center;
   margin: 0;
 }

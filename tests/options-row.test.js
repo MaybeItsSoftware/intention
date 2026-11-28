@@ -1083,6 +1083,30 @@ describe('always-allowed accounts', () => {
   });
 });
 
+// Reddit's "Add subreddit" / "Add post" once sat crooked beside their boxes
+// while Instagram's "Add account" lined up: the CSS that lays out the typed
+// entry was keyed on the accounts list's own class, so the Reddit lists fell
+// through to the bare add-button rules. Every always-allowed list now shares
+// one class, and the stylesheet styles that class rather than any one list.
+describe('always-allowed entry lines share one layout', () => {
+  it('puts the shared class on every list, accounts and Reddit alike', () => {
+    const accounts = ctx.buildRowAccountsField('instagram.com', 'instagram.com', { maxGrants: 3 }, noop);
+    const reddit = ctx.buildRowRedditAllowField('reddit.com', 'Reddit', { maxGrants: 3 }, noop);
+    const groups = findAll(accounts, 'input-group').concat(findAll(reddit, 'input-group'));
+    expect(groups).toHaveLength(3);
+    for (const group of groups) {
+      expect(group.className.split(/\s+/)).toContain('row-allow-input');
+    }
+  });
+
+  it('styles the shared class, not one list by name', () => {
+    const css = readFileSync(new URL('../shared/options.css', import.meta.url), 'utf8');
+    expect(css).toMatch(/\.row-allow-input \.row-parts-add\s*\{[^}]*align-self:\s*center/);
+    expect(css).toMatch(/\.row-allow-input input\s*\{[^}]*flex:\s*1/);
+    expect(css).not.toMatch(/\.row-(accounts|reddit-[a-z]+)-input\b[^{]*\{/);
+  });
+});
+
 describe('Reddit allowances on the website row', () => {
   const build = entry => ctx.buildRowRedditAllowField('reddit.com', 'Reddit', entry, noop);
   const add = async (field, kind, text) => {

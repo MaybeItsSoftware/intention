@@ -1126,7 +1126,7 @@ function buildRowAccountsField(target, label, limitInfo, rerender) {
   }
 
   const group = document.createElement('div');
-  group.className = 'input-group row-accounts-input';
+  group.className = 'input-group row-allow-input row-accounts-input';
   const input = document.createElement('input');
   input.type = 'text';
   input.placeholder = '@username';
@@ -1229,7 +1229,7 @@ function buildRowRedditAllowField(target, label, limitInfo, rerender) {
     field.appendChild(chips);
 
     const group = document.createElement('div');
-    group.className = `input-group row-reddit-${kind}-input`;
+    group.className = `input-group row-allow-input row-reddit-${kind}-input`;
     const input = document.createElement('input');
     input.type = 'text';
     input.placeholder = kind === 'posts' ? 'Paste a Reddit post link' : 'r/subreddit or its link';
