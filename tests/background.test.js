@@ -2094,6 +2094,36 @@ describe('privileged message actions are gated on sender and intention', () => {
     expect((await ctx.getStatsForDomain('instagram.com')).negotiatedToday).toBe(0);
   });
 
+  it('grants an open shorter than its full length, and it still costs one open', async () => {
+    const { ctx } = loadBackground({ seed: WITH_OPENS });
+    const resp = await ctx.handleMessage(
+      { action: 'intentionGrant', domain: 'instagram.com', reason: 'check DMs', minutes: 4 }, NATIVE
+    );
+    expect(resp.grantedSession.intervalMinutes).toBe(4);
+    expect(await ctx.getIntention('instagram.com')).toMatchObject({ opensUsed: 1, opensLeft: 1 });
+  });
+
+  it('lets a short enough open through without a reason', async () => {
+    const { ctx } = loadBackground({ seed: WITH_OPENS });
+    const full = await ctx.handleMessage({ action: 'intentionGrant', domain: 'instagram.com', minutes: 5 }, NATIVE);
+    expect(full.denied).toBe('reason required');
+    const short = await ctx.handleMessage({ action: 'intentionGrant', domain: 'instagram.com', minutes: 3 }, NATIVE);
+    expect(short.grantedSession).toMatchObject({ intervalMinutes: 3, reason: '' });
+  });
+
+  it('refuses an open longer than the intention, or a length that is not a whole minute', async () => {
+    const { ctx, chrome } = loadBackground({ seed: WITH_OPENS });
+    for (const minutes of [6, 60, 0, -1, 2.5, 'abc']) {
+      const resp = await ctx.handleMessage(
+        { action: 'intentionGrant', domain: 'instagram.com', reason: 'check DMs', minutes }, NATIVE
+      );
+      expect(resp.grantedSession).toBeUndefined();
+      expect(resp.denied).toBe('invalid visit duration');
+    }
+    expect(chrome.storage._store.activeSessions ?? {}).toEqual({});
+    expect(await ctx.getIntention('instagram.com')).toMatchObject({ opensUsed: 0, opensLeft: 2 });
+  });
+
   it('refuses applySettingChange from any content script', async () => {
     const { ctx, chrome } = loadBackground({ seed: BLOCKED });
     const resp = await ctx.handleMessage(

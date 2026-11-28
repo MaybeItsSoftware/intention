@@ -2133,7 +2133,7 @@ function renderIntentionGateUI({ mode, domain }) {
   const messagesEl = root.querySelector("#int-messages");
   const actionsEl = root.querySelector("#int-gate-actions");
   const noteEl = root.querySelector(".int-note");
-  const visitDraft = { reason: "", minutes: 1 };
+  const visitDraft = { reason: "", minutes: null };
 
   renderTargetHeading(targetEl, {
     domain,

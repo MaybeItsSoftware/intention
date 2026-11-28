@@ -3673,8 +3673,8 @@ async function grantSession({ sessionKey, tabId, domain, isApp, minutes, reason,
   return session;
 }
 
-// One of the day's intended opens: a timed pass of the intention's length,
-// with no conversation and no credit. Same bookkeeping as a negotiated pass —
+// One of the day's intended opens: a timed pass of the length the user chose
+// (up to the intention's length, or today's remaining budget), with no conversation and no credit. Same bookkeeping as a negotiated pass —
 // it goes through grantSession — so it counts toward the day the same way.
 const intentionGrantLocks = new Map();
 
@@ -3695,8 +3695,10 @@ async function intentionGrantUnlocked({ tabId, domain, isApp, reason, minutes, a
 
   const intention = await getIntention(domain);
   // The gate runs the same check before it enables its button; this is the
-  // copy that holds when something other than the gate asks.
-  const length = intention.mode === 'dailyTime' ? Number(minutes) : intention.minutesEach;
+  // copy that holds when something other than the gate asks. An open may be
+  // asked for shorter than its full length; one asked for with no length (an
+  // older gate) is the full length, as it always was.
+  const length = intention.mode === 'dailyTime' || minutes != null ? Number(minutes) : intention.minutesEach;
   const needsReason = visitNeedsReason(length, intention.reasonFreeMinutes);
   const why = needsReason && typeof reason === 'string' ? reason.trim().slice(0, 500) : '';
   if (needsReason && visitReasonProblem(why)) {
@@ -3717,9 +3719,14 @@ async function intentionGrantUnlocked({ tabId, domain, isApp, reason, minutes, a
   }
   if (intention.opens === 0) return { denied: 'blocked', intention };
   if (intention.opensLeft <= 0) return { denied: 'intention spent', intention };
+  // Never longer than an open: a shorter one still spends a whole open, so
+  // this can only ever tighten the day.
+  if (!Number.isInteger(length) || length < 1 || length > intention.minutesEach) {
+    return { denied: 'invalid visit duration', intention };
+  }
 
   const grantedSession = await grantSession({
-    sessionKey, tabId, domain, isApp, minutes: intention.minutesEach, reason: why,
+    sessionKey, tabId, domain, isApp, minutes: length, reason: why,
     androidForegroundTime
   });
   return { grantedSession };

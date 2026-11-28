@@ -462,26 +462,38 @@ function sendChatMessage(message, timeoutMs = CHAT_TIMEOUT_MS) {
   });
 }
 
-// The free intention visit. A daily time budget picks the length with a
-// stepper that starts at one minute; a fixed-length open has its length set
-// already. Either way the reason field only appears once the visit is longer
-// than the user's reason-free minutes (rules.js), and what is typed there has
-// to be words rather than a keyboard mash. Both the page overlay and the
-// native/redirect gate use this same form before spending an open.
+// The free intention visit. Its length is picked with a stepper, whose
+// number is also a field for typing a length straight in. A daily time
+// budget starts it at one minute and lets it run to whatever is left today.
+// A fixed-length open starts at the full length of an open and can be cut
+// shorter: a shorter open is still one open, it just ends sooner. Either way
+// the reason field only appears once the visit is longer than the user's
+// reason-free minutes (rules.js), so stepping an open down under that line
+// skips the reason too. What is typed there has to be words rather than a
+// keyboard mash. Both the page overlay and the native/redirect gate use this
+// same form before spending an open.
 function createIntentionVisitForm(container, intention, draft, onChange) {
   const fields = document.createElement('div');
   fields.className = 'int-visit-fields';
   const reasonFree = normalizeReasonFreeMinutes(intention.reasonFreeMinutes);
+  const isDailyTime = intention.mode === 'dailyTime';
 
   let minutes = intention.minutesEach;
   let maxMinutes = minutes;
   let paintStepper = () => {};
-  if (intention.mode === 'dailyTime') {
+  if (isDailyTime) {
     maxMinutes = Number(intention.visitMinutesMax) > 0
       ? Math.min(intention.minutesLeft, intention.visitMinutesMax)
       : intention.minutesLeft;
     minutes = Math.min(maxMinutes, Math.max(1, Math.floor(Number(draft.minutes)) || 1));
-
+  } else if (draft.minutes != null) {
+    // Painting the same gate again (a refused grant, a live count arriving)
+    // keeps the length already chosen rather than snapping back to the full
+    // open.
+    minutes = Math.min(maxMinutes, Math.max(1, Math.floor(Number(draft.minutes)) || maxMinutes));
+  }
+  // A one-minute open has nothing to choose between.
+  if (isDailyTime || maxMinutes > 1) {
     // One minute at a time up to five, then fives: the short visits are the
     // ones worth fine control, and thirty taps to reach half an hour is not.
     const up = m => Math.min(maxMinutes, m < 5 ? m + 1 : m - (m % 5) + 5);
@@ -534,7 +546,10 @@ function createIntentionVisitForm(container, intention, draft, onChange) {
       less.disabled = !(minutes > 1);
       more.disabled = !(minutes < maxMinutes);
     };
-    const clamp = m => Math.min(maxMinutes, Math.max(1, Number.isInteger(m) ? m : 1));
+    // An emptied field falls back to where the stepper starts: one minute of
+    // a budget, or the whole of an open.
+    const start = isDailyTime ? 1 : maxMinutes;
+    const clamp = m => Math.min(maxMinutes, Math.max(1, Number.isInteger(m) ? m : start));
     const step = by => { editing = false; minutes = by(clamp(minutes)); changed(); };
     less.addEventListener('click', () => step(down));
     more.addEventListener('click', () => step(up));
@@ -587,13 +602,15 @@ function createIntentionVisitForm(container, intention, draft, onChange) {
     // says what it wants, and the disabled button says the rest.
     hint.textContent = state.needsReason && reasonInput.value.trim() ? state.problem : '';
     hint.hidden = !hint.textContent;
-    note.textContent = intention.mode === 'dailyTime' && minutes > maxMinutes
-      ? `Up to ${maxMinutes} min this time.`
+    note.textContent = minutes > maxMinutes
+      ? isDailyTime ? `Up to ${maxMinutes} min this time.` : `Up to ${maxMinutes} min an open.`
       : state.needsReason
         ? `Over ${reasonFree} min needs a reason.`
-        : reasonFree > 0 && intention.mode === 'dailyTime'
+        : reasonFree > 0 && isDailyTime
           ? `Up to ${reasonFree} min without a reason.`
-          : '';
+          : !isDailyTime && minutes < maxMinutes
+            ? 'A shorter visit still uses one open.'
+            : '';
     note.hidden = !note.textContent;
     return state;
   };
@@ -610,12 +627,15 @@ function createIntentionVisitForm(container, intention, draft, onChange) {
 
 // The take button's words, which follow the stepper.
 function intentionTakeLabel(intention, mode, minutes) {
-  if (intention.mode === 'dailyTime') {
-    // Mid-edit the field can be empty; the button waits for a number.
-    if (!Number.isInteger(minutes) || minutes < 1) return 'Unlock';
-    return `Unlock for ${minutes} ${minutes === 1 ? 'minute' : 'minutes'}`;
+  // Mid-edit the field can be empty; the button waits for a number.
+  const chosen = Number.isInteger(minutes) && minutes >= 1;
+  const length = chosen ? `${minutes} ${minutes === 1 ? 'minute' : 'minutes'}` : '';
+  if (intention.mode === 'dailyTime') return chosen ? `Unlock for ${length}` : 'Unlock';
+  if (mode === 'checkin') {
+    // The full length is what "another open" already means.
+    return chosen && minutes !== intention.minutesEach ? `Use another open for ${length}` : 'Use another open';
   }
-  return mode === 'checkin' ? 'Use another open' : `Open for ${intention.minutesEach} minutes`;
+  return chosen ? `Open for ${length}` : 'Open';
 }
 
 // The conversation itself: a thinking bubble, a request, and a reply typed

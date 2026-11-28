@@ -451,6 +451,66 @@ describe('when the background never answers', () => {
       expect(sent[0]).toMatchObject({ action: 'intentionGrant', reason: 'Read the event details', minutes: 5 });
     });
 
+    it('lets an open be cut shorter, down past the point a reason is needed', async () => {
+      vi.useFakeTimers();
+      const sent = [];
+      const dom = loadContent({
+        storage: { setupComplete: true, blockedDomains: ['instagram.com'] },
+        sendMessage: (message, cb) => {
+          if (message.action === 'checkPageMatch') cb({ setupComplete: true, isBlocked: true, matchedDomain: 'instagram.com', accessRoute: 'hosted', session: null, intention: { opens: 3, minutesEach: 15, opensUsed: 0, reasonFreeMinutes: 3 } });
+          if (message.action === 'intentionGrant') { sent.push(message); cb({ grantedSession: { intervalMinutes: message.minutes } }); }
+        }
+      });
+      await vi.advanceTimersByTimeAsync(10000);
+      const take = dom.created.find(el => el.className === 'int-solid-btn');
+      const field = dom.created.find(el => el.className === 'int-step-input');
+      const note = dom.created.find(el => el.className === 'int-visit-note');
+      const reasonLabel = dom.created.find(el => el.className === 'int-visit-label');
+      const [less, more] = dom.created.filter(el => el.className === 'int-step-btn');
+
+      // It starts at the whole open, which is as long as it goes.
+      expect(field.value).toBe('15');
+      expect(more.disabled).toBe(true);
+      expect(take.textContent).toBe('Open for 15 minutes');
+      expect(reasonLabel.hidden).toBe(false);
+
+      // Typed past the open: held, and told why.
+      field.value = '20';
+      field._on.input[0]();
+      expect(take.disabled).toBe(true);
+      expect(note.textContent).toBe('Up to 15 min an open.');
+      field._on.blur[0]();
+      expect(field.value).toBe('15');
+
+      field.value = '7';
+      field._on.input[0]();
+      expect(take.textContent).toBe('Open for 7 minutes');
+      less._on.click[0]();
+      less._on.click[0]();
+      less._on.click[0]();
+      expect(field.value).toBe('3');
+      expect(reasonLabel.hidden).toBe(true);
+      expect(take.disabled).toBe(false);
+      expect(note.textContent).toBe('A shorter visit still uses one open.');
+      press(take);
+      expect(sent[0]).toMatchObject({ action: 'intentionGrant', minutes: 3, reason: '' });
+      vi.useRealTimers();
+    });
+
+    it('shows no stepper for a one-minute open', async () => {
+      vi.useFakeTimers();
+      const dom = loadContent({
+        storage: { setupComplete: true, blockedDomains: ['instagram.com'] },
+        sendMessage: (message, cb) => {
+          if (message.action === 'checkPageMatch') cb({ setupComplete: true, isBlocked: true, matchedDomain: 'instagram.com', accessRoute: 'hosted', session: null, intention: { opens: 2, minutesEach: 1, opensUsed: 0, reasonFreeMinutes: 3 } });
+        }
+      });
+      await vi.advanceTimersByTimeAsync(10000);
+      expect(dom.created.some(el => el.className === 'int-visit-stepper')).toBe(false);
+      expect(dom.created.find(el => el.className === 'int-solid-btn').textContent).toBe('Open for 1 minute');
+      vi.useRealTimers();
+    });
+
     it('lets a daily time intention choose this visit length within the remaining time', async () => {
       vi.useFakeTimers();
       const sent = [];

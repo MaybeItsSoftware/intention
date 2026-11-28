@@ -328,7 +328,7 @@ async function renderCoachUI() {
 // opens left (one tap, free), spent with a coach to ask (offered, never
 // started unasked — it spends credit), and spent with no credit (the paywall,
 // because the coach is the only way past).
-const intentionVisitDraft = { reason: '', minutes: 1 };
+const intentionVisitDraft = { reason: '', minutes: null };
 function renderIntentionUI(intention) {
   const panel = document.getElementById('int-intention');
   const heading = document.getElementById('int-heading');
