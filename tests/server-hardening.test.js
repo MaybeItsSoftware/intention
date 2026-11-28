@@ -32,7 +32,8 @@ const {
   APPLE_RECEIPT_SIGNING_OID, APPLE_WWDR_INTERMEDIATE_OID
 } = await import('../server/src/apple.js');
 const { verifyGooglePurchase } = await import('../server/src/google.js');
-const { callCoachLLM } = await import('../server/src/llm.js');
+const { callCoachLLM, UpstreamError } = await import('../server/src/llm.js');
+const { ChatUsage } = await import('../server/src/stats.js');
 const { Reservations } = await import('../server/src/reservations.js');
 const { RateLimiter } = await import('../server/src/ratelimit.js');
 const { MemoryReportStore, FileReportStore } = await import('../server/src/reports.js');
@@ -714,6 +715,125 @@ describe('POST /v1/admin/revoke', () => {
   it('refuses a body that names no well-formed subject', async () => {
     expect((await post('/v1/admin/revoke', { subject: 'nope' }, admin)).status).toBe(400);
     expect((await post('/v1/admin/revoke', {}, admin)).status).toBe(400);
+  });
+});
+
+describe('GET /v1/admin/stats', () => {
+  const ADMIN = 'a'.repeat(48);
+  const admin = { authorization: `Bearer ${ADMIN}` };
+  const get = (headers = {}, d = deps(), ip = '203.0.113.9') =>
+    handleRequest({ method: 'GET', path: '/v1/admin/stats', headers, ip }, d);
+  const byKey = (body) => Object.fromEntries(body.metrics.map(m => [m.key, m]));
+  const chat = (token, d) =>
+    post('/v1/chat', { messages: [{ role: 'user', content: 'hi' }] }, { authorization: `Bearer ${token}` }, d);
+
+  beforeEach(() => override(config, { adminSecret: ADMIN }));
+
+  it('does not exist unless a long admin secret is configured', async () => {
+    override(config, { adminSecret: '' });
+    expect((await get(admin)).status).toBe(404);
+    override(config, { adminSecret: 'short' });
+    expect((await get({ authorization: 'Bearer short' })).status).toBe(404);
+  });
+
+  it('refuses a wrong or missing secret', async () => {
+    expect((await get({ authorization: `Bearer ${'b'.repeat(48)}` })).status).toBe(401);
+    expect((await get()).status).toBe(401);
+  });
+
+  it('answers the generic envelope', async () => {
+    const res = await get(admin);
+    expect(res.status).toBe(200);
+    expect(Object.keys(res.body).sort()).toEqual(['alerts', 'app', 'generatedAt', 'metrics', 'status', 'version']);
+    expect(res.body.app).toBe('intention');
+    expect(typeof res.body.version).toBe('string');
+    expect(new Date(res.body.generatedAt).toISOString()).toBe(res.body.generatedAt);
+    expect(['ok', 'degraded', 'down']).toContain(res.body.status);
+    for (const m of res.body.metrics) {
+      expect(Object.keys(m).sort()).toEqual(['key', 'label', 'unit', 'value', 'window']);
+      expect(typeof m.value).toBe('number');
+    }
+    for (const a of res.body.alerts) expect(['info', 'warning', 'danger']).toContain(a.level);
+  });
+
+  it('prefers the Cloud Run revision as the version', async () => {
+    vi.stubEnv('K_REVISION', 'intention-00042-abc');
+    try {
+      expect((await get(admin)).body.version).toBe('intention-00042-abc');
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it('counts accounts, credit, purchases and chat without leaking identifiers', async () => {
+    const d = deps({ chatUsage: new ChatUsage() });
+    // Google writes the record under the order id and the purchase token; it counts once.
+    await post('/v1/entitlement/verify', { platform: 'google', receipt: { purchaseToken: 'ptoken-1' } }, {}, d);
+    adjustBalance(subjectFor('apple', 'empty'), 0, d.store);
+    const verified = await post('/v1/entitlement/verify', { platform: 'apple', receipt: 'r' }, {}, d);
+    await chat(verified.body.token, d);
+    await post('/v1/admin/revoke', { platform: 'apple', accountToken: 'acct-apple-1' }, admin, d);
+
+    const res = await get(admin, d);
+    const m = byKey(res.body);
+    expect(m.accounts_total.value).toBe(3);
+    expect(m.accounts_with_credit.value).toBe(2);
+    expect(m.purchases_apple_24h.value).toBe(1);
+    expect(m.purchases_google_24h).toMatchObject({ value: 1, window: '24h' });
+    expect(m.purchases_apple_30d.value).toBe(1);
+    expect(m.purchases_total.value).toBe(2);
+    expect(m.revoked_accounts_total.value).toBe(1);
+    expect(m.credit_liability_gbp.unit).toBe('GBP');
+    expect(m.credit_liability_gbp.value).toBeGreaterThan(0);
+    expect(m.chat_requests_24h.value).toBe(1);
+    expect(m.chat_active_accounts_24h.value).toBe(1);
+    expect(m.chat_input_tokens_24h.value).toBe(10);
+    expect(m.chat_output_tokens_24h.value).toBe(10);
+
+    const text = JSON.stringify(res.body);
+    for (const secret of [subjectFor('apple', 'acct-apple-1'), 'txn-1', 'ptoken-1', 'order-1', verified.body.token]) {
+      expect(text).not.toContain(secret);
+    }
+  });
+
+  it('counts upstream LLM failures and warns when they dominate', async () => {
+    const d = deps({ chatUsage: new ChatUsage(), callCoachLLM: async () => { throw new UpstreamError('Anthropic 500'); } });
+    const verified = await post('/v1/entitlement/verify', { platform: 'apple', receipt: 'r' }, {}, d);
+    for (let i = 0; i < 5; i++) await chat(verified.body.token, d);
+    const res = await get(admin, d);
+    expect(byKey(res.body).chat_upstream_errors_24h.value).toBe(5);
+    expect(res.body.status).toBe('degraded');
+    expect(res.body.alerts.some(a => a.level === 'warning' && /upstream/.test(a.message))).toBe(true);
+  });
+
+  it('is ok when the config is complete and degraded when it is not', async () => {
+    const d = deps({ chatUsage: new ChatUsage() });
+    override(config.apple, { issuerId: 'i', keyId: 'k', privateKey: 'p' });
+    override(config.google, { clientEmail: 'e', privateKey: 'p', webhookSecret: 'w' });
+    expect((await get(admin, d)).body.status).toBe('ok');
+    override(config.google, { clientEmail: '' });
+    const res = await get(admin, d);
+    expect(res.body.status).toBe('degraded');
+    expect(res.body.alerts.some(a => a.level === 'warning' && /Play/.test(a.message))).toBe(true);
+  });
+
+  it('is down, with no store metrics, when the store probe fails', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    const broken = new MemoryStore();
+    broken.set = () => { throw new Error('disk gone'); };
+    const res = await get(admin, deps({ store: broken }));
+    expect(res.status).toBe(200);
+    expect(res.body.status).toBe('down');
+    expect(res.body.alerts[0].level).toBe('danger');
+    expect(byKey(res.body).accounts_total).toBeUndefined();
+    expect(byKey(res.body).chat_requests_24h).toBeDefined();
+  });
+
+  it('is rate limited per IP at 120 an hour', async () => {
+    const d = deps();
+    for (let i = 0; i < 120; i++) expect((await get(admin, d)).status).toBe(200);
+    expect((await get(admin, d)).status).toBe(429);
+    expect((await get(admin, d, '198.51.100.1')).status).toBe(200);
   });
 });
 

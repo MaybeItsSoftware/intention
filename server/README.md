@@ -66,6 +66,8 @@ key can't fill a gap.
 | `POST /v1/webhooks/google` | Token / PubSub | Google Play RTDN (refund/cancellation clawback) |
 | `POST /v1/report` | — (Bearer optional) | `{ reported, prompt?, note?, provider?, model? }` → a user's report of something the coach said |
 | `POST /v1/admin/revoke` | Bearer `INTENTION_ADMIN_SECRET` | `{ subject }` or `{ platform, accountToken }` → revokes every token the subject holds (balance untouched). 404 unless the secret is set and ≥ 32 chars |
+| `POST /v1/admin/move-balance` | Bearer `INTENTION_ADMIN_SECRET` | `{ from, to }` (subjects, or `fromPlatform`/`fromAccountToken` and `toPlatform`/`toAccountToken`), optional `{ platform, purchaseTokens }` → moves a whole balance to a reinstalled device and re-points the named purchase records |
+| `GET /v1/admin/stats` | Bearer `INTENTION_ADMIN_SECRET` | Aggregate counts for the operator dashboard — see [Operator stats](#operator-stats). 120/hour/IP |
 
 A refund clawback (either webhook) also revokes the refunded subject's
 tokens, so nothing minted on the refunded money keeps working; the client
@@ -261,6 +263,74 @@ ahead of disk: `FileStore.batch()` journals every key a unit of work touches
 and restores them all if the flush fails. A credit, and a refund, each write as
 one batch, so a purchase is recorded as credited together with its balance or
 not at all, and the client gets a 503 `store_unavailable` and retries.
+
+## Operator stats
+
+`GET /v1/admin/stats` is what the central admin dashboard polls (server-side)
+for every app, so its envelope is generic rather than Intention-shaped:
+
+```bash
+curl -s -H "Authorization: Bearer $INTENTION_ADMIN_SECRET" \
+  https://api.intention.maybeitssoftware.co.uk/v1/admin/stats
+```
+
+```json
+{
+  "app": "intention",
+  "version": "intention-00042-abc",
+  "generatedAt": "2026-11-28T12:00:00.000Z",
+  "status": "ok",
+  "metrics": [
+    { "key": "accounts_total", "label": "Accounts", "value": 123, "unit": null, "window": null },
+    { "key": "purchases_apple_24h", "label": "Apple purchases", "value": 4, "unit": null, "window": "24h" }
+  ],
+  "alerts": [
+    { "level": "info", "message": "Chat counters are per instance and cover 6h since this instance started." }
+  ]
+}
+```
+
+Auth and limits are the other admin routes': same secret, compared in
+constant time, 404 while it is unset or under 32 characters, 401 for a wrong
+one. Rate-limited to 120 requests/hour/IP (a 30-second poll).
+
+- **`version`** is `K_REVISION` (the Cloud Run revision) when set, otherwise
+  `server/package.json`'s version.
+- **`status`** is `down` when the store probe `/health` runs fails, `degraded`
+  when any `warning` or `danger` alert is raised, otherwise `ok`.
+- **`alerts`**: a failing store, missing `INTENTION_STATE_FILE` in production,
+  missing Apple / Play credentials or `INTENTION_WEBHOOK_SECRET`, unverified-
+  receipt or test-purchase switches left on in production, and ≥ 20% of LLM
+  calls failing upstream over 24h (once there are at least 5).
+
+Metrics — counts only; no subject, transaction id, purchase token or bearer
+token is ever in the response:
+
+| Key | Unit / window | From |
+|-----|---------------|------|
+| `accounts_total` | — | `balance:` records (every account that has ever been credited, including spent-to-zero) |
+| `accounts_with_credit` | — | balances > 0 |
+| `credit_balance_total` | credits | sum of positive balances, as shown in the app |
+| `credit_liability_gbp` | GBP | the same in £ |
+| `purchases_apple_24h`, `purchases_google_24h` | 24h | production purchase records by `creditedAt`, each counted once |
+| `purchases_apple_30d`, `purchases_google_30d` | 30d | 〃 |
+| `purchases_total` | — | every production purchase record |
+| `credit_sold_gbp_30d` | GBP, 30d | credit actually granted (net of commission and skim) |
+| `sandbox_purchases_30d` | 30d | sandbox / App Review purchases, kept out of the counts above |
+| `refunds_30d` | 30d | records by `refundedAt` |
+| `revoked_accounts_total` | — | subjects whose token version is above 0 (refund or admin revoke) |
+| `chat_requests_24h` | 24h | successful coach calls |
+| `chat_active_accounts_24h` | 24h | distinct accounts among them |
+| `chat_input_tokens_24h`, `chat_output_tokens_24h` | tokens, 24h | LLM usage (input includes cache reads/writes) |
+| `chat_upstream_errors_24h` | 24h | coach calls the LLM provider failed |
+
+The store metrics come from one pass over the in-process Map (FileStore only
+mirrors it to disk), memoised for a minute — a memory walk with no I/O, cheaper
+than any single ledger write. They are omitted when the store probe fails. The
+`chat_*` counters live in memory (`src/stats.js`): per instance, reset on
+restart, so with more than one instance each answers for itself. There is no
+"last seen" per account in the ledger, so the only activity measure is
+`chat_active_accounts_24h`.
 
 ## Tests
 

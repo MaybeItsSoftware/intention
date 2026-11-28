@@ -311,7 +311,7 @@ export function assertBootConfig(log = console) {
     (log.error || log.warn)('[intention] APPLE_PRIVATE_KEY is set but is not a readable private key — every Apple purchase will fail to verify.');
   }
   if (config.adminSecret && config.adminSecret.length < 32) {
-    log.warn('[intention] INTENTION_ADMIN_SECRET is shorter than 32 characters, so /v1/admin/revoke stays disabled.');
+    log.warn('[intention] INTENTION_ADMIN_SECRET is shorter than 32 characters, so the /v1/admin/* routes stay disabled.');
   }
   if (!config.google.clientEmail || !config.google.privateKey) {
     log.warn('[intention] Play Developer API credentials missing — Android purchases cannot be verified.');

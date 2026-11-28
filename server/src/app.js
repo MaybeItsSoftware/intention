@@ -15,6 +15,7 @@ import { callCoachLLM, UpstreamError } from './llm.js';
 import { reservations } from './reservations.js';
 import { rateLimiter } from './ratelimit.js';
 import { logEvent, newRequestId } from './log.js';
+import { buildStats, chatUsage } from './stats.js';
 
 // Request handling, kept transport-agnostic: `handleRequest` takes a plain
 // { method, path, headers, body, ip, query } and returns { status, body }.
@@ -74,7 +75,11 @@ const IP_LIMITS = {
   // Operator-only, so legitimate use is a handful of calls a day; the limit is
   // what makes guessing the admin secret pointless on top of its length.
   '/v1/admin/revoke': { limit: 10, windowMs: HOUR },
-  '/v1/admin/move-balance': { limit: 10, windowMs: HOUR }
+  '/v1/admin/move-balance': { limit: 10, windowMs: HOUR },
+  // Read-only and polled by the operator dashboard (every 30s is 120/hour),
+  // so it gets more room than the mutating admin routes. Still per IP and
+  // still in front of the secret check.
+  '/v1/admin/stats': { limit: 120, windowMs: HOUR }
 };
 
 // Failed recoveries are tracked separately from volume: a miss
@@ -99,6 +104,13 @@ export async function handleRequest({ method, path, headers = {}, body = null, q
 
   if (method === 'GET' && path === '/health') {
     return healthEndpoint(backing, limiter, ip);
+  }
+  if (method === 'GET' && path === '/v1/admin/stats') {
+    const statsLimit = IP_LIMITS[path];
+    if (!limiter.check(`ip:${path}`, ip || 'unknown', statsLimit.limit, statsLimit.windowMs)) {
+      return rateLimited();
+    }
+    return adminStatsEndpoint(headers, backing, deps.chatUsage || chatUsage);
   }
   if (method !== 'POST') {
     return json(405, { error: 'Method not allowed', code: 'method_not_allowed' });
@@ -172,9 +184,16 @@ function healthEndpoint(backing, limiter, ip) {
   if (!limiter.check('ip:/health', ip || 'unknown', HEALTH_LIMIT.limit, HEALTH_LIMIT.windowMs)) {
     return rateLimited();
   }
-  // Readiness, not liveness: a store round-trip, including a real write, so a
-  // FileStore whose volume unmounted after boot fails here rather than at the
-  // next purchase. Boot-time config problems already stop the process.
+  return probeStore(backing)
+    ? json(200, { ok: true })
+    : json(503, { ok: false, code: 'store_unavailable' });
+}
+
+// Readiness, not liveness: a store round-trip, including a real write, so a
+// FileStore whose volume unmounted after boot fails here rather than at the
+// next purchase. Boot-time config problems already stop the process. Shared
+// by /health and /v1/admin/stats, so both throttle the write the same way.
+function probeStore(backing) {
   try {
     const previous = Number(backing.get(HEALTH_PROBE_KEY) || 0);
     const now = Date.now();
@@ -184,10 +203,10 @@ function healthEndpoint(backing, limiter, ip) {
     } else if (!(previous > 0)) {
       throw new Error('probe read back empty');
     }
-    return json(200, { ok: true });
+    return true;
   } catch (e) {
     console.error('[intention] health probe failed', e);
-    return json(503, { ok: false, code: 'store_unavailable' });
+    return false;
   }
 }
 
@@ -811,9 +830,13 @@ async function chatEndpoint(headers, body, deps, backing, limiter) {
   holds.acquire(claims.sub, estimateMicros);
 
   const llm = deps.callCoachLLM || callCoachLLM;
+  const usageCounters = deps.chatUsage || chatUsage;
   let result;
   try {
     result = await llm({ system, messages, tools });
+  } catch (e) {
+    if (e instanceof UpstreamError) usageCounters.recordUpstreamError();
+    throw e;
   } finally {
     // Must run on the error path too, or a failed upstream call leaves credit
     // held against a request that will never bill.
@@ -827,6 +850,7 @@ async function chatEndpoint(headers, body, deps, backing, limiter) {
   // the hold adds is a bound: the overdraft is at most one estimate no matter
   // how many requests arrive at once, where before it was unbounded.
   const usage = result.usage || {};
+  usageCounters.recordCall(claims.sub, usage);
   const costMicros = priceMicros(usage);
   const newBalance = adjustBalance(claims.sub, -costMicros, backing);
   // estimate-vs-actual is how the reservation's overdraft bound gets verified
@@ -1017,6 +1041,14 @@ function adminMoveBalanceEndpoint(headers, body, backing) {
   });
   logEvent('balance_moved', { from, to, balance, repointed, by: 'admin' });
   return json(200, { ok: true, from, to, balanceMicros: balance, repointed });
+}
+
+// Aggregate counts for the operator dashboard; see stats.js. Read-only apart
+// from the throttled health-probe write it shares with /health.
+function adminStatsEndpoint(headers, backing, usage) {
+  const denied = adminGate(headers);
+  if (denied) return denied;
+  return json(200, buildStats({ backing, usage, storeHealthy: probeStore(backing) }));
 }
 
 // ---- Reports --------------------------------------------------------------
