@@ -343,6 +343,20 @@ self-signed chain, which it must reject.
 
 ## Deploying
 
+**Production is not deployed by CI.** Releases ship the apps only; the server
+goes out by hand. It runs on Cloud Run as `intention-backend` in
+`europe-west1`, project `intention-app-mis`, behind
+`api.intention.maybeitssoftware.co.uk`. Secrets come from Secret Manager in the
+same project and carry over between deploys. From the repo root:
+
+```sh
+gcloud run deploy intention-backend --project intention-app-mis \
+  --region europe-west1 --source server
+```
+
+Roll back with `gcloud run services update-traffic intention-backend
+--project intention-app-mis --region europe-west1 --to-revisions=REVISION=100`.
+
 Any Node host works. Point the apps at it by setting the `backendUrl` key in
 extension storage, or by changing `DEFAULT_INTENTION_BACKEND_URL` in
 `shared/providers.js` (then `scripts/sync.sh`). Terminate TLS in front of it —
