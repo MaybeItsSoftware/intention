@@ -662,7 +662,7 @@ const OVERLAY_CSS = `/* The gate and status badge's own tokens, declared on thei
   letter-spacing: 0.02em;
   color: var(--paper);
   background: var(--ink);
-  border-radius: 5px;
+  border-radius: 6px;
   cursor: pointer;
 }
 
