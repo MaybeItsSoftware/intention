@@ -1,3 +1,9 @@
+## [1.8.0](https://github.com/MaybeItsSoftware/intention/compare/v1.7.0...v1.8.0) (2026-11-28)
+
+### Features
+
+* **server:** break paid sales down into fees, payout, credit and margin ([ecda81f](https://github.com/MaybeItsSoftware/intention/commit/ecda81fa3e1307c56605dc0fc3f79852615fab0e))
+
 ## [1.7.0](https://github.com/MaybeItsSoftware/intention/compare/v1.6.1...v1.7.0) (2026-11-28)
 
 ### Features

@@ -20,8 +20,8 @@ android {
         applicationId = "uk.co.maybeitssoftware.intention"
         minSdk = 26
         targetSdk = 36
-        versionCode = 84
-        versionName = "1.7.0"
+        versionCode = 85
+        versionName = "1.8.0"
         // Tramline release builds pass -PversionCode=/-PversionName=; local
         // builds and scripts/bump-version.sh keep using the literals above.
         (project.findProperty("versionCode") as String?)?.let { versionCode = it.toInt() }
