@@ -88,8 +88,8 @@
   /* ---- One radius scale, and nothing between ---- */
   --radius-shell: 20px;      /* outermost app shell only */
   --radius-card: 8px;        /* cards, panels, popovers */
-  --radius-control: 6px;     /* buttons, inputs, chips, tooltips */
-  --radius-pill: 9999px;     /* pills, badges, avatars */
+  --radius-control: 6px;     /* buttons, inputs, chips, badges, status tags, tooltips */
+  --radius-pill: 9999px;     /* genuinely round things only: dots, knobs, avatars, spinners */
 }
 
 /* Dark is the same grape hue pulled down, never a neutral grey. Accents keep

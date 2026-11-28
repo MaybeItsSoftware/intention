@@ -215,3 +215,19 @@ describe('Delete my coaching data', () => {
     expect(block).toContain('What your coach has noticed');
   });
 });
+
+// House style: chips, badges and status tags are squarish 6px rectangles,
+// never capsules. The pill radius is for genuinely round things only.
+describe('no pill-shaped chips or tags', () => {
+  const css = source('options.css');
+  const radiusOf = (selector) => {
+    const at = css.indexOf(`\n${selector} {`);
+    expect(at, selector).toBeGreaterThan(-1);
+    return css.slice(at, css.indexOf('}', at)).match(/border-radius:\s*([^;]+);/)?.[1];
+  };
+
+  it.each(['.row-part-chip', '.row-part-chip-remove', '.recommend-card', '.recommend-card-add',
+    '.status-tag', '.row-mode-toggle', '.pill', '.credit-chip', '.setup-mode-chip'])('%s uses the 6px control radius', (selector) => {
+    expect(radiusOf(selector)).toBe('var(--radius-control)');
+  });
+});
