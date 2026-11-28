@@ -1035,27 +1035,35 @@ async function importBlocklistFile(event) {
 }
 
 // The user's own deletion request (Privacy card, store builds only). It
-// removes what lives on the server, plus the coach conversations kept on this
-// device; settings and usage stay until the app is removed, and the confirm
-// says which is which so nobody is surprised either way.
+// removes what lives on the server, plus the coach conversations and the
+// coach's notes kept on this device; settings and usage stay until the app is
+// removed, and the confirm says which is which so nobody is surprised either
+// way.
 async function deleteCoachingDataFlow() {
   const btn = document.getElementById('delete-data-btn');
   const ok = window.confirm('Delete your coaching data from the developer’s server?\n\n' +
     'This removes your coaching credit balance, the purchase records linked to it, and any coach messages you reported. ' +
     'Any unused credit is lost and can’t be restored or refunded.\n\n' +
-    'Your coach conversations kept on this device are deleted too. ' +
+    'Your coach conversations and what your coach has noticed about you, kept on this device, are deleted too. ' +
     'Your blocked sites, apps and usage history stay on this device until you remove Intention.');
   if (!ok) return;
   if (btn) btn.disabled = true;
   setStatus('delete-data-status', 'Deleting…', '');
-  // The local transcripts go first and regardless of the server: they are
-  // coaching data too, and an offline device must not keep them just because
-  // the request below could not reach the developer.
+  // The local transcripts and the coach's notes go first and regardless of
+  // the server: they are coaching data too, and an offline device must not
+  // keep them just because the request below could not reach the developer.
+  // Separate steps, so one failing does not leave the other behind.
   try {
     await sendBg({ action: 'clearChatLogs' });
     renderChatLogs().catch(() => {});
   } catch (e) {
     console.warn('Intention: could not clear local conversations', e);
+  }
+  try {
+    await sendBg({ action: 'clearCoachObservations' });
+    renderCoachObservations().catch(() => {});
+  } catch (e) {
+    console.warn('Intention: could not clear the coach notes', e);
   }
   try {
     const result = await deleteCoachingData(await currentBackendUrl());

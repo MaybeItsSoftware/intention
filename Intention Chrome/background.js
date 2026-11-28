@@ -1453,6 +1453,15 @@ async function clearChatLogs() {
   return { ok: true };
 }
 
+// The rest of "Delete my coaching data" on this device: the notes the coach
+// keeps about the user between conversations ("What your coach has noticed").
+// Through mutateStorage, so a note_observation landing at the same moment
+// cannot write the old list back over the cleared one.
+async function clearCoachObservations() {
+  await mutateStorage('coachObservations', () => [], []);
+  return { ok: true };
+}
+
 function pageContextMatchesDomain(pageCtx, domain) {
   const url = pageCtx && typeof pageCtx.url === 'string' ? pageCtx.url : '';
   if (!url || !domain) return false;
@@ -1608,6 +1617,10 @@ async function handleMessage(message, sender) {
       // hosts only, never a content script.
       if (senderTrust(sender) === 'content') return { ok: false };
       return clearChatLogs();
+    case 'clearCoachObservations':
+      // Same bar as clearChatLogs: a page must not wipe the coach's notes.
+      if (senderTrust(sender) === 'content') return { ok: false };
+      return clearCoachObservations();
     case 'endSession':
       // A hostile page must not inflate another site's walk-away streak — the
       // prompt trusts that number as evidence. Content senders may only end

@@ -2787,6 +2787,37 @@ describe('clearChatLogs', () => {
   });
 });
 
+describe('clearCoachObservations', () => {
+  const seed = () => ({
+    ...CONFIGURED,
+    coachObservations: [{ text: 'They reach for Instagram mid-afternoon.', domain: 'instagram.com', at: 1 }]
+  });
+
+  it('deletes the coach notes for our own pages and the native hosts', async () => {
+    for (const sender of [EXT_PAGE, NATIVE]) {
+      const { ctx, chrome } = loadBackground({ seed: seed() });
+      expect(await ctx.handleMessage({ action: 'clearCoachObservations' }, sender)).toEqual({ ok: true });
+      expect(chrome.storage._store.coachObservations).toEqual([]);
+    }
+  });
+
+  it('refuses a content script', async () => {
+    const { ctx, chrome } = loadBackground({ seed: seed() });
+    expect(await ctx.handleMessage({ action: 'clearCoachObservations' }, tab(1))).toEqual({ ok: false });
+    expect(chrome.storage._store.coachObservations).toHaveLength(1);
+  });
+
+  it('leaves the coach no notes to read afterwards', async () => {
+    const { ctx, fetch } = loadBackground({ seed: seed() });
+    await ctx.handleMessage({ action: 'clearCoachObservations' }, EXT_PAGE);
+    await ctx.handleMessage(
+      { action: 'chat', mode: 'gate', domain: 'instagram.com', userMessage: 'hi' },
+      tab(1)
+    );
+    expect(systemPromptOf(fetch)).not.toContain("Things you've noticed before");
+  });
+});
+
 // The coach speaks first now: an empty send means Intention opened the
 // conversation, and a synthetic user turn tells the model which situation it
 // is opening into.

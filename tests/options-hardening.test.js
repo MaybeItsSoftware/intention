@@ -167,3 +167,51 @@ describe('the gate page', () => {
     expect(coaching.match(/verifyPurchase\(/g)).toHaveLength(1);
   });
 });
+
+// Settings → Privacy → "Delete my coaching data". The coaching data kept on
+// the device (transcripts and the coach's notes) is cleared before the server
+// is asked, so an offline device does not keep it because the request failed.
+describe('Delete my coaching data', () => {
+  function loadDeleteFlow({ confirm = true, server = async () => ({ deleted: true }) } = {}) {
+    const asked = [];
+    const { ctx } = loadOptions({ window: { confirm: (text) => { asked.push(text); return confirm; } } });
+    const sent = [];
+    const statuses = [];
+    ctx.sendBg = async (msg) => { sent.push(msg.action); return { ok: true }; };
+    ctx.renderChatLogs = async () => {};
+    ctx.renderCoachObservations = async () => {};
+    ctx.currentBackendUrl = async () => 'https://backend.test';
+    ctx.deleteCoachingData = async () => { sent.push('server'); return server(); };
+    ctx.persistEntitlement = async () => {};
+    ctx.refreshAccessUI = async () => null;
+    ctx.onAccessChanged = async () => {};
+    ctx.setStatus = (id, text, variant) => statuses.push({ id, text, variant });
+    return { ctx, sent, statuses, asked };
+  }
+
+  it('clears the conversations and the coach notes on the device before the server', async () => {
+    const { ctx, sent } = loadDeleteFlow();
+    await ctx.deleteCoachingDataFlow();
+    expect(sent).toEqual(['clearChatLogs', 'clearCoachObservations', 'server']);
+  });
+
+  it('still clears the coach notes when the server cannot be reached', async () => {
+    const { ctx, sent, statuses } = loadDeleteFlow({ server: async () => { throw new Error('offline'); } });
+    await ctx.deleteCoachingDataFlow();
+    expect(sent).toContain('clearCoachObservations');
+    expect(statuses.at(-1).variant).toBe('error');
+  });
+
+  it('says so in the confirmation, and clears nothing if the user backs out', async () => {
+    const { ctx, sent, asked } = loadDeleteFlow({ confirm: false });
+    await ctx.deleteCoachingDataFlow();
+    expect(asked[0]).toContain('what your coach has noticed about you');
+    expect(sent).toEqual([]);
+  });
+
+  it('says so on the Privacy card', () => {
+    const html = source('options.html');
+    const block = html.slice(html.indexOf('id="delete-data-block"'), html.indexOf('id="delete-data-btn"'));
+    expect(block).toContain('What your coach has noticed');
+  });
+});
