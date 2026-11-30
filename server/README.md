@@ -143,8 +143,11 @@ that must not be able to permanently re-point a device at another account.
 
 ## Configuration
 
-See [`.env.template`](.env.template). `INTENTION_TOKEN_SECRET` and
-`INTENTION_LLM_API_KEY` are required and the server refuses to start without
+See [`.env.template`](.env.template). `INTENTION_TOKEN_SECRET` and either
+`INTENTION_LLM_API_KEY` or OpenAI Workload Identity Federation
+(`OPENAI_IDENTITY_PROVIDER_ID` + `OPENAI_SERVICE_ACCOUNT_ID`, which exchanges a
+Cloud Run GCP metadata OIDC token at `https://auth.openai.com/oauth/token` for
+short-lived bearer tokens) are required and the server refuses to start without
 them. With `NODE_ENV` unset or `production`, so are `APPLE_ISSUER_ID`,
 `APPLE_KEY_ID` and `APPLE_PRIVATE_KEY` (and the key must parse): Apple receipts
 are refused (503 `upstream_unavailable`) rather than credited on their

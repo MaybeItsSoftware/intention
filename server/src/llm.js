@@ -1,5 +1,6 @@
-import { config } from './config.js';
+import { config, hasOpenAiWif } from './config.js';
 import { fetchWithTimeout } from './http.js';
+import { logEvent } from './log.js';
 
 // The hosted coach's LLM call, made under Intention's own provider key.
 //
@@ -20,12 +21,95 @@ export class UpstreamError extends Error {
 // soft-brick a subject until a restart. An abort surfaces as an
 // UpstreamError, whose hold chatEndpoint's finally block already releases.
 const UPSTREAM_TIMEOUT_MS = 60_000;
+const WIF_TIMEOUT_MS = 15_000;
+const WIF_REFRESH_BUFFER_MS = 60_000;
+
+let wifTokenCache = null;
+let wifTokenInFlight = null;
+
+export function resetOpenAiWifCache() {
+  wifTokenCache = null;
+  wifTokenInFlight = null;
+}
 
 function fetchUpstream(url, options) {
   return fetchWithTimeout(url, options, {
     timeoutMs: UPSTREAM_TIMEOUT_MS,
     onTimeout: () => new UpstreamError('Upstream LLM call timed out', 504)
   });
+}
+
+async function fetchGoogleIdentityToken(wif) {
+  const url = new URL(wif.metadataUrl);
+  url.searchParams.set('audience', wif.audience);
+  url.searchParams.set('format', 'full');
+  const res = await fetchWithTimeout(url.toString(), {
+    headers: { 'Metadata-Flavor': 'Google' }
+  }, {
+    timeoutMs: WIF_TIMEOUT_MS,
+    onTimeout: () => new UpstreamError('GCP metadata identity token timed out', 504)
+  });
+  if (!res.ok) {
+    throw new UpstreamError(`GCP metadata identity token ${res.status}`, 502);
+  }
+  const token = (await res.text()).trim();
+  if (!token) {
+    throw new UpstreamError('GCP metadata identity token was empty', 502);
+  }
+  return token;
+}
+
+async function exchangeOpenAiWifToken(wif, now = Date.now) {
+  const subjectToken = await fetchGoogleIdentityToken(wif);
+  const res = await fetchWithTimeout(wif.tokenUrl, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({
+      grant_type: 'urn:ietf:params:oauth:grant-type:token-exchange',
+      subject_token_type: 'urn:ietf:params:oauth:token-type:jwt',
+      subject_token: subjectToken,
+      identity_provider_id: wif.identityProviderId,
+      service_account_id: wif.serviceAccountId
+    })
+  }, {
+    timeoutMs: WIF_TIMEOUT_MS,
+    onTimeout: () => new UpstreamError('OpenAI workload identity exchange timed out', 504)
+  });
+  if (!res.ok) {
+    let detail = '';
+    try { detail = (await res.text()).slice(0, 300); } catch {}
+    logEvent('wif_exchange_error', { status: res.status, detail });
+    throw new UpstreamError(`OpenAI token exchange ${res.status}`, 502);
+  }
+  const data = await res.json();
+  if (!data?.access_token) {
+    throw new UpstreamError('OpenAI token exchange returned no access_token', 502);
+  }
+  const expiresInSec = Number(data.expires_in);
+  const ttlMs = Number.isFinite(expiresInSec) && expiresInSec > 0 ? expiresInSec * 1000 : 3600_000;
+  return { token: data.access_token, expiresAt: now() + ttlMs };
+}
+
+async function getOpenAiWifToken(wif, { forceRefresh = false, now = Date.now } = {}) {
+  const cacheKey = `${wif.identityProviderId}|${wif.serviceAccountId}|${wif.audience}|${wif.metadataUrl}|${wif.tokenUrl}`;
+  if (!forceRefresh && wifTokenCache && wifTokenCache.cacheKey === cacheKey && now() < wifTokenCache.expiresAt - WIF_REFRESH_BUFFER_MS) {
+    return wifTokenCache.token;
+  }
+  if (forceRefresh && wifTokenCache && wifTokenCache.cacheKey === cacheKey) {
+    wifTokenCache = null;
+  }
+  if (wifTokenInFlight && wifTokenInFlight.cacheKey === cacheKey) {
+    return (await wifTokenInFlight.promise).token;
+  }
+  const promise = exchangeOpenAiWifToken(wif, now);
+  wifTokenInFlight = { cacheKey, promise };
+  try {
+    const result = await promise;
+    wifTokenCache = { cacheKey, ...result };
+    return result.token;
+  } finally {
+    if (wifTokenInFlight?.promise === promise) wifTokenInFlight = null;
+  }
 }
 
 export async function callCoachLLM({ system, messages, tools }, options = {}) {
@@ -138,14 +222,25 @@ async function callOpenAI({ system, messages, tools }, options) {
   // nothing to show. Older models reject the field outright.
   if (/^gpt-([5-9]|\d{2})/.test(body.model)) body.reasoning_effort = 'none';
 
-  const res = await fetchUpstream('https://api.openai.com/v1/chat/completions', {
+  const wif = options.wif || config.llm.wif;
+  const useWif = !options.apiKey && (Boolean(options.wif?.identityProviderId && options.wif?.serviceAccountId) || hasOpenAiWif());
+  const send = (bearer) => fetchUpstream('https://api.openai.com/v1/chat/completions', {
     method: 'POST',
     headers: {
       'content-type': 'application/json',
-      authorization: `Bearer ${options.apiKey || config.llm.apiKey}`
+      authorization: `Bearer ${bearer}`
     },
     body: JSON.stringify(body)
   });
+
+  let bearer = useWif
+    ? await getOpenAiWifToken(wif, { now: options.now })
+    : (options.apiKey || config.llm.apiKey);
+  let res = await send(bearer);
+  if (res.status === 401 && useWif) {
+    bearer = await getOpenAiWifToken(wif, { forceRefresh: true, now: options.now });
+    res = await send(bearer);
+  }
   if (!res.ok) {
     throw new UpstreamError(`OpenAI ${res.status}`, res.status === 429 ? 429 : 502);
   }

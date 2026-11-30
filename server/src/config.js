@@ -100,10 +100,19 @@ export const config = {
   // so this assumption can be checked against real traffic.
   trustProxyHops: Number(process.env.INTENTION_TRUST_PROXY_HOPS || 1),
 
-  // The LLM the hosted coach runs on, under our key.
+  // The LLM the hosted coach runs on, under our key (or via OpenAI Workload
+  // Identity Federation on Cloud Run, which exchanges a GCP metadata OIDC
+  // token for a short-lived OpenAI bearer token — no static key to expire).
   llm: {
     provider: process.env.INTENTION_LLM_PROVIDER || 'openai',
     apiKey: required('INTENTION_LLM_API_KEY'),
+    wif: {
+      identityProviderId: process.env.OPENAI_IDENTITY_PROVIDER_ID || '',
+      serviceAccountId: process.env.OPENAI_SERVICE_ACCOUNT_ID || '',
+      audience: process.env.OPENAI_WIF_AUDIENCE || 'https://api.openai.com',
+      metadataUrl: process.env.OPENAI_WIF_METADATA_URL || 'http://metadata.google.internal/computeMetadata/v1/instance/service-accounts/default/identity',
+      tokenUrl: process.env.OPENAI_WIF_TOKEN_URL || 'https://auth.openai.com/oauth/token'
+    },
     model: process.env.INTENTION_LLM_MODEL || 'gpt-5.6-terra',
     maxTokens: Number(process.env.INTENTION_LLM_MAX_TOKENS || 1024),
     // USD per million tokens — approximate published provider pricing,
@@ -279,13 +288,21 @@ function parseTopUps() {
   });
 }
 
+export function hasOpenAiWif(llm = config.llm) {
+  return llm.provider === 'openai' && Boolean(llm.wif?.identityProviderId && llm.wif?.serviceAccountId);
+}
+
+export function hasLlmCredentials(llm = config.llm) {
+  return Boolean(llm.apiKey || hasOpenAiWif(llm));
+}
+
 // Returns true on a healthy boot, false when required configuration is
 // missing — callers exit on false, so the explicit `return true` matters (a
 // bare fall-through return would read as falsy and kill a healthy boot).
 export function assertBootConfig(log = console) {
   const problems = [];
   if (!config.tokenSecret) problems.push('INTENTION_TOKEN_SECRET is not set');
-  if (!config.llm.apiKey) problems.push('INTENTION_LLM_API_KEY is not set');
+  if (!hasLlmCredentials()) problems.push('INTENTION_LLM_API_KEY is not set (and OpenAI Workload Identity Federation is not configured)');
   // verifyAppleReceipt refuses every receipt without these (a signature
   // alone cannot show a refund), so a production boot without them would
   // listen with every Apple purchase failing. Fail the deploy instead, which

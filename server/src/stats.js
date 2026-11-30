@@ -1,5 +1,5 @@
 import { readFileSync } from 'node:fs';
-import { config, microsToCredits, findTopUp } from './config.js';
+import { config, microsToCredits, findTopUp, hasLlmCredentials } from './config.js';
 
 // GET /v1/admin/stats: aggregate counts for the operator dashboard, which
 // polls every app's backend with one generic envelope. Counts only — no
@@ -249,7 +249,9 @@ function moneyMetrics(m, window) {
 export function configAlerts() {
   const alerts = [];
   const production = config.env === 'production';
-  if (!config.llm.apiKey) alerts.push({ level: 'danger', message: 'INTENTION_LLM_API_KEY is not set: every coaching call will fail.' });
+  if (!hasLlmCredentials()) {
+    alerts.push({ level: 'danger', message: 'INTENTION_LLM_API_KEY is not set (and OpenAI Workload Identity Federation is not configured): every coaching call will fail.' });
+  }
   if (!config.stateFile && production) {
     alerts.push({ level: 'danger', message: 'INTENTION_STATE_FILE is not set: balances live in memory and a restart wipes paid credit.' });
   }

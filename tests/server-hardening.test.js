@@ -32,8 +32,8 @@ const {
   APPLE_RECEIPT_SIGNING_OID, APPLE_WWDR_INTERMEDIATE_OID
 } = await import('../server/src/apple.js');
 const { verifyGooglePurchase } = await import('../server/src/google.js');
-const { callCoachLLM, UpstreamError } = await import('../server/src/llm.js');
-const { ChatUsage, isPromoRecord } = await import('../server/src/stats.js');
+const { callCoachLLM, UpstreamError, resetOpenAiWifCache } = await import('../server/src/llm.js');
+const { ChatUsage, isPromoRecord, configAlerts } = await import('../server/src/stats.js');
 const { Reservations } = await import('../server/src/reservations.js');
 const { RateLimiter } = await import('../server/src/ratelimit.js');
 const { MemoryReportStore, FileReportStore } = await import('../server/src/reports.js');
@@ -933,5 +933,130 @@ describe('FileReportStore.forget', () => {
     const all = [file, `${file}.1`].filter(existsSync).map(f => readFileSync(f, 'utf8')).join('');
     expect(all).toContain('"id":"b"');
     expect(all).not.toContain('"s1"');
+  });
+});
+
+// ---- OpenAI Workload Identity Federation ------------------------------------
+
+describe('OpenAI Workload Identity Federation', () => {
+  const silent = { warn() {}, error() {} };
+  const wifCfg = {
+    identityProviderId: 'idp_test123',
+    serviceAccountId: 'user-test456',
+    audience: 'https://api.openai.com',
+    metadataUrl: 'http://metadata.google.internal/computeMetadata/v1/instance/service-accounts/default/identity',
+    tokenUrl: 'https://auth.openai.com/oauth/token'
+  };
+
+  beforeEach(() => resetOpenAiWifCache());
+  afterEach(() => resetOpenAiWifCache());
+
+  it('assertBootConfig and configAlerts accept OpenAI WIF without a static API key', () => {
+    override(config.llm, { provider: 'openai', apiKey: '' });
+    override(config.llm.wif, wifCfg);
+    expect(assertBootConfig(silent)).toBe(true);
+    expect(configAlerts().some(a => /INTENTION_LLM_API_KEY/.test(a.message))).toBe(false);
+  });
+
+  it('rejects partial WIF or WIF on non-OpenAI provider when API key is missing', () => {
+    override(config.llm, { provider: 'openai', apiKey: '' });
+    override(config.llm.wif, { identityProviderId: 'idp_only', serviceAccountId: '' });
+    expect(assertBootConfig(silent)).toBe(false);
+    expect(configAlerts().some(a => /INTENTION_LLM_API_KEY/.test(a.message))).toBe(true);
+
+    override(config.llm, { provider: 'anthropic', apiKey: '' });
+    override(config.llm.wif, wifCfg);
+    expect(assertBootConfig(silent)).toBe(false);
+  });
+
+  it('exchanges a GCP metadata OIDC token, caches it, and refreshes near expiry', async () => {
+    override(config.llm, { provider: 'openai', apiKey: '' });
+    override(config.llm.wif, wifCfg);
+
+    let exchangeCount = 0;
+    const fetch = vi.fn(async (url, init = {}) => {
+      if (url.startsWith(wifCfg.metadataUrl)) {
+        expect(url).toContain('audience=https%3A%2F%2Fapi.openai.com');
+        expect(url).toContain('format=full');
+        expect(init.headers['Metadata-Flavor']).toBe('Google');
+        return { ok: true, text: async () => `gcp-oidc-jwt-${exchangeCount + 1}\n` };
+      }
+      if (url === wifCfg.tokenUrl) {
+        exchangeCount += 1;
+        const body = JSON.parse(init.body);
+        expect(body).toEqual({
+          grant_type: 'urn:ietf:params:oauth:grant-type:token-exchange',
+          subject_token_type: 'urn:ietf:params:oauth:token-type:jwt',
+          subject_token: `gcp-oidc-jwt-${exchangeCount}`,
+          identity_provider_id: wifCfg.identityProviderId,
+          service_account_id: wifCfg.serviceAccountId
+        });
+        return { ok: true, json: async () => ({ access_token: `oa-token-${exchangeCount}`, expires_in: 3600 }) };
+      }
+      expect(url).toBe('https://api.openai.com/v1/chat/completions');
+      return { ok: true, status: 200, json: async () => ({ choices: [{ message: { content: init.headers.authorization } }], usage: {} }) };
+    });
+    vi.stubGlobal('fetch', fetch);
+
+    let clock = 1_000_000;
+    const now = () => clock;
+
+    const r1 = await callCoachLLM({ system: 'sys', messages: [{ role: 'user', content: 'hi' }] }, { provider: 'openai', now });
+    expect(r1.text).toBe('Bearer oa-token-1');
+    expect(exchangeCount).toBe(1);
+
+    // Second call within TTL reuses cached token without hitting metadata or auth.openai.com.
+    clock += 10 * 60 * 1000;
+    const r2 = await callCoachLLM({ system: 'sys', messages: [{ role: 'user', content: 'hi' }] }, { provider: 'openai', now });
+    expect(r2.text).toBe('Bearer oa-token-1');
+    expect(exchangeCount).toBe(1);
+
+    // Within 60s of expiry triggers a fresh exchange.
+    clock += 50 * 60 * 1000;
+    const r3 = await callCoachLLM({ system: 'sys', messages: [{ role: 'user', content: 'hi' }] }, { provider: 'openai', now });
+    expect(r3.text).toBe('Bearer oa-token-2');
+    expect(exchangeCount).toBe(2);
+  });
+
+  it('retries once with a freshly exchanged token on OpenAI 401', async () => {
+    override(config.llm, { provider: 'openai', apiKey: '' });
+    override(config.llm.wif, wifCfg);
+
+    let exchangeCount = 0;
+    let chatCalls = 0;
+    const fetch = vi.fn(async (url, init = {}) => {
+      if (url.startsWith(wifCfg.metadataUrl)) return { ok: true, text: async () => 'gcp-jwt' };
+      if (url === wifCfg.tokenUrl) {
+        exchangeCount += 1;
+        return { ok: true, json: async () => ({ access_token: `oa-token-${exchangeCount}`, expires_in: 3600 }) };
+      }
+      chatCalls += 1;
+      if (chatCalls === 1) return { ok: false, status: 401 };
+      return { ok: true, status: 200, json: async () => ({ choices: [{ message: { content: init.headers.authorization } }], usage: {} }) };
+    });
+    vi.stubGlobal('fetch', fetch);
+
+    const res = await callCoachLLM({ system: 'sys', messages: [{ role: 'user', content: 'hi' }] }, { provider: 'openai' });
+    expect(res.text).toBe('Bearer oa-token-2');
+    expect(exchangeCount).toBe(2);
+    expect(chatCalls).toBe(2);
+  });
+
+  it('surfaces metadata and token exchange failures as UpstreamError 502', async () => {
+    override(config.llm, { provider: 'openai', apiKey: '' });
+    override(config.llm.wif, wifCfg);
+
+    vi.stubGlobal('fetch', vi.fn(async () => ({ ok: false, status: 500 })));
+    await expect(
+      callCoachLLM({ system: 'sys', messages: [{ role: 'user', content: 'hi' }] }, { provider: 'openai' })
+    ).rejects.toMatchObject({ status: 502, message: /GCP metadata identity token 500/ });
+
+    vi.stubGlobal('fetch', vi.fn(async (url) => {
+      if (url.startsWith(wifCfg.metadataUrl)) return { ok: true, text: async () => 'gcp-jwt' };
+      return { ok: false, status: 403 };
+    }));
+    await expect(
+      callCoachLLM({ system: 'sys', messages: [{ role: 'user', content: 'hi' }] }, { provider: 'openai' })
+    ).rejects.toMatchObject({ status: 502, message: /OpenAI token exchange 403/ });
   });
 });
