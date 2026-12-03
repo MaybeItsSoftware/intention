@@ -386,8 +386,24 @@
             <section class="card" id="apps-card" data-section="intentions" hidden>
               <h2>Blocked apps</h2>
               <p class="subtitle" id="apps-card-subtitle">Block distracting apps on this device. "+ Add app" also suggests the usual suspects.</p>
+              <div class="new-app-prompt-banner" id="new-app-prompt-banner" hidden>
+                <p class="new-app-prompt-text" id="new-app-prompt-text"></p>
+                <div class="new-app-prompt-actions">
+                  <button type="button" id="new-app-prompt-add" class="primary">Add intention</button>
+                  <button type="button" id="new-app-prompt-dismiss" class="secondary">Leave open</button>
+                </div>
+              </div>
               <button type="button" id="open-add-app-btn" class="primary add-row-btn">+ Add app</button>
               <ul id="app-list"></ul>
+              <div class="android-new-app-toggle" id="android-new-app-prompt-row" hidden>
+                <button type="button" class="setup-switch" id="android-new-app-prompt-btn" role="switch" aria-checked="true">
+                  <span class="setup-switch-text">
+                    <span class="setup-switch-title">Ask about newly installed apps</span>
+                    <span class="setup-switch-sub">Notify when you install a new app so you can put it behind an intention.</span>
+                  </span>
+                  <span class="setup-switch-track" aria-hidden="true"><span class="setup-switch-knob"></span></span>
+                </button>
+              </div>
               <p class="subtitle" id="android-app-reminder" hidden></p>
               <button type="button" id="android-app-reminder-btn" class="secondary add-row-btn" hidden></button>
               <div id="ios-apps-controls" hidden>
@@ -408,6 +424,7 @@
                      while leaving the site reachable in Safari is expressible, and
                      our own part rules then do the fine-grained work there. -->
                 <p class="row-info-note" id="ios-apps-parts-note">Parts of an app can’t be blocked on iPhone or iPad. Screen Time blocks a whole app or nothing, and Apple gives Intention no way to see which screen you’re on. If you want Reels blocked but messages open, block the Instagram app here and add instagram.com on the Websites tab. Safari runs Intention’s own rules, which can tell the parts apart.</p>
+                <p class="row-info-note" id="ios-apps-new-note">Newly installed apps aren’t added automatically on iPhone or iPad — Apple doesn’t tell Intention when you install an app. To cover future installs automatically, pick a whole category (such as Social or Entertainment) in the app picker.</p>
               </div>
             </section>
 

@@ -1680,7 +1680,15 @@ async function handleMessage(message, sender) {
     // same refusal every other blocklist writer carries.
     case 'appInstalled': {
       if (senderTrust(sender) === 'content') return { error: 'Not allowed from a web page' };
-      return linkInstalledApp(message.packageName, message.label);
+      return linkInstalledApp(message.packageName, message.label, { launchable: message.launchable });
+    }
+    case 'addNewAppIntention': {
+      if (senderTrust(sender) === 'content') return { error: 'Not allowed from a web page' };
+      return addNewAppIntention(message.packageName, message.label);
+    }
+    case 'dismissNewAppPrompt': {
+      if (senderTrust(sender) === 'content') return { error: 'Not allowed from a web page' };
+      return dismissNewAppPrompt(message.packageName);
     }
     // Android, when the accessibility service starts or the screen comes on:
     // the installs the listener above could not hear. See linkInstalledApps.
@@ -2249,7 +2257,7 @@ function sanitizeServiceReasons(raw) {
 
 async function getFullConfig() {
   await applyDuePendingChanges();
-  const keys = ['provider', 'apiKey', 'model', 'userContext', 'contextProjects', 'contextReasons', 'coachInstructions', 'coachPersonality', 'blockedDomains', 'domainLimits', 'blockedApps', 'appLimits', 'appLabels', 'serviceReasons', 'setupComplete', 'entitlement', 'backendUrl', 'leaveDelayMinutes', 'reasonFreeMinutes', 'setupCompletedAt', 'pendingChanges', 'screenTimeClearPending'];
+  const keys = ['provider', 'apiKey', 'model', 'userContext', 'contextProjects', 'contextReasons', 'coachInstructions', 'coachPersonality', 'blockedDomains', 'domainLimits', 'blockedApps', 'appLimits', 'appLabels', 'serviceReasons', 'setupComplete', 'entitlement', 'backendUrl', 'leaveDelayMinutes', 'reasonFreeMinutes', 'setupCompletedAt', 'pendingChanges', 'screenTimeClearPending', 'promptNewApps'];
   const stored = await getStorage(keys);
   const access = await resolveAIRoute();
   return {
@@ -2281,6 +2289,7 @@ async function getFullConfig() {
     reasonFreeMinutes: normalizeReasonFreeMinutes(stored.reasonFreeMinutes),
     setupCompletedAt: Number(stored.setupCompletedAt) || 0,
     screenTimeClearPending: stored.screenTimeClearPending === true,
+    promptNewApps: stored.promptNewApps !== false,
     providers: PROVIDERS
   };
 }
@@ -2741,6 +2750,9 @@ async function saveSettings(partial) {
   if (partial && 'coachPersonality' in partial) {
     partial = { ...partial, coachPersonality: normalizeCoachPersonality(partial.coachPersonality) };
   }
+  if (partial && 'promptNewApps' in partial) {
+    partial = { ...partial, promptNewApps: partial.promptNewApps !== false };
+  }
   await setStorage(partial);
   // domainLimits joins blockedDomains here because WHICH domains get a redirect
   // rule now depends on it: a host that has just been given a part rule has to
@@ -2773,24 +2785,70 @@ async function saveSettings(partial) {
 //
 // Only a site blocked whole-host counts: a blocked "old.reddit.com" says
 // nothing about the Reddit app, a blocked "reddit.com" does.
-async function linkInstalledApp(packageName, label) {
-  const pkg = String(packageName || '');
+async function linkInstalledApp(packageName, label, options = {}) {
+  const pkg = String(packageName || '').trim();
+  if (!pkg) return { linked: null, shouldPrompt: false };
+  const {
+    blockedDomains = [], domainLimits = {}, blockedApps = [], appLimits = {},
+    appLabels = {}, appLinkDeclined = [], setupComplete = false, promptNewApps
+  } = await getStorage([
+    'blockedDomains', 'domainLimits', 'blockedApps', 'appLimits',
+    'appLabels', 'appLinkDeclined', 'setupComplete', 'promptNewApps'
+  ]);
+  if (blockedApps.includes(pkg) || appLinkDeclined.includes(pkg)) {
+    return { linked: null, shouldPrompt: false };
+  }
   const site = APP_ICON_SITE[pkg];
-  if (!site) return { linked: null };
-  const { blockedDomains = [], domainLimits = {}, blockedApps = [], appLimits = {}, appLabels = {}, appLinkDeclined = [] } =
-    await getStorage(['blockedDomains', 'domainLimits', 'blockedApps', 'appLimits', 'appLabels', 'appLinkDeclined']);
-  if (blockedApps.includes(pkg) || appLinkDeclined.includes(pkg)) return { linked: null };
-  const domain = blockedDomains.find(d => hostMatchesDomain(site, d));
-  if (!domain) return { linked: null };
+  const domain = site ? blockedDomains.find(d => hostMatchesDomain(site, d)) : null;
+  if (domain) {
+    const write = {
+      blockedApps: [...blockedApps, pkg],
+      appLimits: { ...appLimits, [pkg]: { ...(domainLimits[domain] || INTENTION_DEFAULTS) } }
+    };
+    const name = String(label || '').trim();
+    if (name) write.appLabels = { ...appLabels, [pkg]: name };
+    await setStorage(write);
+    return { linked: domain, shouldPrompt: false };
+  }
+  const shouldPrompt = !!setupComplete && promptNewApps !== false && options.launchable !== false;
+  return { linked: null, shouldPrompt };
+}
 
+// Called when the user accepts the "Put this newly installed app behind an
+// intention?" prompt (either from the Android notification action or the
+// options page banner). Adds the app with default intention limits and clears
+// any prior decline record for it.
+async function addNewAppIntention(packageName, label) {
+  const pkg = String(packageName || '').trim();
+  if (!pkg) return { added: false };
+  const { blockedApps = [], appLimits = {}, appLabels = {}, appLinkDeclined = [] } =
+    await getStorage(['blockedApps', 'appLimits', 'appLabels', 'appLinkDeclined']);
+  const already = blockedApps.includes(pkg);
   const write = {
-    blockedApps: [...blockedApps, pkg],
-    appLimits: { ...appLimits, [pkg]: { ...(domainLimits[domain] || INTENTION_DEFAULTS) } }
+    blockedApps: already ? blockedApps : [...blockedApps, pkg],
+    appLimits: already && appLimits[pkg]
+      ? appLimits
+      : { ...appLimits, [pkg]: { ...INTENTION_DEFAULTS } }
   };
   const name = String(label || '').trim();
   if (name) write.appLabels = { ...appLabels, [pkg]: name };
+  if (appLinkDeclined.includes(pkg)) {
+    write.appLinkDeclined = appLinkDeclined.filter(p => p !== pkg);
+  }
   await setStorage(write);
-  return { linked: domain };
+  return { added: true, already };
+}
+
+// Called when the user taps "Leave open" on the new-app prompt. Reuses
+// appLinkDeclined so neither live installs nor sweeps ask again.
+async function dismissNewAppPrompt(packageName) {
+  const pkg = String(packageName || '').trim();
+  if (!pkg) return { dismissed: false };
+  const { appLinkDeclined = [] } = await getStorage(['appLinkDeclined']);
+  if (!appLinkDeclined.includes(pkg)) {
+    await setStorage({ appLinkDeclined: [...appLinkDeclined, pkg] });
+  }
+  return { dismissed: true };
 }
 
 // The sweep behind the install listener. PACKAGE_ADDED only reaches a running
@@ -2827,7 +2885,7 @@ async function linkInstalledApps(apps) {
     if (!app || !APP_ICON_SITE[app.packageName]) continue;
     if (!(Number(app.installedAt) > since)) continue;
     if (everBlocked.has(app.packageName)) continue;
-    const res = await linkInstalledApp(app.packageName, app.label);
+    const res = await linkInstalledApp(app.packageName, app.label, { launchable: false });
     if (res.linked) linked.push(app.packageName);
   }
   return { linked };

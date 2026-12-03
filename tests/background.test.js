@@ -5462,6 +5462,53 @@ describe('appInstalled', () => {
     expect(res.error).toBeTruthy();
     expect(chrome.storage._store.blockedApps).toEqual([]);
   });
+
+  it('asks to prompt for a new launchable app not matched to a blocked site', async () => {
+    const { ctx, chrome } = loadBackground({ seed: seed({ setupComplete: true }) });
+    const res = await ctx.handleMessage(
+      { action: 'appInstalled', packageName: 'com.example.game', label: 'Fun Game', launchable: true }, NATIVE);
+    expect(res).toEqual({ linked: null, shouldPrompt: true });
+    expect(chrome.storage._store.blockedApps).toEqual([]);
+  });
+
+  it('does not prompt when promptNewApps is disabled, setup is incomplete, or app is not launchable', async () => {
+    const disabled = loadBackground({ seed: seed({ setupComplete: true, promptNewApps: false }) });
+    expect(await disabled.ctx.handleMessage(
+      { action: 'appInstalled', packageName: 'com.example.game', launchable: true }, NATIVE))
+      .toEqual({ linked: null, shouldPrompt: false });
+
+    const notSetUp = loadBackground({ seed: seed({ setupComplete: false }) });
+    expect(await notSetUp.ctx.handleMessage(
+      { action: 'appInstalled', packageName: 'com.example.game', launchable: true }, NATIVE))
+      .toEqual({ linked: null, shouldPrompt: false });
+
+    const bgPkg = loadBackground({ seed: seed({ setupComplete: true }) });
+    expect(await bgPkg.ctx.handleMessage(
+      { action: 'appInstalled', packageName: 'com.example.lib', launchable: false }, NATIVE))
+      .toEqual({ linked: null, shouldPrompt: false });
+  });
+
+  it('addNewAppIntention blocks the app with default limits and dismissNewAppPrompt suppresses future prompts', async () => {
+    const { ctx, chrome } = loadBackground({ seed: seed({ setupComplete: true }) });
+    const dismissed = await ctx.handleMessage(
+      { action: 'dismissNewAppPrompt', packageName: 'com.example.keepopen' }, NATIVE);
+    expect(dismissed.dismissed).toBe(true);
+    expect(await ctx.handleMessage(
+      { action: 'appInstalled', packageName: 'com.example.keepopen', launchable: true }, NATIVE))
+      .toEqual({ linked: null, shouldPrompt: false });
+
+    const added = await ctx.handleMessage(
+      { action: 'addNewAppIntention', packageName: 'com.example.game', label: 'Fun Game' }, NATIVE);
+    expect(added.added).toBe(true);
+    expect(chrome.storage._store.blockedApps).toContain('com.example.game');
+    expect(chrome.storage._store.appLabels['com.example.game']).toBe('Fun Game');
+    expect(chrome.storage._store.appLimits['com.example.game']).toBeTruthy();
+
+    expect((await ctx.handleMessage(
+      { action: 'addNewAppIntention', packageName: 'com.example.evil' }, tab(1))).error).toBeTruthy();
+    expect((await ctx.handleMessage(
+      { action: 'dismissNewAppPrompt', packageName: 'com.example.evil' }, tab(1))).error).toBeTruthy();
+  });
 });
 
 // iOS blocks apps as one Screen Time selection under the 'apps' target, which

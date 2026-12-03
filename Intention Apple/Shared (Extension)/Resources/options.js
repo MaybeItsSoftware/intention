@@ -115,7 +115,7 @@ const BOOT_STORAGE_KEYS = [
   'setupComplete', 'setupCompletedAt', 'blockedDomains', 'domainLimits', 'blockedApps',
   'appLimits', 'appLabels', 'serviceReasons', 'pendingChanges', 'userContext',
   'contextProjects', 'contextReasons', 'coachInstructions', 'coachPersonality', 'provider', 'model',
-  'apiKey', 'entitlement', 'leaveDelayMinutes', 'reasonFreeMinutes'
+  'apiKey', 'entitlement', 'leaveDelayMinutes', 'reasonFreeMinutes', 'promptNewApps'
 ];
 
 // The first read of the config, with a way round a background that is slow or
@@ -898,6 +898,7 @@ function renderCoachPersonalityCard(currentPersonality) {
   if (HAS_APP_BLOCKING) {
     document.getElementById('apps-card').hidden = false;
     renderApps(state.blockedApps || [], state.appLimits || {}, state.appLabels || {}, state.serviceReasons || {});
+    wireAndroidNewAppPrompt(state);
   } else if (HAS_IOS_APP_BLOCKING) {
     wireIOSAppsCard();
   }
@@ -1998,6 +1999,50 @@ function removeApp(pkg, label) {
       renderApps(state.blockedApps || [], state.appLimits || {}, state.appLabels || {}, state.serviceReasons || {});
     }
   });
+}
+
+function wireAndroidNewAppPrompt(state) {
+  const row = document.getElementById('android-new-app-prompt-row');
+  const toggleBtn = document.getElementById('android-new-app-prompt-btn');
+  if (row && toggleBtn) {
+    row.hidden = false;
+    let enabled = state.promptNewApps !== false;
+    toggleBtn.setAttribute('aria-checked', String(enabled));
+    bindOnce('android-new-app-prompt-btn', 'click', async () => {
+      enabled = !enabled;
+      toggleBtn.setAttribute('aria-checked', String(enabled));
+      await sendBg({ action: 'saveSettings', config: { promptNewApps: enabled } });
+    });
+  }
+
+  const params = new URLSearchParams(window.location.search);
+  const pkg = (params.get('newApp') || '').trim();
+  const label = (params.get('newAppLabel') || pkg).trim();
+  const banner = document.getElementById('new-app-prompt-banner');
+  if (!banner || !pkg || (state.blockedApps || []).includes(pkg)) return;
+
+  const text = document.getElementById('new-app-prompt-text');
+  if (text) text.textContent = `You just installed ${label}. Put it behind an intention?`;
+  banner.hidden = false;
+
+  const addBtn = document.getElementById('new-app-prompt-add');
+  const dismissBtn = document.getElementById('new-app-prompt-dismiss');
+  if (addBtn) {
+    addBtn.onclick = async () => {
+      addBtn.disabled = true;
+      await sendBg({ action: 'addNewAppIntention', packageName: pkg, label });
+      banner.hidden = true;
+      const fresh = await getConfig();
+      renderApps(fresh.blockedApps || [], fresh.appLimits || {}, fresh.appLabels || {}, fresh.serviceReasons || {});
+    };
+  }
+  if (dismissBtn) {
+    dismissBtn.onclick = async () => {
+      dismissBtn.disabled = true;
+      await sendBg({ action: 'dismissNewAppPrompt', packageName: pkg });
+      banner.hidden = true;
+    };
+  }
 }
 
 // Android: a blocked site whose app is on the phone but not blocked is a way

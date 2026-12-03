@@ -253,13 +253,29 @@ class IntentionAccessibilityService : AccessibilityService() {
         override fun onReceive(context: Context, intent: Intent) {
             if (intent.getBooleanExtra(Intent.EXTRA_REPLACING, false)) return
             val pkg = intent.data?.schemeSpecificPart ?: return
+            if (pkg == packageName) return
+            val label = getAppLabel(pkg)
+            val isLaunchable = try {
+                packageManager.getLaunchIntentForPackage(pkg) != null
+            } catch (_: Exception) {
+                false
+            }
             val message = JSONObject()
                 .put("action", "appInstalled")
                 .put("packageName", pkg)
-                .put("label", getAppLabel(pkg))
+                .put("label", label)
+                .put("launchable", isLaunchable)
             BackgroundJsHelper.init(applicationContext)
             BackgroundJsHelper.sendMessage(message.toString()) { response ->
                 Log.d(TAG, "Install of $pkg: $response")
+                val shouldPrompt = try {
+                    JSONObject(response).optBoolean("shouldPrompt", false)
+                } catch (_: Exception) {
+                    false
+                }
+                if (NewAppPrompt.shouldNotify(pkg, packageName, isLaunchable, shouldPrompt)) {
+                    NewAppPrompt.notify(applicationContext, pkg, label)
+                }
             }
         }
     }

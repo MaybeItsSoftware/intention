@@ -64,7 +64,11 @@ class MainActivity : AppCompatActivity() {
         const val EXTRA_LEAVE = "leave"
 
         // The section deep link, e.g. from the chat's "invalid API key" error.
-        private const val EXTRA_SECTION = "section"
+        const val EXTRA_SECTION = "section"
+        // Deep link from NewAppPrompt notification: prompts the user inline on
+        // the Blocked apps card to put a newly installed app behind an intention.
+        const val EXTRA_NEW_APP_PKG = "new_app_pkg"
+        const val EXTRA_NEW_APP_LABEL = "new_app_label"
 
         // "Bring me back here once the switch is on." Written when the
         // disclosure's Agree sends the user to Settings, read once by
@@ -372,7 +376,8 @@ class MainActivity : AppCompatActivity() {
         // somebody tapped home and came back would silently restart it.
         val leave = intent.getBooleanExtra(EXTRA_LEAVE, false)
         val section = intent.getStringExtra(EXTRA_SECTION)
-        if (leave || section != null) loadOptionsPage(intent)
+        val newAppPkg = intent.getStringExtra(EXTRA_NEW_APP_PKG)
+        if (leave || section != null || newAppPkg != null) loadOptionsPage(intent)
     }
 
     // The options page, with the native bridge script injected into <head>.
@@ -396,6 +401,14 @@ class MainActivity : AppCompatActivity() {
             // conversation out of nowhere — a modal about removing the app,
             // raised by turning the phone sideways.
             source.removeExtra(EXTRA_LEAVE)
+        }
+        source?.getStringExtra(EXTRA_NEW_APP_PKG)?.let { pkg ->
+            query.add("newApp=${Uri.encode(pkg)}")
+            source.getStringExtra(EXTRA_NEW_APP_LABEL)?.let { label ->
+                query.add("newAppLabel=${Uri.encode(label)}")
+            }
+            source.removeExtra(EXTRA_NEW_APP_PKG)
+            source.removeExtra(EXTRA_NEW_APP_LABEL)
         }
         val baseUrl = if (query.isEmpty()) {
             "file:///android_asset/"

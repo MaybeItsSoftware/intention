@@ -3094,3 +3094,30 @@ button.history-more:hover { background: none; color: var(--ink); }
 .list-filter-input {
   margin-bottom: 12px;
 }
+
+.new-app-prompt-banner {
+  margin: 0 0 12px;
+  padding: 12px 14px;
+  border: 1px solid var(--border-input);
+  border-radius: var(--radius-control);
+  background: var(--well);
+}
+
+.new-app-prompt-text {
+  margin: 0 0 10px;
+  font-size: 13px;
+  line-height: 1.45;
+  color: var(--ink);
+}
+
+.new-app-prompt-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.android-new-app-toggle {
+  margin-top: 14px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border);
+}
