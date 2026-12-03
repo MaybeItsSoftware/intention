@@ -1129,6 +1129,18 @@ chrome.tabs.onRemoved.addListener(async (tabId) => {
 });
 
 chrome.alarms.onAlarm.addListener(async (alarm) => {
+  if (alarm.name.startsWith('midpoint-')) {
+    const sessionKey = alarm.name.slice('midpoint-'.length);
+    const tabId = tabIdFromSessionKey(sessionKey);
+    if (tabId == null) return;
+    const { activeSessions = {} } = await getStorage(['activeSessions']);
+    const session = activeSessions[sessionKey];
+    if (!session || !activeSession(session)) return;
+    try {
+      chrome.tabs.sendMessage(tabId, { action: 'showCheckin', domain: session.domain, midpoint: true });
+    } catch { /* tab may be gone */ }
+    return;
+  }
   if (!alarm.name.startsWith('checkin-')) return;
   const sessionKey = alarm.name.slice('checkin-'.length);
   const tabId = tabIdFromSessionKey(sessionKey);
@@ -1643,6 +1655,7 @@ async function handleMessage(message, sender) {
       }
       return intentionGrant({ tabId, domain: message.domain, isApp: message.isApp,
         reason: message.reason, minutes: message.minutes,
+        useLongerAllowance: !!message.useLongerAllowance,
         androidForegroundTime: senderTrust(sender) === 'native' && sender.nativePlatform === 'android' });
     }
     case 'applySettingChange': {
@@ -2133,11 +2146,14 @@ async function getAccess(sender) {
 // yesterday rather than the one it replaced.
 async function getIntention(domain) {
   await applyDuePendingChanges();
-  const stored = await getStorage(['domainLimits', 'appLimits', 'activeSessions', 'reasonFreeMinutes']);
+  const stored = await getStorage(['domainLimits', 'appLimits', 'activeSessions', 'reasonFreeMinutes', 'longerAllowanceUses']);
+  const entry = limitEntryFor(domain, stored);
   const resolved = {
-    ...resolveIntention(limitEntryFor(domain, stored)),
+    ...resolveIntention(entry),
     reasonFreeMinutes: normalizeReasonFreeMinutes(stored.reasonFreeMinutes)
   };
+  const longerAvail = longerAllowanceAvailability(entry, (stored.longerAllowanceUses || {})[domain], Date.now());
+  const longerExtra = longerAvail.enabled ? { longerAllowance: longerAvail } : {};
   const stats = domain ? await getStatsForDomain(domain) : { grantsToday: 0 };
   if (resolved.mode === 'dailyTime') {
     // A live pass has not yet been banked into dailyStats. Reserve its whole
@@ -2162,6 +2178,7 @@ async function getIntention(domain) {
     const banked = Math.max(0, Number(display.dailyStats?.[dateKey()]?.[domain]?.minutes) || 0);
     return {
       ...resolved,
+      ...longerExtra,
       minutesUsed: Math.min(resolved.dailyMinutes, Math.ceil(banked + liveElapsed)),
       minutesLeft: Math.max(0, Math.floor(resolved.dailyMinutes - banked - liveReserved)),
       visitMinutesMax: Math.max(0, Math.min(
@@ -2188,7 +2205,7 @@ async function getIntention(domain) {
   const byMinutes = minutesEach > 0 ? Math.ceil(Math.round(freeMinutes * 10) / 10 / minutesEach) : 0;
   const byGrants = Math.max(0, stats.grantsToday - (stats.negotiatedToday || 0));
   const opensUsed = Math.min(opens, Math.max(byGrants, byMinutes));
-  return { opens, minutesEach, reasonFreeMinutes, opensUsed, opensLeft: Math.max(0, opens - opensUsed) };
+  return { opens, minutesEach, reasonFreeMinutes, opensUsed, opensLeft: Math.max(0, opens - opensUsed), ...longerExtra };
 }
 
 // The two setup answers, keyed by service (see serviceKeyFor in sites.js).
@@ -2270,7 +2287,7 @@ function sanitizeLimitsPartRules(limits) {
   const out = {};
   for (const [target, entry] of Object.entries(limits)) {
     if (!entry || typeof entry !== 'object') { out[target] = entry; continue; }
-    const withAccounts = sanitizeLimitsRedditAllow(sanitizeLimitsAllowedAccounts(entry));
+    const withAccounts = sanitizeLimitsLongerAllowance(sanitizeLimitsRedditAllow(sanitizeLimitsAllowedAccounts(entry)));
     if (!('scope' in withAccounts) && !('parts' in withAccounts)) { out[target] = withAccounts; continue; }
     const clean = sanitizePartRule(withAccounts);
     const next = { ...withAccounts };
@@ -2298,6 +2315,15 @@ function sanitizeLimitsAllowedAccounts(entry) {
   const next = { ...entry };
   if (clean.length) next.allowedAccounts = clean;
   else delete next.allowedAccounts;
+  return next;
+}
+
+function sanitizeLimitsLongerAllowance(entry) {
+  if (!('longerAllowance' in entry)) return entry;
+  const clean = sanitizeLongerAllowance(entry.longerAllowance);
+  const next = { ...entry };
+  if (clean) next.longerAllowance = clean;
+  else delete next.longerAllowance;
   return next;
 }
 
@@ -3811,22 +3837,53 @@ async function grantSession({ sessionKey, tabId, domain, isApp, minutes, reason,
 // it goes through grantSession — so it counts toward the day the same way.
 const intentionGrantLocks = new Map();
 
-async function intentionGrant({ tabId, domain, isApp, reason, minutes, androidForegroundTime }) {
+async function intentionGrant({ tabId, domain, isApp, reason, minutes, useLongerAllowance, androidForegroundTime }) {
   // Serialize grants for a target. Two tabs can ask while both getIntention
   // reads are in flight; only the second may see the first one's reservation.
   const prior = intentionGrantLocks.get(domain) || Promise.resolve();
   const work = prior.catch(() => {}).then(() => intentionGrantUnlocked({ tabId, domain, isApp,
-    reason, minutes, androidForegroundTime }));
+    reason, minutes, useLongerAllowance, androidForegroundTime }));
   intentionGrantLocks.set(domain, work);
   try { return await work; }
   finally { if (intentionGrantLocks.get(domain) === work) intentionGrantLocks.delete(domain); }
 }
 
-async function intentionGrantUnlocked({ tabId, domain, isApp, reason, minutes, androidForegroundTime }) {
+async function intentionGrantUnlocked({ tabId, domain, isApp, reason, minutes, useLongerAllowance, androidForegroundTime }) {
   const sessionKey = sessionKeyFor(tabId, domain);
   if (!sessionKey) return { denied: 'no session target' };
 
   const intention = await getIntention(domain);
+  if (useLongerAllowance) {
+    const longer = intention.longerAllowance;
+    if (!longer || !longer.enabled || !longer.available) {
+      return { denied: 'longer allowance unavailable', intention };
+    }
+    const requested = Number(minutes);
+    const why = typeof reason === 'string' ? reason.trim().slice(0, 500) : '';
+    const problem = longerAllowanceReflectionProblem(why);
+    if (problem) {
+      return { denied: 'reason required', problem, intention };
+    }
+    if (!Number.isInteger(requested) || requested < 1 || requested > longer.minutes) {
+      return { denied: 'invalid visit duration', intention };
+    }
+    const now = Date.now();
+    await mutateStorage('longerAllowanceUses', (uses) => {
+      const list = Array.isArray(uses[domain]) ? uses[domain].slice(-9) : [];
+      list.push(now);
+      uses[domain] = list;
+    });
+    const grantedSession = await grantSession({
+      sessionKey, tabId, domain, isApp, minutes: requested, reason: why,
+      androidForegroundTime
+    });
+    if (longer.midpointCheckin && requested > 30 && tabId != null) {
+      chrome.alarms.create(`midpoint-${sessionKey}`, {
+        when: grantedSession.startTime + Math.floor(requested / 2) * 60000
+      });
+    }
+    return { grantedSession };
+  }
   // The gate runs the same check before it enables its button; this is the
   // copy that holds when something other than the gate asks. An open may be
   // asked for shorter than its full length; one asked for with no length (an

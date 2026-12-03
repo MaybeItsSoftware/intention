@@ -1317,6 +1317,180 @@ function buildSavedIntentionField({ target, label, limitInfo, kind, rerender }) 
   });
 }
 
+function buildRowLongerAllowanceField(target, label, limitInfo, kind, rerender) {
+  const saved = sanitizeLongerAllowance(limitInfo && limitInfo.longerAllowance);
+  let draft = saved ? { ...saved, days: saved.days ? [...saved.days] : [5, 6] } : {
+    minutes: 90,
+    cadence: 'everyDays',
+    everyDays: 7,
+    days: [5, 6],
+    midpointCheckin: true
+  };
+  let enabled = !!saved;
+
+  const wrap = document.createElement('div');
+  wrap.className = 'row-longer-allowance';
+
+  const commit = async (nextRule) => {
+    const state = await getConfig();
+    const currentLimits = state[kind.persistKey] || {};
+    const before = currentLimits[target] || limitInfo || {};
+    const cleanNext = sanitizeLongerAllowance(nextRule);
+    const nextEntry = { ...before };
+    if (cleanNext) nextEntry.longerAllowance = cleanNext;
+    else delete nextEntry.longerAllowance;
+
+    if (!isLongerAllowanceLoosening(before.longerAllowance, cleanNext)) {
+      currentLimits[target] = nextEntry;
+      await sendBg({ action: 'saveSettings', config: { [kind.persistKey]: currentLimits } });
+      await rerender();
+      return;
+    }
+    requestLoosening({
+      isApp: kind.isApp,
+      appLabel: kind.isApp ? label : undefined,
+      changeType: kind.increaseLimit,
+      domain: target,
+      currentValue: before,
+      newValue: nextEntry,
+      title: `Longer allowance on ${label}?`,
+      subtitle: `From ${describeLongerAllowance(before.longerAllowance)} to ${describeLongerAllowance(cleanNext)}.`,
+      onApproved: rerender
+    });
+  };
+
+  const toggle = document.createElement('button');
+  toggle.type = 'button';
+  toggle.className = 'chip' + (enabled ? ' selected' : '');
+  toggle.setAttribute('aria-pressed', String(enabled));
+  toggle.textContent = enabled ? 'Longer allowance: on' : 'Allow an occasional longer session';
+
+  const body = document.createElement('div');
+  body.className = 'row-longer-body';
+  body.hidden = !enabled;
+
+  const minutesStepper = buildIntentionStepper({
+    value: draft.minutes, min: MIN_LONGER_ALLOWANCE_MINUTES, max: MAX_LONGER_ALLOWANCE_MINUTES, step: 15,
+    label: `Longer session minutes for ${label}`, unit: 'min',
+    onChange: v => { draft.minutes = v; paintSummary(); }
+  });
+
+  const cadenceWrap = document.createElement('div');
+  cadenceWrap.className = 'intention-minutes';
+  cadenceWrap.setAttribute('role', 'group');
+  cadenceWrap.setAttribute('aria-label', `Longer session cadence for ${label}`);
+
+  const everyWrap = document.createElement('div');
+  const everyStepper = buildIntentionStepper({
+    value: draft.everyDays || 7, min: 2, max: 30, step: 1,
+    label: `Days between longer sessions for ${label}`, unit: 'days',
+    onChange: v => { draft.everyDays = v; paintSummary(); }
+  });
+  everyWrap.appendChild(buildRowField(microLabel('At most once every'), everyStepper));
+
+  const daysWrap = document.createElement('div');
+  const dayChips = document.createElement('div');
+  dayChips.className = 'day-chips';
+  const dayBtns = DAY_SHORT_NAMES.map((dayName, idx) => {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'chip day-chip' + ((draft.days || []).includes(idx) ? ' selected' : '');
+    b.textContent = dayName;
+    b.setAttribute('aria-pressed', String((draft.days || []).includes(idx)));
+    b.addEventListener('click', () => {
+      const set = new Set(draft.days || []);
+      if (set.has(idx)) {
+        if (set.size > 1) set.delete(idx);
+      } else {
+        set.add(idx);
+      }
+      draft.days = [...set].sort((a, b2) => a - b2);
+      b.classList.toggle('selected', set.has(idx));
+      b.setAttribute('aria-pressed', String(set.has(idx)));
+      paintSummary();
+    });
+    dayChips.appendChild(b);
+    return b;
+  });
+  daysWrap.appendChild(buildRowField(microLabel('Allowed on'), dayChips));
+
+  const cadenceBtns = [['everyDays', 'Every N days'], ['daysOfWeek', 'Specific days']].map(([mode, title]) => {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'chip' + (draft.cadence === mode ? ' selected' : '');
+    b.textContent = title;
+    b.setAttribute('aria-pressed', String(draft.cadence === mode));
+    b.addEventListener('click', () => {
+      draft.cadence = mode;
+      for (const [m2, btn2] of cadenceBtnMap) {
+        btn2.classList.toggle('selected', m2 === mode);
+        btn2.setAttribute('aria-pressed', String(m2 === mode));
+      }
+      everyWrap.hidden = mode !== 'everyDays';
+      daysWrap.hidden = mode !== 'daysOfWeek';
+      paintSummary();
+    });
+    cadenceWrap.appendChild(b);
+    return [mode, b];
+  });
+  const cadenceBtnMap = cadenceBtns;
+  everyWrap.hidden = draft.cadence !== 'everyDays';
+  daysWrap.hidden = draft.cadence !== 'daysOfWeek';
+
+  const checkLabel = document.createElement('label');
+  checkLabel.className = 'row-checkbox';
+  const checkInput = document.createElement('input');
+  checkInput.type = 'checkbox';
+  checkInput.checked = draft.midpointCheckin !== false;
+  checkInput.addEventListener('change', () => {
+    draft.midpointCheckin = checkInput.checked;
+    paintSummary();
+  });
+  const checkText = document.createElement('span');
+  checkText.textContent = 'Check in halfway through';
+  checkLabel.append(checkInput, checkText);
+
+  const summary = document.createElement('p');
+  summary.className = 'intention-summary';
+
+  const saveBtn = document.createElement('button');
+  saveBtn.type = 'button';
+  saveBtn.className = 'secondary';
+  saveBtn.textContent = 'Save longer allowance';
+  saveBtn.addEventListener('click', () => commit(draft));
+
+  const paintSummary = () => {
+    summary.textContent = `Requires a fuller reflection. ${describeLongerAllowance(draft)}.`;
+  };
+  paintSummary();
+
+  toggle.addEventListener('click', () => {
+    if (enabled && saved) {
+      commit(null);
+      return;
+    }
+    enabled = !enabled;
+    toggle.classList.toggle('selected', enabled);
+    toggle.setAttribute('aria-pressed', String(enabled));
+    toggle.textContent = enabled ? 'Longer allowance: on' : 'Allow an occasional longer session';
+    body.hidden = !enabled;
+  });
+
+  body.append(
+    buildRowField(microLabel('Max length'), minutesStepper),
+    buildRowField(microLabel('How often'), cadenceWrap),
+    everyWrap,
+    daysWrap,
+    checkLabel,
+    summary,
+    saveBtn
+  );
+  // Keep reference so linters see dayBtns used if needed.
+  void dayBtns;
+  wrap.append(buildRowField(microLabel('Longer allowance'), toggle), body);
+  return wrap;
+}
+
 function buildRowBody({ li, fields, target, label, limitInfo, kind, serviceReasons, rerender }) {
   fields.appendChild(buildSavedIntentionField({ target, label, limitInfo, kind, rerender }));
 
@@ -1334,6 +1508,7 @@ function buildRowBody({ li, fields, target, label, limitInfo, kind, serviceReaso
   if (kind.hasParts) {
     more.appendChild(buildRowPartsField(target, label, limitInfo, kind, rerender));
   }
+  more.appendChild(buildRowLongerAllowanceField(target, label, limitInfo, kind, rerender));
   // Which accounts on it are never blocked — the same kind of decision, so it
   // sits directly under the parts.
   if (hasAccounts) {

@@ -2912,3 +2912,44 @@ button.history-more:hover { background: none; color: var(--ink); }
 .stepdown-dismiss-btn:hover {
   color: var(--ink);
 }
+
+/* Longer periodic allowances & per-rule schedules (#17, #18) */
+.row-longer-allowance,
+.row-schedule {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--border-muted);
+}
+
+.row-longer-body,
+.row-schedule-body {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--alt);
+}
+
+.day-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.day-chip {
+  padding: 4px 8px;
+  font-size: 12px;
+}
+
+.row-checkbox {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  color: var(--ink);
+  cursor: pointer;
+}

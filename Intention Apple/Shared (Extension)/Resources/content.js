@@ -2193,12 +2193,15 @@ function renderIntentionGateUI({ mode, domain }) {
     actionsEl.textContent = "";
     messagesEl.textContent = "";
 
-    if (left > 0) {
-      countEl.textContent = isDailyTime
-        ? `${left} of ${intention.dailyMinutes} minutes left today`
-        : mode === "checkin"
-          ? `${left} of ${opens} ${opens === 1 ? "open" : "opens"} left today · ${minutesEach} min`
-          : `Open ${used + 1} of ${opens} today · ${minutesEach} min`;
+    const longerAvailable = !!(intention.longerAllowance && intention.longerAllowance.available);
+    if (left > 0 || longerAvailable) {
+      countEl.textContent = left <= 0 && longerAvailable
+        ? `Longer allowance available \u00b7 up to ${intention.longerAllowance.minutes} min`
+        : isDailyTime
+          ? `${left} of ${intention.dailyMinutes} minutes left today`
+          : mode === "checkin"
+            ? `${left} of ${opens} ${opens === 1 ? "open" : "opens"} left today · ${minutesEach} min`
+            : `Open ${used + 1} of ${opens} today · ${minutesEach} min`;
       ledeEl.textContent = mode === "checkin"
         ? isDailyTime ? "Done, or use some of today's remaining time?" : "Done, or another open?"
         : "You set this intention yourself. Is this one of those times?";
@@ -2215,7 +2218,7 @@ function renderIntentionGateUI({ mode, domain }) {
           const visit = form.read();
           if (!visit.valid) return;
           take.disabled = true;
-          chrome.runtime.sendMessage({ action: "intentionGrant", domain, isApp: false, reason: visit.reason, minutes: visit.minutes }, (resp) => {
+          chrome.runtime.sendMessage({ action: "intentionGrant", domain, isApp: false, reason: visit.reason, minutes: visit.minutes, useLongerAllowance: !!visit.useLongerAllowance }, (resp) => {
             if (chrome.runtime.lastError) {
               take.disabled = !form.read().valid;
               addMessage(messagesEl, "assistant", "Couldn't open a pass. Please try again.");

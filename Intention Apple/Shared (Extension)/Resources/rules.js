@@ -101,10 +101,18 @@ function resolveIntention(entry) {
 function isLoosening(current, next) {
   const a = resolveIntention(current);
   const b = resolveIntention(next);
-  if (a.mode === 'dailyTime' && b.mode === 'dailyTime') return b.dailyMinutes > a.dailyMinutes;
-  if (a.mode === 'dailyTime') return b.opens * b.minutesEach > a.dailyMinutes;
-  if (b.mode === 'dailyTime') return b.dailyMinutes >= a.opens * a.minutesEach;
-  return b.opens > a.opens || b.minutesEach > a.minutesEach;
+  let baseLoosens;
+  if (a.mode === 'dailyTime' && b.mode === 'dailyTime') baseLoosens = b.dailyMinutes > a.dailyMinutes;
+  else if (a.mode === 'dailyTime') baseLoosens = b.opens * b.minutesEach > a.dailyMinutes;
+  else if (b.mode === 'dailyTime') baseLoosens = b.dailyMinutes >= a.opens * a.minutesEach;
+  else baseLoosens = b.opens > a.opens || b.minutesEach > a.minutesEach;
+  if (baseLoosens) return true;
+  if ((current && current.longerAllowance) || (next && next.longerAllowance)) {
+    if (isLongerAllowanceLoosening(current && current.longerAllowance, next && next.longerAllowance)) {
+      return true;
+    }
+  }
+  return false;
 }
 
 // When a deferred loosening made at `now` takes effect: midnight at the start
@@ -429,4 +437,121 @@ function stepDownSuggestion(entry, completedDailyMinutes) {
     allowed,
     days: cleaned.length
   };
+}
+
+
+// ===========================================================================
+// LONGER PERIODIC ALLOWANCES (#17)
+// ===========================================================================
+//
+// An optional longer session for a target (e.g. 90-180 min once every 7 days,
+// or on chosen days of the week). Always requires a fuller reflection and can
+// include a midpoint check-in so longer sessions carry proportionally more
+// friction than quick daily visits.
+
+const MIN_LONGER_ALLOWANCE_MINUTES = 30;
+const MAX_LONGER_ALLOWANCE_MINUTES = 240;
+const DAY_SHORT_NAMES = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+
+function sanitizeLongerAllowance(raw) {
+  if (!raw || typeof raw !== 'object' || raw.enabled === false) return null;
+  const rawMin = Number(raw.minutes);
+  if (!Number.isFinite(rawMin) || rawMin < MIN_LONGER_ALLOWANCE_MINUTES) return null;
+  const minutes = Math.min(MAX_LONGER_ALLOWANCE_MINUTES, Math.floor(rawMin));
+  const cadence = raw.cadence === 'daysOfWeek' ? 'daysOfWeek' : 'everyDays';
+  const midpointCheckin = raw.midpointCheckin !== false;
+  if (cadence === 'daysOfWeek') {
+    const days = Array.isArray(raw.days)
+      ? [...new Set(raw.days.map(Number).filter(d => Number.isInteger(d) && d >= 0 && d <= 6))].sort((a, b) => a - b)
+      : [];
+    if (!days.length) return null;
+    return { minutes, cadence: 'daysOfWeek', days, midpointCheckin };
+  }
+  const rawEvery = Number(raw.everyDays);
+  const everyDays = Number.isFinite(rawEvery) ? Math.max(2, Math.min(30, Math.floor(rawEvery))) : 7;
+  return { minutes, cadence: 'everyDays', everyDays, midpointCheckin };
+}
+
+function isLongerAllowanceLoosening(currentRaw, nextRaw) {
+  const cur = sanitizeLongerAllowance(currentRaw);
+  const next = sanitizeLongerAllowance(nextRaw);
+  if (!next) return false; // removing or disabling is always tightening
+  if (!cur) return true;   // enabling where none existed is loosening
+  if (next.minutes > cur.minutes) return true;
+  if (cur.midpointCheckin && !next.midpointCheckin) return true;
+  if (cur.cadence !== next.cadence) return true;
+  if (cur.cadence === 'everyDays') return next.everyDays < cur.everyDays;
+  const curSet = new Set(cur.days);
+  return next.days.some(d => !curSet.has(d));
+}
+
+function localCalendarDayNumber(ms) {
+  const d = new Date(ms);
+  return Math.floor(Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()) / 86400000);
+}
+
+function longerAllowanceAvailability(entry, usageTimestamps = [], now = Date.now()) {
+  const rule = sanitizeLongerAllowance(entry && entry.longerAllowance);
+  if (!rule) return { enabled: false, available: false };
+  const todayNum = localCalendarDayNumber(now);
+  const uses = Array.isArray(usageTimestamps)
+    ? usageTimestamps.map(Number).filter(t => Number.isFinite(t) && t > 0 && t <= now + 60000)
+    : [];
+  const lastUse = uses.length ? Math.max(...uses) : 0;
+  const lastUseDay = lastUse ? localCalendarDayNumber(lastUse) : -Infinity;
+
+  if (rule.cadence === 'daysOfWeek') {
+    const todayDow = new Date(now).getDay();
+    if (!rule.days.includes(todayDow)) {
+      const dayList = rule.days.map(d => DAY_SHORT_NAMES[d]).join(', ');
+      return {
+        enabled: true, available: false, ...rule,
+        reason: `Available on ${dayList}`
+      };
+    }
+    if (lastUseDay === todayNum) {
+      return {
+        enabled: true, available: false, ...rule,
+        reason: 'Already used today'
+      };
+    }
+    return { enabled: true, available: true, ...rule };
+  }
+
+  const daysSince = lastUse ? (todayNum - lastUseDay) : Infinity;
+  if (daysSince < rule.everyDays) {
+    const daysRemaining = Math.max(1, rule.everyDays - daysSince);
+    return {
+      enabled: true, available: false, ...rule,
+      daysRemaining,
+      reason: daysRemaining === 1 ? 'Available again tomorrow' : `Available again in ${daysRemaining} days`
+    };
+  }
+  return { enabled: true, available: true, ...rule };
+}
+
+function longerAllowanceReflectionProblem(text) {
+  const base = visitReasonProblem(text);
+  if (base) return base;
+  const clean = String(text || '').trim().replace(/\s+/g, ' ');
+  const words = clean.match(/[\p{L}\p{N}'’]+/gu) || [];
+  const letters = clean.match(/\p{L}/gu) || [];
+  const latin = letters.every(ch => /\p{Script=Latin}/u.test(ch));
+  if (latin && (words.length < 6 || letters.length < 25)) {
+    return 'Say a bit more about what this longer session is for (at least 6 words).';
+  }
+  if (!latin && letters.length < 8) {
+    return 'Say a bit more about what this longer session is for.';
+  }
+  return '';
+}
+
+function describeLongerAllowance(raw) {
+  const rule = sanitizeLongerAllowance(raw);
+  if (!rule) return 'none';
+  const freq = rule.cadence === 'daysOfWeek'
+    ? `on ${rule.days.map(d => DAY_SHORT_NAMES[d]).join(', ')}`
+    : `once every ${rule.everyDays} days`;
+  const check = rule.midpointCheckin ? ' with midpoint check-in' : '';
+  return `${rule.minutes} min ${freq}${check}`;
 }

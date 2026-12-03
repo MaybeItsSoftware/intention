@@ -375,12 +375,15 @@ function renderIntentionUI(intention) {
     return el;
   };
 
-  if (left > 0) {
-    countEl.textContent = isDailyTime
-      ? `${left} of ${intention.dailyMinutes} minutes left today`
-      : mode === 'checkin'
-        ? `${left} of ${opens} ${opens === 1 ? 'open' : 'opens'} left today \u00b7 ${minutesEach} min`
-        : `Open ${used + 1} of ${opens} today \u00b7 ${minutesEach} min`;
+  const longerAvailable = !!(intention.longerAllowance && intention.longerAllowance.available);
+  if (left > 0 || longerAvailable) {
+    countEl.textContent = left <= 0 && longerAvailable
+      ? `Longer allowance available \u00b7 up to ${intention.longerAllowance.minutes} min`
+      : isDailyTime
+        ? `${left} of ${intention.dailyMinutes} minutes left today`
+        : mode === 'checkin'
+          ? `${left} of ${opens} ${opens === 1 ? 'open' : 'opens'} left today \u00b7 ${minutesEach} min`
+          : `Open ${used + 1} of ${opens} today \u00b7 ${minutesEach} min`;
     ledeEl.textContent = mode === 'checkin'
       ? isDailyTime ? "Done, or use some of today's remaining time?" : 'Done, or another open?'
       : 'You set this intention yourself. Is this one of those times?';
@@ -396,7 +399,7 @@ function renderIntentionUI(intention) {
       take.disabled = true;
       let resp;
       try {
-        resp = await sendTabMessage({ action: 'intentionGrant', domain, isApp, appLabel: isApp ? appLabel : undefined, reason: visit.reason, minutes: visit.minutes });
+        resp = await sendTabMessage({ action: 'intentionGrant', domain, isApp, appLabel: isApp ? appLabel : undefined, reason: visit.reason, minutes: visit.minutes, useLongerAllowance: !!visit.useLongerAllowance });
       } catch (e) {
         resp = null;
       }

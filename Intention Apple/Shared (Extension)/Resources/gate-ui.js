@@ -486,27 +486,52 @@ function createIntentionVisitForm(container, intention, draft, onChange) {
   fields.className = 'int-visit-fields';
   const reasonFree = normalizeReasonFreeMinutes(intention.reasonFreeMinutes);
   const isDailyTime = intention.mode === 'dailyTime';
+  const longer = intention.longerAllowance && intention.longerAllowance.enabled ? intention.longerAllowance : null;
+  const opensLeft = intention.opensLeft != null
+    ? intention.opensLeft
+    : Math.max(0, (intention.opens || 0) - (intention.opensUsed || 0));
+  const regularLeft = isDailyTime
+    ? (Number(intention.visitMinutesMax) > 0 ? Math.min(intention.minutesLeft, intention.visitMinutesMax) : (intention.minutesLeft || 0))
+    : (opensLeft > 0 ? intention.minutesEach : 0);
+  let useLonger = !!(longer && longer.available && (regularLeft <= 0 || draft.useLongerAllowance));
 
-  let minutes = intention.minutesEach;
-  let maxMinutes = minutes;
+  const currentMax = () => useLonger ? longer.minutes : regularLeft;
+  const currentStart = () => useLonger ? Math.min(longer.minutes, 60) : (isDailyTime ? 1 : regularLeft);
+
+  let minutes = currentStart();
+  let maxMinutes = currentMax();
   let paintStepper = () => {};
-  if (isDailyTime) {
-    maxMinutes = Number(intention.visitMinutesMax) > 0
-      ? Math.min(intention.minutesLeft, intention.visitMinutesMax)
-      : intention.minutesLeft;
-    minutes = Math.min(maxMinutes, Math.max(1, Math.floor(Number(draft.minutes)) || 1));
-  } else if (draft.minutes != null) {
-    // Painting the same gate again (a refused grant, a live count arriving)
-    // keeps the length already chosen rather than snapping back to the full
-    // open.
-    minutes = Math.min(maxMinutes, Math.max(1, Math.floor(Number(draft.minutes)) || maxMinutes));
+  if (draft.minutes != null && Number(draft.minutes) >= 1) {
+    minutes = Math.min(maxMinutes, Math.max(1, Math.floor(Number(draft.minutes)) || currentStart()));
+  }
+
+  let longerBtn = null;
+  if (longer && longer.available && regularLeft > 0) {
+    longerBtn = document.createElement('button');
+    longerBtn.type = 'button';
+    longerBtn.className = 'int-retry-btn';
+    longerBtn.setAttribute('aria-pressed', String(useLonger));
+    longerBtn.addEventListener('click', () => {
+      useLonger = !useLonger;
+      draft.useLongerAllowance = useLonger;
+      maxMinutes = currentMax();
+      minutes = currentStart();
+      longerBtn.setAttribute('aria-pressed', String(useLonger));
+      changed();
+    });
+    fields.appendChild(longerBtn);
+  } else if (longer && !longer.available && longer.reason) {
+    const cooldownNote = document.createElement('p');
+    cooldownNote.className = 'int-visit-note';
+    cooldownNote.textContent = `Longer allowance (${longer.minutes} min): ${longer.reason.toLowerCase()}.`;
+    fields.appendChild(cooldownNote);
   }
   // A one-minute open has nothing to choose between.
-  if (isDailyTime || maxMinutes > 1) {
+  if (isDailyTime || maxMinutes > 1 || (longer && longer.available)) {
     // One minute at a time up to five, then fives: the short visits are the
     // ones worth fine control, and thirty taps to reach half an hour is not.
-    const up = m => Math.min(maxMinutes, m < 5 ? m + 1 : m - (m % 5) + 5);
-    const down = m => Math.max(1, m <= 5 ? m - 1 : m % 5 ? m - (m % 5) : m - 5);
+    const up = m => Math.min(maxMinutes, m < 5 ? m + 1 : m < 60 ? m - (m % 5) + 5 : m - (m % 15) + 15);
+    const down = m => Math.max(1, m <= 5 ? m - 1 : m <= 60 ? (m % 5 ? m - (m % 5) : m - 5) : (m % 15 ? m - (m % 15) : m - 15));
 
     const stepper = document.createElement('div');
     stepper.className = 'int-visit-stepper';
@@ -557,8 +582,7 @@ function createIntentionVisitForm(container, intention, draft, onChange) {
     };
     // An emptied field falls back to where the stepper starts: one minute of
     // a budget, or the whole of an open.
-    const start = isDailyTime ? 1 : maxMinutes;
-    const clamp = m => Math.min(maxMinutes, Math.max(1, Number.isInteger(m) ? m : start));
+    const clamp = m => Math.min(maxMinutes, Math.max(1, Number.isInteger(m) ? m : currentStart()));
     const step = by => { editing = false; minutes = by(clamp(minutes)); changed(); };
     less.addEventListener('click', () => step(down));
     more.addEventListener('click', () => step(up));
@@ -597,29 +621,46 @@ function createIntentionVisitForm(container, intention, draft, onChange) {
   fields.appendChild(hint);
 
   const read = () => {
-    const needsReason = visitNeedsReason(minutes, reasonFree);
+    maxMinutes = currentMax();
+    const needsReason = useLonger || visitNeedsReason(minutes, reasonFree);
     const reason = needsReason ? reasonInput.value.trim() : '';
-    const problem = needsReason ? visitReasonProblem(reason) : '';
+    const problem = needsReason
+      ? (useLonger ? longerAllowanceReflectionProblem(reason) : visitReasonProblem(reason))
+      : '';
     const validMinutes = Number.isInteger(minutes) && minutes >= 1 && minutes <= maxMinutes;
-    return { reason, minutes, needsReason, problem, valid: validMinutes && !problem };
+    return { reason, minutes, needsReason, useLongerAllowance: useLonger, problem, valid: validMinutes && !problem };
   };
   const paint = () => {
     const state = read();
     paintStepper();
+    if (longerBtn) {
+      longerBtn.textContent = useLonger
+        ? 'Back to regular allowance'
+        : `Use longer allowance (up to ${longer.minutes} min)`;
+    }
     reasonLabel.hidden = !state.needsReason;
+    reasonInput.placeholder = useLonger
+      ? 'Spell out what this longer session is for and when you will stop'
+      : 'Give a specific reason';
     // Only complain once something has been typed. An empty field already
     // says what it wants, and the disabled button says the rest.
     hint.textContent = state.needsReason && reasonInput.value.trim() ? state.problem : '';
     hint.hidden = !hint.textContent;
     note.textContent = minutes > maxMinutes
-      ? isDailyTime ? `Up to ${maxMinutes} min this time.` : `Up to ${maxMinutes} min an open.`
-      : state.needsReason
-        ? `Over ${reasonFree} min needs a reason.`
-        : reasonFree > 0 && isDailyTime
-          ? `Up to ${reasonFree} min without a reason.`
-          : !isDailyTime && minutes < maxMinutes
-            ? 'A shorter visit still uses one open.'
-            : '';
+      ? useLonger
+        ? `Up to ${maxMinutes} min for a longer allowance.`
+        : isDailyTime ? `Up to ${maxMinutes} min this time.` : `Up to ${maxMinutes} min an open.`
+      : useLonger
+        ? (longer && longer.midpointCheckin && minutes > 30
+          ? `Longer allowance: requires a fuller reflection, with a coach check-in halfway (${Math.floor(minutes / 2)} min).`
+          : 'Longer allowance: requires a fuller reflection before opening.')
+        : state.needsReason
+          ? `Over ${reasonFree} min needs a reason.`
+          : reasonFree > 0 && isDailyTime
+            ? `Up to ${reasonFree} min without a reason.`
+            : !isDailyTime && minutes < maxMinutes
+              ? 'A shorter visit still uses one open.'
+              : '';
     note.hidden = !note.textContent;
     return state;
   };

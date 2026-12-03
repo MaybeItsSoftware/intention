@@ -460,3 +460,53 @@ describe('quick cut-down and step-down nudges', () => {
     expect(R.isLoosening(opensEntry, opensNudge.next)).toBe(false);
   });
 });
+
+
+describe('longer periodic allowances (#17)', () => {
+  it('sanitizes valid everyDays and daysOfWeek configs and rejects disabled/invalid ones', () => {
+    expect(R.sanitizeLongerAllowance(null)).toBeNull();
+    expect(R.sanitizeLongerAllowance({ enabled: false, minutes: 90 })).toBeNull();
+    expect(R.sanitizeLongerAllowance({ minutes: 15 })).toBeNull();
+    expect(R.sanitizeLongerAllowance({ minutes: 90, cadence: 'everyDays', everyDays: 7 }))
+      .toEqual({ minutes: 90, cadence: 'everyDays', everyDays: 7, midpointCheckin: true });
+    expect(R.sanitizeLongerAllowance({ minutes: 300, cadence: 'daysOfWeek', days: [6, 5, 5], midpointCheckin: false }))
+      .toEqual({ minutes: 240, cadence: 'daysOfWeek', days: [5, 6], midpointCheckin: false });
+  });
+
+  it('classifies loosening vs tightening accurately', () => {
+    const base = { minutes: 90, cadence: 'everyDays', everyDays: 7, midpointCheckin: true };
+    expect(R.isLongerAllowanceLoosening(null, base)).toBe(true);
+    expect(R.isLongerAllowanceLoosening(base, null)).toBe(false);
+    expect(R.isLongerAllowanceLoosening(base, { ...base, minutes: 120 })).toBe(true);
+    expect(R.isLongerAllowanceLoosening(base, { ...base, minutes: 60 })).toBe(false);
+    expect(R.isLongerAllowanceLoosening(base, { ...base, everyDays: 5 })).toBe(true);
+    expect(R.isLongerAllowanceLoosening(base, { ...base, everyDays: 14 })).toBe(false);
+    expect(R.isLongerAllowanceLoosening(base, { ...base, midpointCheckin: false })).toBe(true);
+    expect(R.isLongerAllowanceLoosening({ ...base, midpointCheckin: false }, base)).toBe(false);
+  });
+
+  it('enforces everyDays cooldown and daysOfWeek schedule', () => {
+    const fri = new Date(2026, 4, 15, 20, 0).getTime(); // Friday
+    const sat = new Date(2026, 4, 16, 20, 0).getTime(); // Saturday
+    const nextFri = new Date(2026, 4, 22, 20, 0).getTime();
+
+    const everyEntry = { longerAllowance: { minutes: 120, cadence: 'everyDays', everyDays: 7 } };
+    expect(R.longerAllowanceAvailability(everyEntry, [], fri).available).toBe(true);
+    const usedYesterday = R.longerAllowanceAvailability(everyEntry, [fri], sat);
+    expect(usedYesterday.available).toBe(false);
+    expect(usedYesterday.daysRemaining).toBe(6);
+    expect(R.longerAllowanceAvailability(everyEntry, [fri], nextFri).available).toBe(true);
+
+    const dowEntry = { longerAllowance: { minutes: 120, cadence: 'daysOfWeek', days: [5, 6] } };
+    const thu = new Date(2026, 4, 14, 20, 0).getTime();
+    expect(R.longerAllowanceAvailability(dowEntry, [], thu).available).toBe(false);
+    expect(R.longerAllowanceAvailability(dowEntry, [], fri).available).toBe(true);
+    expect(R.longerAllowanceAvailability(dowEntry, [fri], fri + 3600000).available).toBe(false);
+    expect(R.longerAllowanceAvailability(dowEntry, [fri], sat).available).toBe(true);
+  });
+
+  it('requires a fuller reflection for longer allowances', () => {
+    expect(R.longerAllowanceReflectionProblem('watch video')).not.toBe('');
+    expect(R.longerAllowanceReflectionProblem('Watching the full lecture on distributed systems tonight')).toBe('');
+  });
+});
