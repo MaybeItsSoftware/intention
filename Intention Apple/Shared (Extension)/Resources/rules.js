@@ -256,3 +256,95 @@ function visitReasonProblem(text) {
   }
   return '';
 }
+
+// ===========================================================================
+// COACH PERSONALITIES — fixed, auditable voice presets
+// ===========================================================================
+//
+// Kept to a small fixed set so prompt safety (genuine distress handling,
+// non-granting default, anti-gaming) can be verified for every option.
+// Lives in rules.js because the gate hosts (content.js, coaching.js,
+// gate-ui.js), the background worker (prompts.js, background.js), and the
+// settings page (options.js) all need the ids and gate copy tone.
+const DEFAULT_COACH_PERSONALITY = 'gentle';
+
+const COACH_PERSONALITIES = [
+  {
+    id: 'gentle',
+    label: 'Gentle',
+    summary: 'Warm, curious, and non-judgmental. Like a thoughtful friend.'
+  },
+  {
+    id: 'blunt',
+    label: 'Blunt',
+    summary: 'Direct and plain-spoken. Calls out weak excuses without sugar-coating.'
+  },
+  {
+    id: 'socratic',
+    label: 'Socratic',
+    summary: 'Leads with short, sharp questions so you reach your own answer.'
+  },
+  {
+    id: 'drill',
+    label: 'Drill sergeant',
+    summary: 'Crisp, demanding, high standards. Zero coddling, full accountability.'
+  }
+];
+
+const COACH_PERSONALITY_IDS = new Set(COACH_PERSONALITIES.map(p => p.id));
+
+function normalizeCoachPersonality(value) {
+  const key = typeof value === 'string' ? value.trim().toLowerCase() : '';
+  return COACH_PERSONALITY_IDS.has(key) ? key : DEFAULT_COACH_PERSONALITY;
+}
+
+const COACH_PERSONALITY_COPY = {
+  gentle: {
+    inputPlaceholder: 'Type your reply\u2026',
+    walkAwayLines: [
+      'Closed. That is the whole game.',
+      'You looked at the urge and left. Strong.',
+      'Nothing here you needed. Well spotted.',
+      'That urge just lost one.',
+      'Walking away is the rep. You just did one.'
+    ],
+    walkAwayStreak: n => `That's ${n} times this week you've walked away. That streak is the real work.`
+  },
+  blunt: {
+    inputPlaceholder: 'State your case\u2026',
+    walkAwayLines: [
+      'Good call. Back to what matters.',
+      'No excuse, no scroll. Done.',
+      'You didn\u2019t need it. Closed.',
+      'Clean exit. Carry on.',
+      'Saved yourself the detour.'
+    ],
+    walkAwayStreak: n => `${n} times this week you chose not to bite. Keep it up.`
+  },
+  socratic: {
+    inputPlaceholder: 'What is this really for?\u2026',
+    walkAwayLines: [
+      'You answered your own question.',
+      'Notice how quick that urge passed.',
+      'Nothing left to check. Well noticed.',
+      'A pause was all it took.',
+      'You saw through it before it started.'
+    ],
+    walkAwayStreak: n => `${n} times this week you paused and walked away. Notice the pattern.`
+  },
+  drill: {
+    inputPlaceholder: 'Report your objective\u2026',
+    walkAwayLines: [
+      'Dismissed. Back on mission.',
+      'Discipline held. Move on.',
+      'No time wasted. Good.',
+      'Urge denied. Back to work.',
+      'Hold the line. Next rep.'
+    ],
+    walkAwayStreak: n => `${n} walk-aways this week. That is discipline. Hold the line.`
+  }
+};
+
+function coachPersonalityCopy(personality) {
+  return COACH_PERSONALITY_COPY[normalizeCoachPersonality(personality)];
+}

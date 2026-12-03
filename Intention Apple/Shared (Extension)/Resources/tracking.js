@@ -74,7 +74,7 @@ function mutateStorage(key, mutator, fallback = {}) {
 // where SafariWebExtensionHandler.swift answers `pushConfig`/`pullConfig`.
 const CONFIG_KEYS = [
   'provider', 'apiKey', 'model', 'userContext', 'contextProjects',
-  'contextReasons', 'coachInstructions', 'blockedDomains', 'domainLimits',
+  'contextReasons', 'coachInstructions', 'coachPersonality', 'blockedDomains', 'domainLimits',
   'blockedApps', 'appLimits', 'appLabels',
   // Coaching credit is bought in the app (StoreKit lives there, not in a
   // Safari extension process), so the entitlement it mints has to reach the
@@ -501,7 +501,7 @@ function summarizeReasonLog(entries) {
 }
 
 async function getStatsForDomain(domain) {
-  const { dailyStats = {}, allTimeStats = {} } = await getDisplayStats(['allTimeStats']);
+  const { dailyStats = {}, allTimeStats = {}, coachPersonality } = await getDisplayStats(['allTimeStats', 'coachPersonality']);
   const todayKey = dateKey();
   const weekKeys = daysAgoKeys(7);
   const monthKeys = daysAgoKeys(30);
@@ -631,7 +631,10 @@ async function getStatsForDomain(domain) {
     reasonLogActiveDays: olderDays.size,
     dailyMinutes,
     walkedAwayToday,
-    walkedAwayWeek
+    walkedAwayWeek,
+    coachPersonality: typeof normalizeCoachPersonality === 'function'
+      ? normalizeCoachPersonality(coachPersonality)
+      : (coachPersonality || 'gentle')
   };
 }
 

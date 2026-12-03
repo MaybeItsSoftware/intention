@@ -114,7 +114,7 @@ const BOOT_WATCHDOG_MS = 15000;
 const BOOT_STORAGE_KEYS = [
   'setupComplete', 'setupCompletedAt', 'blockedDomains', 'domainLimits', 'blockedApps',
   'appLimits', 'appLabels', 'serviceReasons', 'pendingChanges', 'userContext',
-  'contextProjects', 'contextReasons', 'coachInstructions', 'provider', 'model',
+  'contextProjects', 'contextReasons', 'coachInstructions', 'coachPersonality', 'provider', 'model',
   'apiKey', 'entitlement', 'leaveDelayMinutes', 'reasonFreeMinutes'
 ];
 
@@ -793,6 +793,39 @@ async function showSettingsView(state) {
   renderIncognitoNote('incognito-card')
     .catch((e) => console.warn('Intention: could not check private-window access', e));
 
+function renderCoachPersonalityCard(currentPersonality) {
+  const grid = document.getElementById('coach-personality-grid');
+  if (!grid || typeof COACH_PERSONALITIES === 'undefined') return;
+  const active = normalizeCoachPersonality(currentPersonality);
+  grid.replaceChildren();
+  for (const preset of COACH_PERSONALITIES) {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'personality-option' + (preset.id === active ? ' active' : '');
+    btn.setAttribute('role', 'radio');
+    btn.setAttribute('aria-checked', String(preset.id === active));
+    btn.dataset.personality = preset.id;
+
+    const title = document.createElement('span');
+    title.className = 'personality-title';
+    title.textContent = preset.label;
+
+    const desc = document.createElement('span');
+    desc.className = 'personality-desc';
+    desc.textContent = preset.summary;
+
+    btn.append(title, desc);
+    btn.addEventListener('click', async () => {
+      if (btn.getAttribute('aria-checked') === 'true') return;
+      await sendBg({ action: 'saveSettings', config: { coachPersonality: preset.id } });
+      renderCoachPersonalityCard(preset.id);
+      setStatus('coach-personality-status', `Coach style set to ${preset.label}.`, 'success');
+    });
+    grid.appendChild(btn);
+  }
+}
+
+  renderCoachPersonalityCard(state.coachPersonality);
   renderContextCard(state.userContext);
   await renderCoachObservations();
   renderChatLogs().catch((e) => console.warn('Intention: could not read conversations', e));
@@ -973,7 +1006,7 @@ const EXPORT_VERSION = 2;
 const IMPORTABLE_LIST_KEYS = [
   'blockedDomains', 'domainLimits', 'blockedApps', 'appLimits', 'appLabels',
   'serviceReasons', 'userContext', 'contextProjects', 'contextReasons',
-  'coachInstructions', 'leaveDelayMinutes'
+  'coachInstructions', 'coachPersonality', 'leaveDelayMinutes'
 ];
 
 function buildExportPayload(state) {
@@ -990,6 +1023,7 @@ function buildExportPayload(state) {
     contextProjects: state.contextProjects || '',
     contextReasons: state.contextReasons || '',
     coachInstructions: state.coachInstructions || '',
+    coachPersonality: normalizeCoachPersonality(state.coachPersonality),
     leaveDelayMinutes: normalizeLeaveDelay(state.leaveDelayMinutes)
   };
 }

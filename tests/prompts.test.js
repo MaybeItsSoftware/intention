@@ -1897,3 +1897,33 @@ describe('renderPastConversationsBlock', () => {
     }
   });
 });
+
+
+describe('coach personalities in system prompts', () => {
+  const P = loadPrompts();
+
+  it('keeps default gentle prompt byte-identical to no personality', () => {
+    const baseArgs = {
+      domain: 'instagram.com',
+      grantsToday: 0, grantsCap: 3, minutesEach: 10,
+      minutesTodaySite: 0, minutesTodayAll: 0, minutesWeekAll: 0
+    };
+    expect(P.buildGateSystemPrompt({ ...baseArgs, coachPersonality: 'gentle' }))
+      .toBe(P.buildGateSystemPrompt(baseArgs));
+  });
+
+  it('adds cacheable voice guidance and preserves the genuine-distress guardrail for each preset', () => {
+    for (const id of ['blunt', 'socratic', 'drill']) {
+      const out = P.buildGateSystemPrompt({
+        domain: 'instagram.com',
+        coachPersonality: id,
+        grantsToday: 0, grantsCap: 3, minutesEach: 10,
+        minutesTodaySite: 0, minutesTodayAll: 0, minutesWeekAll: 0
+      });
+      const [stable, volatile] = P.splitSystemForCache(out);
+      expect(stable.text).toContain('Coach style');
+      expect(stable.text).toContain('genuine distress');
+      expect(volatile.text).not.toContain('Coach style');
+    }
+  });
+});

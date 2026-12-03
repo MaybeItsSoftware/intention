@@ -114,9 +114,13 @@ function showWalkAwayMoment(onDone, stats) {
   const overlay = document.createElement('div');
   overlay.className = 'int-walkaway';
   const weekCount = ((stats && stats.walkedAwayWeek) || 0) + 1;
+  const copy = typeof coachPersonalityCopy === 'function'
+    ? coachPersonalityCopy(stats && stats.coachPersonality)
+    : null;
+  const lines = (copy && copy.walkAwayLines) || WALK_AWAY_LINES;
   overlay.textContent = weekCount >= 2
-    ? `That's ${weekCount} times this week you've walked away. That streak is the real work.`
-    : WALK_AWAY_LINES[Math.floor(Math.random() * WALK_AWAY_LINES.length)];
+    ? (copy && copy.walkAwayStreak ? copy.walkAwayStreak(weekCount) : `That's ${weekCount} times this week you've walked away. That streak is the real work.`)
+    : lines[Math.floor(Math.random() * lines.length)];
   // In the overlay host it goes inside the extension's own root, so the
   // injected styles and Arvo reach it; on the coaching page there is no such
   // root and the body is the right parent anyway.
@@ -432,6 +436,11 @@ function loadStatsRow(domain, onStats) {
       if (!stats) return;
       if (onStats) onStats(stats);
       renderStatsRow(stats);
+      if (stats.coachPersonality && typeof coachPersonalityCopy === 'function') {
+        const inputEl = document.getElementById('int-input');
+        const copy = coachPersonalityCopy(stats.coachPersonality);
+        if (inputEl && copy && copy.inputPlaceholder) inputEl.placeholder = copy.inputPlaceholder;
+      }
     });
   } catch (e) {
     console.warn('[Intention]', 'getStatsForDomain message threw:', e);

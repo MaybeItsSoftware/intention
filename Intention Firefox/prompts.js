@@ -251,6 +251,32 @@ How distracting sites make them feel and why they want to step away:
   return `${base}${siteBlock}`;
 }
 
+// Fixed voice overlays for the coach personalities in rules.js. Every preset
+// keeps the same decision procedure, grant criteria, and genuine-distress
+// guardrail from DEFAULT_COACH_INSTRUCTIONS — only the conversational style
+// changes, and because the set is fixed, every variant can be audited.
+const COACH_PERSONALITY_PROMPTS = {
+  gentle: '',
+  blunt: `\n\nCoach style \u2014 Blunt:
+- Be direct, plain-spoken, and unsentimental. Skip pleasantries and softening filler.
+- Call out weak excuses, rationalisations, and repeat visits plainly and concisely \u2014 never cruel or insulting, just honest.
+- Keep the exact same grant criteria and always drop the bluntness immediately for genuine distress (class f).`,
+  socratic: `\n\nCoach style \u2014 Socratic:
+- Lead with one short, sharp question that helps the user examine their own impulse rather than lecturing or advising.
+- Reflect contradictions between their stated goals and the current urge as questions, not conclusions.
+- If they already give a complete, concrete errand (all four grant criteria met), still grant immediately without interrogating. Always drop the questioning for genuine distress (class f).`,
+  drill: `\n\nCoach style \u2014 Drill sergeant:
+- Speak with crisp, high-standards accountability: short punchy sentences, clear expectations, zero coddling or hedging.
+- Treat their stated goals like a mission they committed to and challenge them to hold the line \u2014 firm and demanding, never abusive or demeaning.
+- Keep the exact same grant criteria, and always drop the drill-sergeant persona immediately for genuine distress (class f).`
+};
+
+function applyCoachPersonality(instructions, coachPersonality) {
+  const base = instructions || DEFAULT_COACH_INSTRUCTIONS;
+  const style = COACH_PERSONALITY_PROMPTS[normalizeCoachPersonality(coachPersonality)] || '';
+  return style ? `${base}${style}` : base;
+}
+
 // Compose the final prompt from the (configurable) instructions plus the
 // questions and live-usage sections. If the instructions contain {{questions}}
 // or {{usage}} placeholders, the sections are substituted there; otherwise they
@@ -1051,7 +1077,7 @@ function renderRemovalBlock({ blockedSites, blockedApps, daysActive, minutesToda
   return lines.join('\n');
 }
 
-function buildGateSystemPrompt({ pastConversations, domain, userContext, contextProjects, contextReasons, siteReason, coachInstructions, grantsToday, grantsCap, minutesEach, dailyTimeMinutes, minutesTodaySite, minutesTodayAll, minutesWeekAll, minutesWeekSite, reasonsToday, sessionsToday, recentDays, reasonLog, reasonLogPasses, reasonLogActiveDays, pageContext, appContext, pageScope, partContext, walkedAwayToday, walkedAwayWeek, observations }) {
+function buildGateSystemPrompt({ pastConversations, domain, userContext, contextProjects, contextReasons, siteReason, coachInstructions, coachPersonality, grantsToday, grantsCap, minutesEach, dailyTimeMinutes, minutesTodaySite, minutesTodayAll, minutesWeekAll, minutesWeekSite, reasonsToday, sessionsToday, recentDays, reasonLog, reasonLogPasses, reasonLogActiveDays, pageContext, appContext, pageScope, partContext, walkedAwayToday, walkedAwayWeek, observations }) {
   const reasonsStr = renderReasonsToday(reasonsToday);
   // An app and a web page are mutually exclusive targets; only one block can
   // apply, and the app one wins because there is no page to describe.
@@ -1099,7 +1125,7 @@ Today's usage:
 ${reasonsStr === '(none yet today)'
     ? `They have given no reasons here today yet, so don't recite the zeros \u2014 just ask what they need the extra time for.`
     : `They have already been here today: say so ("Earlier today you came here for ${reasonsStr}\u2026") and ask whether this is the same pull or genuinely new.`}`;
-  return composeSystemPrompt(coachInstructions, {
+  return composeSystemPrompt(applyCoachPersonality(coachInstructions, coachPersonality), {
     // Earlier days' conversations ride with the questions block: above the
     // cache break, because they do not change within a day. Pre-rendered in
     // background.js by renderPastConversationsBlock.
@@ -1120,7 +1146,7 @@ ${reasonsStr === '(none yet today)'
   });
 }
 
-function buildCheckinSystemPrompt({ pastConversations, domain, userContext, contextProjects, contextReasons, siteReason, coachInstructions, originalReason, endedScope, grantsToday, grantsCap, minutesEach, dailyTimeMinutes, minutesTodaySite, minutesTodayAll, minutesWeekSite, reasonsToday, sessionsToday, recentDays, reasonLog, reasonLogPasses, reasonLogActiveDays, pageContext, appContext, pageScope, partContext, walkedAwayToday, walkedAwayWeek, observations }) {
+function buildCheckinSystemPrompt({ pastConversations, domain, userContext, contextProjects, contextReasons, siteReason, coachInstructions, coachPersonality, originalReason, endedScope, grantsToday, grantsCap, minutesEach, dailyTimeMinutes, minutesTodaySite, minutesTodayAll, minutesWeekSite, reasonsToday, sessionsToday, recentDays, reasonLog, reasonLogPasses, reasonLogActiveDays, pageContext, appContext, pageScope, partContext, walkedAwayToday, walkedAwayWeek, observations }) {
   const reasonsStr = renderReasonsToday(reasonsToday);
   const pageCtxStr = appContext ? renderAppContextBlock(appContext, partContext) : renderPageContextBlock(pageContext);
   const partStr = renderPartBlock({ siteLabel: domain, ...(partContext || {}) });
@@ -1162,7 +1188,7 @@ Open with: asking warmly whether they finished what they came for. Then:
 - If they want more time: this is the exponential-difficulty moment. Push back gently. Ask what specifically remains that the site is the answer to. Name the pattern if it's there: "This would be the Nth time today \u2014 is there something else going on?"
 - Only grant more time if there is a genuinely concrete, remaining, bounded task. Subtract from your normal willingness as grants today rises.
 - Keep messages short (2-4 sentences). Warm, not preachy.`;
-  return composeSystemPrompt(coachInstructions, {
+  return composeSystemPrompt(applyCoachPersonality(coachInstructions, coachPersonality), {
     // Earlier days' conversations ride with the questions block: above the
     // cache break, because they do not change within a day. Pre-rendered in
     // background.js by renderPastConversationsBlock.
@@ -1204,7 +1230,7 @@ Your job:
 // and background.js only bothers to read them for those. Everything else here
 // is about one rule on one target; leaving is about the whole install, so it
 // is the one conversation that needs the aggregate picture instead.
-function buildSettingsGateSystemPrompt({ domain, changeType, currentValue, newValue, userContext, contextProjects, contextReasons, siteReason, coachInstructions, minutesTodaySite, minutesTodayAll, minutesWeekAll, reasonsToday, leaveDelayMinutes, blockedSites, blockedApps, daysActive }) {
+function buildSettingsGateSystemPrompt({ domain, changeType, currentValue, newValue, userContext, contextProjects, contextReasons, siteReason, coachInstructions, coachPersonality, minutesTodaySite, minutesTodayAll, minutesWeekAll, reasonsToday, leaveDelayMinutes, blockedSites, blockedApps, daysActive }) {
   const reasonsStr = renderReasonsToday(reasonsToday);
   let changeDesc;
   if (changeType === 'remove') {
@@ -1332,7 +1358,7 @@ How to handle this:
 - They set no cool-off, so calling approve_setting_change clears the way to remove Intention right now. Nothing is undone by it and their settings are not touched \u2014 it is a removal they then confirm with the browser.`}
 - When you DO approve, pair the approve_setting_change call with a short spoken sentence in the same reply. Something that closes well: acknowledge it, wish them well, and stop.`;
 
-    return composeSystemPrompt(coachInstructions, {
+    return composeSystemPrompt(applyCoachPersonality(coachInstructions, coachPersonality), {
       questions: renderQuestionsBlock({ contextProjects, contextReasons, userContext, domain: null, siteReason: null }),
       usage
     }, {
@@ -1370,7 +1396,7 @@ How to handle this:
 - When you DO approve, always pair the approve_setting_change call with a short spoken sentence acknowledging it in the same reply (e.g. "Alright, I'm convinced \u2014 I'll make that change."). Never approve silently.
 - Keep messages short (2-4 sentences).`;
 
-  return composeSystemPrompt(coachInstructions, {
+  return composeSystemPrompt(applyCoachPersonality(coachInstructions, coachPersonality), {
     questions: renderQuestionsBlock({ contextProjects, contextReasons, userContext, domain, siteReason }),
     usage
   }, {

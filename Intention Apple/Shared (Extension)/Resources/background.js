@@ -2217,7 +2217,7 @@ function sanitizeServiceReasons(raw) {
 
 async function getFullConfig() {
   await applyDuePendingChanges();
-  const keys = ['provider', 'apiKey', 'model', 'userContext', 'contextProjects', 'contextReasons', 'coachInstructions', 'blockedDomains', 'domainLimits', 'blockedApps', 'appLimits', 'appLabels', 'serviceReasons', 'setupComplete', 'entitlement', 'backendUrl', 'leaveDelayMinutes', 'reasonFreeMinutes', 'setupCompletedAt', 'pendingChanges', 'screenTimeClearPending'];
+  const keys = ['provider', 'apiKey', 'model', 'userContext', 'contextProjects', 'contextReasons', 'coachInstructions', 'coachPersonality', 'blockedDomains', 'domainLimits', 'blockedApps', 'appLimits', 'appLabels', 'serviceReasons', 'setupComplete', 'entitlement', 'backendUrl', 'leaveDelayMinutes', 'reasonFreeMinutes', 'setupCompletedAt', 'pendingChanges', 'screenTimeClearPending'];
   const stored = await getStorage(keys);
   const access = await resolveAIRoute();
   return {
@@ -2233,6 +2233,7 @@ async function getFullConfig() {
     contextReasons: stored.contextReasons || '',
     coachInstructions: stored.coachInstructions || DEFAULT_COACH_INSTRUCTIONS,
     defaultCoachInstructions: DEFAULT_COACH_INSTRUCTIONS,
+    coachPersonality: normalizeCoachPersonality(stored.coachPersonality),
     blockedDomains: stored.blockedDomains || [],
     domainLimits: stored.domainLimits || {},
     blockedApps: stored.blockedApps || [],
@@ -2687,6 +2688,9 @@ async function saveSettings(partial) {
     const next = normalizeReasonFreeMinutes(partial.reasonFreeMinutes);
     partial = { ...partial, reasonFreeMinutes: Math.min(current, next) };
   }
+  if (partial && 'coachPersonality' in partial) {
+    partial = { ...partial, coachPersonality: normalizeCoachPersonality(partial.coachPersonality) };
+  }
   await setStorage(partial);
   // domainLimits joins blockedDomains here because WHICH domains get a redirect
   // rule now depends on it: a host that has just been given a part rule has to
@@ -2863,7 +2867,7 @@ function describePartContext(entry, url) {
 }
 
 async function handleChat({ tabId, mode, domain, isApp, appLabel, userMessage, changeType, currentValue, newValue, pageContext, androidForegroundTime }) {
-  const { userContext, contextProjects, contextReasons, coachInstructions, coachObservations = [], serviceReasons = {} } = await getStorage(['userContext', 'contextProjects', 'contextReasons', 'coachInstructions', 'coachObservations', 'serviceReasons']);
+  const { userContext, contextProjects, contextReasons, coachInstructions, coachPersonality, coachObservations = [], serviceReasons = {} } = await getStorage(['userContext', 'contextProjects', 'contextReasons', 'coachInstructions', 'coachPersonality', 'coachObservations', 'serviceReasons']);
   // What the user said this particular service is for, written during setup
   // when they were nowhere near it. One lookup covers both gates: `domain` is
   // a hostname on the web and a package name in an app, and serviceKeyFor
@@ -2969,6 +2973,7 @@ async function handleChat({ tabId, mode, domain, isApp, appLabel, userMessage, c
       contextReasons,
       siteReason,
       coachInstructions,
+      coachPersonality,
       grantsToday: stats.grantsToday,
       grantsCap: limits.opens,
       minutesEach: limits.minutesEach,
@@ -3008,6 +3013,7 @@ async function handleChat({ tabId, mode, domain, isApp, appLabel, userMessage, c
       contextReasons,
       siteReason,
       coachInstructions,
+      coachPersonality,
       originalReason: session.reason,
       // What the pass that just ran out was pinned to, if anything. Read off
       // the ended session rather than recomputed, because by check-in time the
@@ -3097,6 +3103,7 @@ async function handleChat({ tabId, mode, domain, isApp, appLabel, userMessage, c
       contextReasons,
       siteReason,
       coachInstructions,
+      coachPersonality,
       minutesTodaySite: stats.minutesToday,
       minutesTodayAll: stats.minutesTodayAll,
       minutesWeekAll: stats.minutesWeekAll,

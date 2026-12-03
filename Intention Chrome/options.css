@@ -2794,3 +2794,52 @@ button.history-more:hover { background: none; color: var(--ink); }
 
 /* The app-for-a-blocked-site reminder under the Blocked apps list (Android). */
 #android-app-reminder { margin: 16px 0 10px; }
+
+/* Coach style selector (#15) */
+.personality-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  gap: 10px;
+  margin-top: 12px;
+}
+
+.personality-option {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+  text-align: left;
+  padding: 12px 14px;
+  border: 1px solid var(--border-input);
+  border-radius: 10px;
+  background: var(--raised);
+  color: var(--ink);
+  cursor: pointer;
+  font: inherit;
+  transition: border-color 0.12s ease, background-color 0.12s ease;
+}
+
+.personality-option:hover {
+  background: var(--hover);
+}
+
+.personality-option.active {
+  border-color: var(--primary);
+  background: var(--primary-fill-soft);
+}
+
+.personality-title {
+  font-weight: 700;
+  font-size: 14px;
+  color: var(--ink);
+}
+
+.personality-option.active .personality-title {
+  color: var(--primary-text);
+}
+
+.personality-desc {
+  font-size: 12.5px;
+  line-height: 1.4;
+  color: var(--text-muted);
+}

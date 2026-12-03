@@ -394,3 +394,27 @@ describe('the resolution lives in exactly one file', () => {
     expect(code).not.toMatch(/\bawait\b|\bfetch\b|\bPromise\b/);
   });
 });
+
+
+describe('coach personalities', () => {
+  it('normalizes unknown or missing values to gentle', () => {
+    expect(R.normalizeCoachPersonality(undefined)).toBe('gentle');
+    expect(R.normalizeCoachPersonality('')).toBe('gentle');
+    expect(R.normalizeCoachPersonality('unknown')).toBe('gentle');
+    expect(R.normalizeCoachPersonality('BLUNT')).toBe('blunt');
+    expect(R.normalizeCoachPersonality('socratic')).toBe('socratic');
+    expect(R.normalizeCoachPersonality('drill')).toBe('drill');
+  });
+
+  it('provides distinct gate copy for every fixed preset', () => {
+    const placeholders = new Set();
+    for (const preset of R.COACH_PERSONALITIES) {
+      const copy = R.coachPersonalityCopy(preset.id);
+      expect(copy.inputPlaceholder.length).toBeGreaterThan(0);
+      expect(copy.walkAwayLines.length).toBeGreaterThan(0);
+      expect(copy.walkAwayStreak(3)).toContain('3');
+      placeholders.add(copy.inputPlaceholder);
+    }
+    expect(placeholders.size).toBe(R.COACH_PERSONALITIES.length);
+  });
+});
