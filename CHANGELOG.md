@@ -1,3 +1,9 @@
+## [1.9.0](https://github.com/MaybeItsSoftware/intention/compare/v1.8.1...v1.9.0) (2026-12-03)
+
+### Features
+
+* **server:** support OpenAI Workload Identity Federation ([1d4dbfa](https://github.com/MaybeItsSoftware/intention/commit/1d4dbfa4caecbf86987c4367bd0f0fb63532f637))
+
 ## [1.8.1](https://github.com/MaybeItsSoftware/intention/compare/v1.8.0...v1.8.1) (2026-11-28)
 
 ### Bug Fixes
