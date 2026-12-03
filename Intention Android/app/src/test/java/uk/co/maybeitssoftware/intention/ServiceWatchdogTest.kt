@@ -36,4 +36,20 @@ class ServiceWatchdogTest {
     fun switchedOffByTheUserIsNotNaggedAndStopsChecking() {
         assertEquals(ServiceWatchdog.Action.CLEAR_AND_DISARM, ServiceWatchdog.decide(ServiceHealth.Status.OFF, 0L, 10L))
     }
+
+    @Test
+    fun switchedOffByThePhoneNotifies() {
+        assertEquals(
+            ServiceWatchdog.Action.NOTIFY,
+            ServiceWatchdog.decide(ServiceHealth.Status.OFF, 0L, 10L, offByPhone = true)
+        )
+    }
+
+    @Test
+    fun switchedOffByThePhoneAndRecentlyToldStaysQuiet() {
+        assertEquals(
+            ServiceWatchdog.Action.NONE,
+            ServiceWatchdog.decide(ServiceHealth.Status.OFF, 10 * hour, 11 * hour, offByPhone = true)
+        )
+    }
 }

@@ -301,6 +301,7 @@ class IntentionAccessibilityService : AccessibilityService() {
         super.onServiceConnected()
         instance = this
         ServiceHealth.recordEvent(this, "service connected — blocking is running")
+        ServiceHealth.markConnected(applicationContext)
         // Keep watching while it runs, and take down a "blocking has stopped"
         // notification now that it is not.
         ServiceWatchdog.arm(applicationContext)
@@ -415,6 +416,7 @@ class IntentionAccessibilityService : AccessibilityService() {
 
     override fun onUnbind(intent: Intent?): Boolean {
         ServiceHealth.recordEvent(this, "service unbound (switched off, or stopped by the system)")
+        ServiceHealth.markUnbound(applicationContext)
         unregisterReceivers()
         ForegroundPass.sync(applicationContext, null)
         SessionOverlay.hide(applicationContext)

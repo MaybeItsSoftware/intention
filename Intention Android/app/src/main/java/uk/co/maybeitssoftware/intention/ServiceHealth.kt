@@ -62,6 +62,41 @@ object ServiceHealth {
         else -> Status.OFF
     }
 
+    // ---- who switched it off ---------------------------------------------
+    //
+    // A switch the user turns off unbinds the service first: onUnbind runs.
+    // A switch the phone turns off — One UI's Device care force-stopping a
+    // "sleeping" app, which also strips it from ENABLED_ACCESSIBILITY_SERVICES —
+    // kills the process outright, and onUnbind never runs. So a flag set on
+    // connect and cleared on unbind, still set while the switch reads off,
+    // means the phone did it: worth saying so, and saying how to stop it,
+    // rather than greeting the user with first-run setup as if they never had.
+
+    private const val PREFS = "service_health"
+    private const val KEY_LIVE = "liveSinceConnect"
+
+    fun markConnected(context: Context) = prefs(context).edit().putBoolean(KEY_LIVE, true).apply()
+
+    fun markUnbound(context: Context) = prefs(context).edit().putBoolean(KEY_LIVE, false).apply()
+
+    // Pure, for the tests.
+    internal fun offByPhone(status: Status, liveFlag: Boolean): Boolean =
+        status == Status.OFF && liveFlag
+
+    fun switchedOffByPhone(context: Context): Boolean =
+        offByPhone(status(context), prefs(context).getBoolean(KEY_LIVE, false))
+
+    private fun prefs(context: Context) =
+        context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+
+    // Battery optimisation off ("Unrestricted" on One UI) is what keeps
+    // Device care from putting the app to sleep and taking the switch with it.
+    fun batteryUnrestricted(context: Context): Boolean {
+        val power = context.getSystemService(Context.POWER_SERVICE) as? android.os.PowerManager
+            ?: return true
+        return power.isIgnoringBatteryOptimizations(context.packageName)
+    }
+
     fun status(context: Context): Status = classify(
         switchOn = switchOn(context),
         boundBySystem = boundBySystem(context),
@@ -200,6 +235,8 @@ object ServiceHealth {
         appendLine("  switch on:          ${switchOn(context)}")
         appendLine("  bound by system:    ${boundBySystem(context)}")
         appendLine("  connected in-proc:  ${IntentionAccessibilityService.instance != null}")
+        appendLine("  off by phone:       ${switchedOffByPhone(context)}")
+        appendLine("  battery unrestricted: ${batteryUnrestricted(context)}")
         appendLine()
         appendLine("Service events (oldest first):")
         append(eventLog(context).ifEmpty { "  (none recorded)\n" })

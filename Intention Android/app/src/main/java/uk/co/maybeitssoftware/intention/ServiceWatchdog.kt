@@ -29,7 +29,11 @@ import androidx.core.app.NotificationManagerCompat
 // A stopped service gets one notification per episode, re-posted only if it
 // is still stopped hours later. One the user switched off gets nothing, and
 // the checks stop: turning Intention off is their call (and the leaving flow
-// already has its say), not a fault to nag about.
+// already has its say), not a fault to nag about. One the *phone* switched
+// off (ServiceHealth.switchedOffByPhone — One UI's sleeping apps do this) is
+// a fault, and is told like a stopped one. That only reaches the user if the
+// phone left this app's alarms alone; when it force-stopped the app it did
+// not, and the app's own gate says it on next open instead.
 object ServiceWatchdog {
     private const val TAG = "ServiceWatchdog"
     private const val CHANNEL_ID = "intention_blocking_status"
@@ -49,11 +53,17 @@ object ServiceWatchdog {
 
     // Pure, for the tests. notifiedAt is 0 when this episode has not been
     // notified yet.
-    internal fun decide(status: ServiceHealth.Status, notifiedAt: Long, now: Long): Action = when (status) {
-        ServiceHealth.Status.RUNNING -> Action.CLEAR
-        ServiceHealth.Status.OFF -> Action.CLEAR_AND_DISARM
-        ServiceHealth.Status.STOPPED ->
-            if (notifiedAt == 0L || now - notifiedAt >= RENOTIFY_AFTER_MS) Action.NOTIFY else Action.NONE
+    internal fun decide(
+        status: ServiceHealth.Status,
+        notifiedAt: Long,
+        now: Long,
+        offByPhone: Boolean = false
+    ): Action = when {
+        status == ServiceHealth.Status.RUNNING -> Action.CLEAR
+        status == ServiceHealth.Status.OFF && !offByPhone -> Action.CLEAR_AND_DISARM
+        // STOPPED, or OFF by the phone's hand.
+        notifiedAt == 0L || now - notifiedAt >= RENOTIFY_AFTER_MS -> Action.NOTIFY
+        else -> Action.NONE
     }
 
     fun arm(context: Context) {
@@ -97,11 +107,16 @@ object ServiceWatchdog {
         val app = context.applicationContext
         val prefs = app.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         val status = ServiceHealth.status(app)
+        val offByPhone = ServiceHealth.switchedOffByPhone(app)
         val now = System.currentTimeMillis()
-        when (decide(status, prefs.getLong(KEY_NOTIFIED_AT, 0L), now)) {
+        when (decide(status, prefs.getLong(KEY_NOTIFIED_AT, 0L), now, offByPhone)) {
             Action.NOTIFY -> {
-                ServiceHealth.recordEvent(app, "watchdog: switch on but service not running — notifying")
-                if (notify(app)) prefs.edit().putLong(KEY_NOTIFIED_AT, now).apply()
+                ServiceHealth.recordEvent(
+                    app,
+                    if (offByPhone) "watchdog: switch turned off without an unbind (the phone did it) — notifying"
+                    else "watchdog: switch on but service not running — notifying"
+                )
+                if (notify(app, offByPhone)) prefs.edit().putLong(KEY_NOTIFIED_AT, now).apply()
             }
             Action.CLEAR -> clear(app, prefs)
             Action.CLEAR_AND_DISARM -> {
@@ -120,7 +135,7 @@ object ServiceWatchdog {
 
     // False when it could not be shown (notifications refused), so the next
     // check tries again rather than believing the user was told.
-    private fun notify(context: Context): Boolean {
+    private fun notify(context: Context, offByPhone: Boolean): Boolean {
         val compat = NotificationManagerCompat.from(context)
         if (!compat.areNotificationsEnabled()) {
             Log.w(TAG, "Blocking has stopped, but notifications are off")
@@ -145,12 +160,21 @@ object ServiceWatchdog {
         )
         val notification = NotificationCompat.Builder(context, CHANNEL_ID)
             .setSmallIcon(R.mipmap.ic_launcher)
-            .setContentTitle("Blocking has stopped")
-            .setContentText("Android stopped Intention. Tap to turn it back on.")
+            .setContentTitle(if (offByPhone) "Your phone turned Intention off" else "Blocking has stopped")
+            .setContentText(
+                if (offByPhone) "Nothing is being blocked. Tap to turn it back on."
+                else "Android stopped Intention. Tap to turn it back on."
+            )
             .setStyle(
                 NotificationCompat.BigTextStyle().bigText(
-                    "Android stopped Intention's Accessibility service, so nothing is being " +
-                        "blocked. Tap to turn it off and on again."
+                    if (offByPhone) {
+                        "Your phone switched off Intention's Accessibility service, most likely " +
+                            "to save battery, so nothing is being blocked. Tap to turn it back on " +
+                            "and stop it happening again."
+                    } else {
+                        "Android stopped Intention's Accessibility service, so nothing is being " +
+                            "blocked. Tap to turn it off and on again."
+                    }
                 )
             )
             .setContentIntent(open)

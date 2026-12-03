@@ -97,6 +97,11 @@ class MainActivity : AppCompatActivity() {
     // good once the permission is granted.
     private lateinit var overlayPrompt: View
     private var overlayPromptDismissed = false
+    // "Keep blocking on": battery optimisation still applies to this app, so
+    // a phone like Samsung's can put it to sleep and switch it off. Dismissed
+    // for one visit only — it is the fix for blocking silently stopping.
+    private lateinit var batteryPrompt: View
+    private var batteryPromptDismissed = false
     private var notificationPermissionAsked = false
     private lateinit var rootLayout: android.widget.LinearLayout
 
@@ -114,7 +119,9 @@ class MainActivity : AppCompatActivity() {
     private lateinit var gateSteps: TextView
     private lateinit var gateButton: Button
     private lateinit var gateShareBtn: Button
-    private var gateShowsStopped = false
+    private enum class GateFace { SETUP, OFF_BY_PHONE, STOPPED }
+    private var gateFace = GateFace.SETUP
+    private val gateShowsStopped get() = gateFace == GateFace.STOPPED
     private val handler = android.os.Handler(android.os.Looper.getMainLooper())
     private val gateRecheck = Runnable { if (!isFinishing) refreshAccessibilityState() }
     private lateinit var partsWarningTitle: TextView
@@ -270,6 +277,7 @@ class MainActivity : AppCompatActivity() {
         gateShareBtn = shareDiagnosticsBtn
 
         overlayPrompt = buildOverlayPrompt()
+        batteryPrompt = buildBatteryPrompt()
         partsWarning = buildPartsWarning()
 
         // Options WebView — the rest of the app, hidden until accessibility is enabled
@@ -301,6 +309,7 @@ class MainActivity : AppCompatActivity() {
         }
 
         rootLayout.addView(accessibilityGate)
+        rootLayout.addView(batteryPrompt)
         rootLayout.addView(overlayPrompt)
         rootLayout.addView(partsWarning)
         rootLayout.addView(webView)
@@ -516,6 +525,136 @@ class MainActivity : AppCompatActivity() {
 
         card.addView(actions)
         return card
+    }
+
+    /**
+     * "Keep blocking on": the fix for a phone that switches Intention off.
+     *
+     * One UI's Device care puts apps it thinks are idle to sleep, and a
+     * sleeping app is force-stopped — which on Samsung also strips its
+     * Accessibility switch. Other skins (MIUI, ColorOS) do much the same. The
+     * cure is taking the app out of battery optimisation: "Unrestricted" on
+     * Samsung, which also keeps it off the sleeping lists.
+     *
+     * Deliberately NOT the one-tap REQUEST_IGNORE_BATTERY_OPTIMIZATIONS
+     * dialog: that permission is restricted on Play to a short list of app
+     * kinds this isn't, and asking for it is a rejection risk. App info is
+     * one screen further and needs no permission at all.
+     *
+     * Amber, like the parts warning: blocking can stop without this, so it is a
+     * caution, not an offer.
+     */
+    private fun buildBatteryPrompt(): View {
+        val card = android.widget.LinearLayout(this).apply {
+            orientation = android.widget.LinearLayout.VERTICAL
+            layoutParams = android.widget.LinearLayout.LayoutParams(
+                android.view.ViewGroup.LayoutParams.MATCH_PARENT,
+                android.view.ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply {
+                setMargins(dp(16f), dp(16f), dp(16f), 0)
+            }
+            setPadding(dp(16f), dp(14f), dp(16f), dp(14f))
+            background = android.graphics.drawable.GradientDrawable().apply {
+                shape = android.graphics.drawable.GradientDrawable.RECTANGLE
+                setColor(android.graphics.Color.parseColor(COLOR_SURFACE))
+                cornerRadius = dp(8f).toFloat()
+                setStroke(dp(1f).coerceAtLeast(1), android.graphics.Color.parseColor(COLOR_AMBER_BORDER))
+            }
+            visibility = View.GONE
+        }
+
+        card.addView(TextView(this).apply {
+            text = "KEEP BLOCKING ON"
+            setTextColor(android.graphics.Color.parseColor(COLOR_AMBER))
+            textSize = 10f
+            typeface = android.graphics.Typeface.create(android.graphics.Typeface.DEFAULT, android.graphics.Typeface.BOLD)
+            letterSpacing = 0.15f
+        })
+
+        card.addView(TextView(this).apply {
+            text = "Stop your phone switching Intention off"
+            setTextColor(android.graphics.Color.parseColor(COLOR_TEXT))
+            textSize = 16f
+            setPadding(0, dp(6f), 0, 0)
+        })
+
+        card.addView(TextView(this).apply {
+            text = if (Build.MANUFACTURER.equals("samsung", ignoreCase = true)) {
+                "Samsung phones put apps to sleep to save battery, and that turns off " +
+                    "Intention's Accessibility switch. In the screen that opens, tap " +
+                    "Battery and choose Unrestricted."
+            } else {
+                "Some phones put apps to sleep to save battery, and that can turn off " +
+                    "Intention's Accessibility switch. In the screen that opens, tap " +
+                    "Battery and choose Unrestricted (or \"Don't optimise\")."
+            }
+            setTextColor(android.graphics.Color.parseColor(COLOR_MUTED))
+            textSize = 13f
+            setPadding(0, dp(6f), 0, dp(12f))
+        })
+
+        val actions = android.widget.LinearLayout(this).apply {
+            orientation = android.widget.LinearLayout.HORIZONTAL
+        }
+
+        actions.addView(Button(this).apply {
+            text = "Open battery settings"
+            isAllCaps = false
+            setTextColor(android.graphics.Color.parseColor(COLOR_TEXT))
+            background = android.graphics.drawable.GradientDrawable().apply {
+                shape = android.graphics.drawable.GradientDrawable.RECTANGLE
+                setColor(android.graphics.Color.parseColor(COLOR_AMBER_FILL))
+                cornerRadius = dp(6f).toFloat()
+                setStroke(dp(1f).coerceAtLeast(1), android.graphics.Color.parseColor(COLOR_AMBER_BORDER))
+            }
+            minHeight = dp(44f)
+            setOnClickListener { openBatterySettings() }
+        })
+
+        actions.addView(Button(this).apply {
+            text = "Not now"
+            isAllCaps = false
+            setTextColor(android.graphics.Color.parseColor(COLOR_MUTED))
+            background = android.graphics.drawable.GradientDrawable().apply {
+                shape = android.graphics.drawable.GradientDrawable.RECTANGLE
+                setColor(android.graphics.Color.TRANSPARENT)
+                cornerRadius = dp(6f).toFloat()
+                setStroke(dp(1f).coerceAtLeast(1), android.graphics.Color.parseColor(COLOR_BORDER))
+            }
+            minHeight = dp(44f)
+            layoutParams = android.widget.LinearLayout.LayoutParams(
+                android.view.ViewGroup.LayoutParams.WRAP_CONTENT,
+                android.view.ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { leftMargin = dp(8f) }
+            setOnClickListener {
+                batteryPromptDismissed = true
+                refreshAccessibilityState()
+            }
+        })
+
+        card.addView(actions)
+        return card
+    }
+
+    // App info, where both One UI and AOSP keep the per-app Battery page. The
+    // optimisation list is the fallback for a skin that refuses the package Uri.
+    private fun openBatterySettings() {
+        ServiceHealth.recordEvent(this, "opened battery settings from the keep-blocking-on card")
+        try {
+            startActivity(
+                Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName"))
+            )
+        } catch (e: Exception) {
+            try {
+                startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
+            } catch (e2: Exception) {
+                android.widget.Toast.makeText(
+                    this,
+                    "Couldn't open battery settings on this device",
+                    android.widget.Toast.LENGTH_LONG
+                ).show()
+            }
+        }
     }
 
     /**
@@ -749,7 +888,13 @@ class MainActivity : AppCompatActivity() {
     private fun refreshAccessibilityState() {
         val status = ServiceHealth.status(this)
         if (status != ServiceHealth.Status.RUNNING) {
-            setGateFace(stopped = status == ServiceHealth.Status.STOPPED)
+            setGateFace(
+                when {
+                    status == ServiceHealth.Status.STOPPED -> GateFace.STOPPED
+                    ServiceHealth.switchedOffByPhone(this) -> GateFace.OFF_BY_PHONE
+                    else -> GateFace.SETUP
+                }
+            )
             // Re-read every couple of seconds while the stopped face is up:
             // coming back from Settings the system may not have bound the
             // service yet, and the screen should clear itself the moment it
@@ -759,6 +904,7 @@ class MainActivity : AppCompatActivity() {
             accessibilityGate.visibility = View.VISIBLE
             webView.visibility = View.GONE
             overlayPrompt.visibility = View.GONE
+            batteryPrompt.visibility = View.GONE
             // Detection cannot have been running without the service, and the
             // gate is a hard stop: nothing else belongs on top of it.
             partsWarning.visibility = View.GONE
@@ -773,8 +919,14 @@ class MainActivity : AppCompatActivity() {
             // the welcome page was one ask too many — and only while there is
             // something to ask for — coming back from Settings with the
             // permission granted takes the card away for good.
+            // The battery card outranks the overlay offer: one is whether
+            // blocking keeps running at all, the other an optional timer. One
+            // card at a time.
+            val showBattery = !batteryPromptDismissed &&
+                !ServiceHealth.batteryUnrestricted(this) && setupComplete()
+            batteryPrompt.visibility = if (showBattery) View.VISIBLE else View.GONE
             overlayPrompt.visibility =
-                if (!overlayPromptDismissed && !Settings.canDrawOverlays(this) && setupComplete()) {
+                if (!showBattery && !overlayPromptDismissed && !Settings.canDrawOverlays(this) && setupComplete()) {
                     View.VISIBLE
                 } else {
                     View.GONE
@@ -929,10 +1081,20 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun setGateFace(stopped: Boolean) {
-        if (stopped == gateShowsStopped) return
-        gateShowsStopped = stopped
-        if (stopped) {
+    private fun setGateFace(face: GateFace) {
+        if (face == gateFace) return
+        gateFace = face
+        if (face == GateFace.OFF_BY_PHONE) {
+            // Still the disclosure on the button: the switch is off, so this
+            // is turning it on, which Play wants consented to every time.
+            gateTitle.text = "Your phone turned Intention off"
+            gateText.text = "Intention's Accessibility switch was turned off without you, most " +
+                "likely by your phone's battery saving, so nothing is being blocked right now."
+            gateSteps.text = SETUP_STEPS + "\n\n" +
+                "4.  Back here, tap \"Open battery settings\" so it doesn't happen again"
+            gateButton.text = "Turn on Accessibility"
+            gateShareBtn.visibility = View.VISIBLE
+        } else if (face == GateFace.STOPPED) {
             gateTitle.text = "Blocking has stopped"
             gateText.text = "Android stopped Intention's Accessibility service, so nothing is being " +
                 "blocked right now. The switch in Settings still shows it as on."

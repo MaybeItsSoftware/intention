@@ -60,4 +60,20 @@ class ServiceHealthTest {
         val lines = (1..10).map { "e$it" }
         assertEquals(listOf("e8", "e9", "e10"), ServiceHealth.trimLines(lines, 3))
     }
+
+    @Test
+    fun offWithoutAnUnbindIsThePhone() {
+        assertEquals(true, ServiceHealth.offByPhone(ServiceHealth.Status.OFF, liveFlag = true))
+    }
+
+    @Test
+    fun offAfterAnUnbindIsTheUser() {
+        assertEquals(false, ServiceHealth.offByPhone(ServiceHealth.Status.OFF, liveFlag = false))
+    }
+
+    @Test
+    fun onlyOffCountsAsSwitchedOff() {
+        assertEquals(false, ServiceHealth.offByPhone(ServiceHealth.Status.STOPPED, liveFlag = true))
+        assertEquals(false, ServiceHealth.offByPhone(ServiceHealth.Status.RUNNING, liveFlag = true))
+    }
 }
