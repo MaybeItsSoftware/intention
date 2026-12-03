@@ -11,6 +11,7 @@ on:
 
 permissions:
   contents: read
+  id-token: write
 
 jobs:
   listing:
@@ -29,12 +30,26 @@ jobs:
       - name: Install fastlane
         run: gem install fastlane --no-document
 
+      - name: Authenticate to Google Cloud (WIF)
+        if: ${{ vars.GCP_PLAY_WIF_PROVIDER != '' && vars.GCP_PLAY_SERVICE_ACCOUNT != '' }}
+        uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3
+        with:
+          workload_identity_provider: ${{ vars.GCP_PLAY_WIF_PROVIDER }}
+          service_account: ${{ vars.GCP_PLAY_SERVICE_ACCOUNT }}
+          create_credentials_file: true
+
       - name: Upload title and descriptions
         working-directory: Intention Android
         env:
           SUPPLY_JSON_KEY_DATA: ${{ secrets.GOOGLE_PLAY_SERVICE_ACCOUNT_JSON }}
         run: |
+          KEY_ARGS=()
+          if [[ -n "${GOOGLE_APPLICATION_CREDENTIALS:-}" ]]; then
+            KEY_ARGS=(--json_key "$GOOGLE_APPLICATION_CREDENTIALS")
+            unset SUPPLY_JSON_KEY_DATA
+          fi
           fastlane supply \
+            "${KEY_ARGS[@]}" \
             --package_name uk.co.maybeitssoftware.intention \
             --metadata_path fastlane/metadata/android \
             --skip_upload_apk true \

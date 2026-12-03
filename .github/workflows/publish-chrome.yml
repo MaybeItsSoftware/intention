@@ -55,6 +55,9 @@ jobs:
     if: needs.check-release.outputs.released == 'true'
     runs-on: ubuntu-latest
     environment: release
+    permissions:
+      contents: read
+      id-token: write
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -66,12 +69,24 @@ jobs:
         id: check
         env:
           CHROME_EXTENSION_ID: ${{ secrets.CHROME_EXTENSION_ID }}
+          CWS_EXTENSION_ID: ${{ vars.CWS_EXTENSION_ID }}
+          CWS_PUBLISHER_ID: ${{ vars.CWS_PUBLISHER_ID }}
+          CWS_WIF_PROVIDER: ${{ vars.CWS_WIF_PROVIDER }}
+          CWS_SERVICE_ACCOUNT: ${{ vars.CWS_SERVICE_ACCOUNT }}
           CHROME_CLIENT_ID: ${{ secrets.CHROME_CLIENT_ID }}
           CHROME_CLIENT_SECRET: ${{ secrets.CHROME_CLIENT_SECRET }}
           CHROME_REFRESH_TOKEN: ${{ secrets.CHROME_REFRESH_TOKEN }}
           EVENT_NAME: ${{ github.event_name }}
           ALLOW_MISSING: ${{ inputs.allow_missing_secrets }}
         run: |
+          EXT_ID="${CWS_EXTENSION_ID:-$CHROME_EXTENSION_ID}"
+          if [[ -n "$CWS_WIF_PROVIDER" && -n "$CWS_SERVICE_ACCOUNT" && -n "$CWS_PUBLISHER_ID" && -n "$EXT_ID" ]]; then
+            echo "configured=true" >> "$GITHUB_OUTPUT"
+            echo "method=wif" >> "$GITHUB_OUTPUT"
+            echo "extension_id=$EXT_ID" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
           MISSING=""
           for name in CHROME_EXTENSION_ID CHROME_CLIENT_ID CHROME_CLIENT_SECRET CHROME_REFRESH_TOKEN; do
             [[ -n "${!name}" ]] || MISSING="$MISSING $name"
@@ -79,6 +94,8 @@ jobs:
 
           if [[ -z "$MISSING" ]]; then
             echo "configured=true" >> "$GITHUB_OUTPUT"
+            echo "method=oauth" >> "$GITHUB_OUTPUT"
+            echo "extension_id=$EXT_ID" >> "$GITHUB_OUTPUT"
             exit 0
           fi
 
@@ -91,15 +108,55 @@ jobs:
 
           # Red, not a warning: a skipped publish that reports success looks
           # identical to a healthy release channel.
-          echo "::error::Chrome Web Store secrets not configured, so ${{ needs.check-release.outputs.tag }} did NOT reach the Chrome Web Store. Missing:$MISSING. See DEPLOYMENT.md."
+          echo "::error::Chrome Web Store credentials not configured, so ${{ needs.check-release.outputs.tag }} did NOT reach the Chrome Web Store. Configure CWS_WIF_PROVIDER/CWS_SERVICE_ACCOUNT/CWS_PUBLISHER_ID (or:$MISSING). See DEPLOYMENT.md."
           exit 1
 
       - name: Zip Chrome extension
         if: steps.check.outputs.configured == 'true'
         run: (cd "Intention Chrome" && zip -r -q "../intention-chrome.zip" . -x "env.txt" "*.DS_Store")
 
-      - name: Upload to Chrome Web Store (draft only, not submitted for review)
-        if: steps.check.outputs.configured == 'true'
+      - name: Get Chrome Web Store access token via GCP WIF
+        id: wif_auth
+        if: steps.check.outputs.configured == 'true' && steps.check.outputs.method == 'wif'
+        uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3
+        with:
+          workload_identity_provider: ${{ vars.CWS_WIF_PROVIDER }}
+          service_account: ${{ vars.CWS_SERVICE_ACCOUNT }}
+          token_format: access_token
+          access_token_scopes: https://www.googleapis.com/auth/chromewebstore
+          access_token_lifetime: 1800s
+          create_credentials_file: false
+          export_environment_variables: false
+
+      - name: Upload to Chrome Web Store via API v2 (draft only, not submitted for review)
+        if: steps.check.outputs.configured == 'true' && steps.check.outputs.method == 'wif'
+        env:
+          TOKEN: ${{ steps.wif_auth.outputs.access_token }}
+          ITEM: publishers/${{ vars.CWS_PUBLISHER_ID }}/items/${{ steps.check.outputs.extension_id }}
+        run: |
+          set -euo pipefail
+          response="$(curl -sS --fail-with-body -X POST \
+            -H "Authorization: Bearer $TOKEN" \
+            -T "intention-chrome.zip" \
+            "https://chromewebstore.googleapis.com/upload/v2/$ITEM:upload")"
+          echo "$response"
+          state="$(jq -r .uploadState <<<"$response")"
+          for _ in $(seq 1 30); do
+            case "$state" in
+              SUCCEEDED) exit 0 ;;
+              IN_PROGRESS|UPLOAD_IN_PROGRESS) sleep 10 ;;
+              *) echo "::error::Upload ended in state $state."; exit 1 ;;
+            esac
+            state="$(curl -sS --fail-with-body \
+              -H "Authorization: Bearer $TOKEN" \
+              "https://chromewebstore.googleapis.com/v2/$ITEM:fetchStatus" \
+              | jq -r .lastAsyncUploadState)"
+          done
+          echo "::error::Upload still $state after five minutes."
+          exit 1
+
+      - name: Upload to Chrome Web Store (legacy OAuth, draft only)
+        if: steps.check.outputs.configured == 'true' && steps.check.outputs.method == 'oauth'
         uses: mnao305/chrome-extension-upload@fdfe79400af990f5145a319e834aee64907ccff4 # v6.0.0
         with:
           file-path: intention-chrome.zip

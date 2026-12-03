@@ -31,7 +31,7 @@ const {
   verifyAppleJWS, verifyAppleReceipt, decodeJWS, VerificationError,
   APPLE_RECEIPT_SIGNING_OID, APPLE_WWDR_INTERMEDIATE_OID
 } = await import('../server/src/apple.js');
-const { verifyGooglePurchase } = await import('../server/src/google.js');
+const { verifyGooglePurchase, resetGoogleAccessTokenCache } = await import('../server/src/google.js');
 const { callCoachLLM, UpstreamError, resetOpenAiWifCache } = await import('../server/src/llm.js');
 const { ChatUsage, isPromoRecord, configAlerts } = await import('../server/src/stats.js');
 const { Reservations } = await import('../server/src/reservations.js');
@@ -1058,5 +1058,111 @@ describe('OpenAI Workload Identity Federation', () => {
     await expect(
       callCoachLLM({ system: 'sys', messages: [{ role: 'user', content: 'hi' }] }, { provider: 'openai' })
     ).rejects.toMatchObject({ status: 502, message: /OpenAI token exchange 403/ });
+  });
+});
+
+describe('Google Play keyless Cloud Run metadata / IAM impersonation auth', () => {
+  const silent = { warn() {}, error() {} };
+
+  beforeEach(() => resetGoogleAccessTokenCache());
+  afterEach(() => resetGoogleAccessTokenCache());
+
+  it('assertBootConfig and configAlerts accept impersonation without GOOGLE_PRIVATE_KEY', () => {
+    override(config.google, {
+      clientEmail: '',
+      privateKey: '',
+      useMetadataAuth: false,
+      impersonateServiceAccount: 'intention-backend-billing@intention-app-mis.iam.gserviceaccount.com'
+    });
+    expect(assertBootConfig(silent)).toBe(true);
+    expect(configAlerts().some(a => /Play Developer API/.test(a.message))).toBe(false);
+  });
+
+  it('exchanges Cloud Run metadata token via IAM generateAccessToken and verifies purchase', async () => {
+    const sa = 'intention-backend-billing@intention-app-mis.iam.gserviceaccount.com';
+    override(config, { allowUnverifiedReceipts: false });
+    override(config.google, {
+      clientEmail: '',
+      privateKey: '',
+      useMetadataAuth: false,
+      impersonateServiceAccount: sa,
+      metadataTokenUrl: 'http://metadata.google.internal/computeMetadata/v1/instance/service-accounts/default/token',
+      iamCredentialsBaseUrl: 'https://iamcredentials.googleapis.com'
+    });
+
+    const calls = [];
+    const fetch = vi.fn(async (url, init = {}) => {
+      calls.push({ url, init });
+      if (url.startsWith('http://metadata.google.internal/')) {
+        expect(init.headers['Metadata-Flavor']).toBe('Google');
+        return { ok: true, json: async () => ({ access_token: 'meta-tok', expires_in: 3600 }) };
+      }
+      if (url.startsWith('https://iamcredentials.googleapis.com/')) {
+        expect(url).toContain(encodeURIComponent(sa));
+        expect(init.headers.authorization).toBe('Bearer meta-tok');
+        expect(JSON.parse(init.body)).toEqual({ scope: ['https://www.googleapis.com/auth/androidpublisher'] });
+        return {
+          ok: true,
+          json: async () => ({
+            accessToken: 'impersonated-play-token',
+            expireTime: new Date(Date.now() + 3600_000).toISOString()
+          })
+        };
+      }
+      expect(url).toContain('androidpublisher.googleapis.com');
+      expect(init.headers.authorization).toBe('Bearer impersonated-play-token');
+      return {
+        ok: true,
+        json: async () => ({
+          purchaseState: 0,
+          consumptionState: 0,
+          orderId: 'GPA.1234-5678',
+          obfuscatedExternalAccountId: 'acct-uuid-1'
+        })
+      };
+    });
+    vi.stubGlobal('fetch', fetch);
+
+    const verified = await verifyGooglePurchase({ purchaseToken: 'ptok-1', productId: 'intention1pound' });
+    expect(verified.creditId).toBe('GPA.1234-5678');
+    expect(calls.length).toBe(3);
+
+    // Second call reuses the cached impersonated token without hitting metadata or IAM again.
+    const verified2 = await verifyGooglePurchase({ purchaseToken: 'ptok-2', productId: 'intention1pound' });
+    expect(verified2.creditId).toBe('GPA.1234-5678');
+    expect(calls.length).toBe(4);
+  });
+
+  it('uses metadata token directly when GOOGLE_USE_METADATA_AUTH is set without impersonation', async () => {
+    override(config, { allowUnverifiedReceipts: false });
+    override(config.google, {
+      clientEmail: '',
+      privateKey: '',
+      useMetadataAuth: true,
+      impersonateServiceAccount: '',
+      metadataTokenUrl: 'http://metadata.google.internal/computeMetadata/v1/instance/service-accounts/default/token',
+      iamCredentialsBaseUrl: 'https://iamcredentials.googleapis.com'
+    });
+
+    const fetch = vi.fn(async (url, init = {}) => {
+      if (url.startsWith('http://metadata.google.internal/')) {
+        expect(url).toContain('scopes=https%3A%2F%2Fwww.googleapis.com%2Fauth%2Fandroidpublisher');
+        return { ok: true, json: async () => ({ access_token: 'direct-play-token', expires_in: 3600 }) };
+      }
+      expect(init.headers.authorization).toBe('Bearer direct-play-token');
+      return {
+        ok: true,
+        json: async () => ({
+          purchaseState: 0,
+          consumptionState: 0,
+          orderId: 'GPA.9999',
+          obfuscatedExternalAccountId: 'acct-uuid-2'
+        })
+      };
+    });
+    vi.stubGlobal('fetch', fetch);
+
+    const verified = await verifyGooglePurchase({ purchaseToken: 'ptok-direct', productId: 'intention1pound' });
+    expect(verified.creditId).toBe('GPA.9999');
   });
 });

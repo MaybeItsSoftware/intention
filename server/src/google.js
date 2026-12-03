@@ -1,5 +1,5 @@
 import crypto from 'node:crypto';
-import { config, findTopUp } from './config.js';
+import { config, findTopUp, hasGooglePlayKeylessAuth } from './config.js';
 import { VerificationError } from './apple.js';
 import { fetchWithTimeout } from './http.js';
 
@@ -13,7 +13,13 @@ import { fetchWithTimeout } from './http.js';
 // one-time-products endpoint (purchaseState/consumptionState), not
 // subscriptionsv2.
 
+const ANDROID_PUBLISHER_SCOPE = 'https://www.googleapis.com/auth/androidpublisher';
+
 let cachedAccessToken = null;
+
+export function resetGoogleAccessTokenCache() {
+  cachedAccessToken = null;
+}
 
 // Every Google call is bounded, and a timeout reads as upstream_unavailable
 // (503): the purchase may be perfectly good, so the client keeps the token
@@ -27,12 +33,69 @@ function googleFetch(url, options, what) {
   });
 }
 
-// Service-account OAuth2: sign a JWT with the account's private key and swap
-// it for an access token. Cached until shortly before it expires.
+async function fetchMetadataAccessToken() {
+  const { metadataTokenUrl, impersonateServiceAccount, iamCredentialsBaseUrl } = config.google;
+  const metaUrl = new URL(metadataTokenUrl);
+  if (!impersonateServiceAccount) {
+    metaUrl.searchParams.set('scopes', ANDROID_PUBLISHER_SCOPE);
+  }
+  const metaRes = await googleFetch(metaUrl.toString(), {
+    headers: { 'Metadata-Flavor': 'Google' }
+  }, 'GCP metadata access token');
+  if (!metaRes.ok) {
+    throw new VerificationError(`GCP metadata access token ${metaRes.status}`, 'upstream_unavailable');
+  }
+  const metaData = await metaRes.json();
+  if (!metaData?.access_token) {
+    throw new VerificationError('GCP metadata server returned no access_token', 'upstream_unavailable');
+  }
+
+  if (!impersonateServiceAccount) {
+    return {
+      value: metaData.access_token,
+      expiresAt: Date.now() + Number(metaData.expires_in || 3600) * 1000
+    };
+  }
+
+  const base = iamCredentialsBaseUrl.replace(/\/+$/, '');
+  const url = `${base}/v1/projects/-/serviceAccounts/${encodeURIComponent(impersonateServiceAccount)}:generateAccessToken`;
+  const impRes = await googleFetch(url, {
+    method: 'POST',
+    headers: {
+      authorization: `Bearer ${metaData.access_token}`,
+      'content-type': 'application/json'
+    },
+    body: JSON.stringify({ scope: [ANDROID_PUBLISHER_SCOPE] })
+  }, 'GCP IAM service account impersonation');
+  if (!impRes.ok) {
+    throw new VerificationError(`GCP IAM generateAccessToken ${impRes.status}`, 'upstream_unavailable');
+  }
+  const impData = await impRes.json();
+  if (!impData?.accessToken) {
+    throw new VerificationError('GCP IAM generateAccessToken returned no accessToken', 'upstream_unavailable');
+  }
+  const parsedExpiry = impData.expireTime ? Date.parse(impData.expireTime) : NaN;
+  const expiresAt = Number.isFinite(parsedExpiry) ? parsedExpiry : Date.now() + 3600_000;
+  return { value: impData.accessToken, expiresAt };
+}
+
+// Service-account OAuth2: prefer keyless GCP Cloud Run metadata/impersonation
+// when configured, falling back to static RS256 JWT signing with GOOGLE_PRIVATE_KEY.
+// Cached until shortly before it expires.
 async function accessToken() {
-  if (cachedAccessToken && cachedAccessToken.expiresAt > Date.now() + 60_000) {
+  const modeKey = hasGooglePlayKeylessAuth()
+    ? `meta:${config.google.impersonateServiceAccount || 'default'}`
+    : `key:${config.google.clientEmail}`;
+  if (cachedAccessToken && cachedAccessToken.modeKey === modeKey && cachedAccessToken.expiresAt > Date.now() + 60_000) {
     return cachedAccessToken.value;
   }
+
+  if (hasGooglePlayKeylessAuth()) {
+    const token = await fetchMetadataAccessToken();
+    cachedAccessToken = { modeKey, ...token };
+    return cachedAccessToken.value;
+  }
+
   const { clientEmail, privateKey } = config.google;
   if (!clientEmail || !privateKey) {
     throw new VerificationError('Play Developer API is not configured', 'upstream_unavailable');
@@ -42,7 +105,7 @@ async function accessToken() {
   const header = { alg: 'RS256', typ: 'JWT' };
   const claims = {
     iss: clientEmail,
-    scope: 'https://www.googleapis.com/auth/androidpublisher',
+    scope: ANDROID_PUBLISHER_SCOPE,
     aud: 'https://oauth2.googleapis.com/token',
     iat: now,
     exp: now + 3600
@@ -72,6 +135,7 @@ async function accessToken() {
   }
   const data = await res.json();
   cachedAccessToken = {
+    modeKey,
     value: data.access_token,
     expiresAt: Date.now() + Number(data.expires_in || 3600) * 1000
   };

@@ -1,5 +1,5 @@
 import {
-  config, findTopUp, creditMicrosForTopUp, microsToCredits, sandboxCreditCapMicros, sandboxDailyBudgetMicros
+  config, findTopUp, creditMicrosForTopUp, hasGooglePlayCredentials, microsToCredits, sandboxCreditCapMicros, sandboxDailyBudgetMicros
 } from './config.js';
 import { verifyAppleReceipt, verifyAppleJWS, decodeJWS, VerificationError } from './apple.js';
 import { verifyGooglePurchase, consumePurchase } from './google.js';
@@ -548,7 +548,7 @@ async function googleWebhookEndpoint(body, headers, deps, backing, query = {}) {
   const existing = getCreditRecord('google', creditId, backing) || (purchaseToken ? getCreditRecord('google', purchaseToken, backing) : null);
   if (existing?.subject) {
     subject = existing.subject;
-  } else if (purchaseToken && (deps.verifyGoogle || (config.google.clientEmail && config.google.privateKey))) {
+  } else if (purchaseToken && (deps.verifyGoogle || hasGooglePlayCredentials())) {
     try {
       const verifier = deps.verifyGoogle || verifyGooglePurchase;
       const verified = await verifier({ purchaseToken, productId });

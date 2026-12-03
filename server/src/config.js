@@ -214,9 +214,16 @@ export const config = {
 
   google: {
     packageName: process.env.GOOGLE_PACKAGE_NAME || 'uk.co.maybeitssoftware.intention',
-    // Play Developer API service account (JSON key fields).
+    // Play Developer API service account (static JSON key fields — local/fallback).
     clientEmail: process.env.GOOGLE_CLIENT_EMAIL || '',
     privateKey: normalisePem(process.env.GOOGLE_PRIVATE_KEY),
+    // Keyless GCP Cloud Run auth: obtain a short-lived androidpublisher token
+    // from the GCP metadata server (and optionally impersonate a dedicated
+    // read-only billing SA via IAM Credentials API), removing GOOGLE_PRIVATE_KEY.
+    useMetadataAuth: bool('GOOGLE_USE_METADATA_AUTH'),
+    impersonateServiceAccount: process.env.GOOGLE_IMPERSONATE_SERVICE_ACCOUNT || '',
+    metadataTokenUrl: process.env.GOOGLE_METADATA_TOKEN_URL || 'http://metadata.google.internal/computeMetadata/v1/instance/service-accounts/default/token',
+    iamCredentialsBaseUrl: process.env.GOOGLE_IAM_CREDENTIALS_BASE_URL || 'https://iamcredentials.googleapis.com',
     // Optional secret for Google Pub/Sub webhook authorization
     webhookSecret: process.env.INTENTION_WEBHOOK_SECRET || '',
     // Play purchases carrying a purchaseType of 0 (licence-tester) or 2
@@ -296,6 +303,14 @@ export function hasLlmCredentials(llm = config.llm) {
   return Boolean(llm.apiKey || hasOpenAiWif(llm));
 }
 
+export function hasGooglePlayKeylessAuth(google = config.google) {
+  return Boolean(google.useMetadataAuth || google.impersonateServiceAccount);
+}
+
+export function hasGooglePlayCredentials(google = config.google) {
+  return Boolean((google.clientEmail && google.privateKey) || hasGooglePlayKeylessAuth(google));
+}
+
 // Returns true on a healthy boot, false when required configuration is
 // missing — callers exit on false, so the explicit `return true` matters (a
 // bare fall-through return would read as falsy and kill a healthy boot).
@@ -330,9 +345,9 @@ export function assertBootConfig(log = console) {
   if (config.adminSecret && config.adminSecret.length < 32) {
     log.warn('[intention] INTENTION_ADMIN_SECRET is shorter than 32 characters, so the /v1/admin/* routes stay disabled.');
   }
-  if (!config.google.clientEmail || !config.google.privateKey) {
+  if (!hasGooglePlayCredentials()) {
     log.warn('[intention] Play Developer API credentials missing — Android purchases cannot be verified.');
-  } else if (!pemParses(config.google.privateKey)) {
+  } else if (!hasGooglePlayKeylessAuth() && !pemParses(config.google.privateKey)) {
     (log.error || log.warn)('[intention] GOOGLE_PRIVATE_KEY is set but is not a readable private key — every Android purchase and promo code will fail to verify. Paste the service-account JSON\'s private_key value (or the whole JSON).');
   }
   if (config.allowUnverifiedReceipts) {

@@ -1,5 +1,5 @@
 import { readFileSync } from 'node:fs';
-import { config, microsToCredits, findTopUp, hasLlmCredentials } from './config.js';
+import { config, microsToCredits, findTopUp, hasLlmCredentials, hasGooglePlayCredentials } from './config.js';
 
 // GET /v1/admin/stats: aggregate counts for the operator dashboard, which
 // polls every app's backend with one generic envelope. Counts only — no
@@ -258,7 +258,7 @@ export function configAlerts() {
   if (!config.apple.issuerId || !config.apple.keyId || !config.apple.privateKey) {
     alerts.push({ level: 'warning', message: 'App Store Server API credentials are missing: Apple purchases cannot be verified.' });
   }
-  if (!config.google.clientEmail || !config.google.privateKey) {
+  if (!hasGooglePlayCredentials()) {
     alerts.push({ level: 'warning', message: 'Play Developer API credentials are missing: Android purchases cannot be verified.' });
   }
   if (!config.google.webhookSecret) {

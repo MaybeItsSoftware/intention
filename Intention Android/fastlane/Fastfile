@@ -18,9 +18,11 @@ Dotenv.load(File.join(ROOT, "..", ".env"))
 platform :android do
   desc "Build the signed AAB and upload it to the Play internal track"
   lane :internal do
-    key_path = ENV["GOOGLE_PLAY_JSON_KEY_PATH"]
+    key_path = ENV["GOOGLE_APPLICATION_CREDENTIALS"].to_s
+    key_path = ENV["GOOGLE_PLAY_JSON_KEY_PATH"].to_s if key_path.strip.empty?
+    key_path = nil if key_path.strip.empty?
     key_data = ENV["GOOGLE_PLAY_SERVICE_ACCOUNT_JSON"] if key_path.nil?
-    UI.user_error!("Set GOOGLE_PLAY_JSON_KEY_PATH to a Play service account key") if key_path.nil? && key_data.nil?
+    UI.user_error!("Set GOOGLE_APPLICATION_CREDENTIALS (WIF) or GOOGLE_PLAY_JSON_KEY_PATH to a Play service account key") if key_path.nil? && key_data.nil?
 
     gradle(project_dir: ROOT, task: "bundleRelease")
 
