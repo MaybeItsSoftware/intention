@@ -1,3 +1,19 @@
+## [1.10.0](https://github.com/MaybeItsSoftware/intention/compare/v1.9.0...v1.10.0) (2026-12-03)
+
+### Features
+
+* add one-tap cut-down controls and step-down nudges ([#13](https://github.com/MaybeItsSoftware/intention/issues/13)) ([130cdde](https://github.com/MaybeItsSoftware/intention/commit/130cdde0b1a9de512de64257050d06e959f7cdef))
+* add per-rule schedules for time-based blocking ([#18](https://github.com/MaybeItsSoftware/intention/issues/18)) ([98a94d9](https://github.com/MaybeItsSoftware/intention/commit/98a94d943a90ce06dd0d34533500f77e9a5b08d3))
+* add periodic longer allowances with fuller reflection and midpoint check-in ([#17](https://github.com/MaybeItsSoftware/intention/issues/17)) ([daabbea](https://github.com/MaybeItsSoftware/intention/commit/daabbea1ab61a70244e574c5e916d6ffebfab2e2))
+* add selectable coach personalities ([#15](https://github.com/MaybeItsSoftware/intention/issues/15)) ([53198f0](https://github.com/MaybeItsSoftware/intention/commit/53198f06d941a964fd037a7f6a99b38739f92d6a))
+* hide blocked reels, shorts, and feeds in-page on allowed routes ([#14](https://github.com/MaybeItsSoftware/intention/issues/14)) ([50d93a7](https://github.com/MaybeItsSoftware/intention/commit/50d93a766e34862cd23ecf80affd39b429c077b4))
+* improve main app layout, mobile bottom navigation, and site filter ([772f35e](https://github.com/MaybeItsSoftware/intention/commit/772f35e6d5a1957c00054e084aed4d605d7e2aee))
+* prompt to set an intention when a new app is installed ([#16](https://github.com/MaybeItsSoftware/intention/issues/16)) ([17efb60](https://github.com/MaybeItsSoftware/intention/commit/17efb608be04f00715798e232ce8fcd8f92f57dc))
+
+### Bug Fixes
+
+* **android:** notice when the phone switches blocking off ([3dd3a79](https://github.com/MaybeItsSoftware/intention/commit/3dd3a7938f70aedeae6fff994ca04f6294abe453))
+
 ## [1.9.0](https://github.com/MaybeItsSoftware/intention/compare/v1.8.1...v1.9.0) (2026-12-03)
 
 ### Features
