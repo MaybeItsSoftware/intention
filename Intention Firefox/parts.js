@@ -1869,3 +1869,90 @@ function dnrUrlFilterFor(urlStr) {
     return '';
   }
 }
+
+
+// ===========================================================================
+// IN-PAGE ELEMENT HIDING (#14)
+// ===========================================================================
+//
+// When a part rule leaves the current page open (e.g. YouTube search or
+// Instagram DMs) while blocking distracting surfaces (Shorts, Reels, Explore),
+// hide the blocked surfaces' shelves and navigation links inside the DOM so
+// they don't keep pulling attention from the allowed page.
+
+const PART_HIDE_SELECTORS = {
+  'instagram:reels': [
+    'a[href="/reels/"]',
+    'a[href^="/reels/"]',
+    'a[href^="/reel/"]'
+  ],
+  'instagram:explore': [
+    'a[href="/explore/"]',
+    'a[href^="/explore/"]'
+  ],
+  'instagram:stories': [
+    '[aria-label="Stories"]'
+  ],
+  'youtube:shorts': [
+    'ytd-reel-shelf-renderer',
+    'ytd-rich-shelf-renderer[is-shorts]',
+    'ytm-reel-shelf-renderer',
+    'a[title="Shorts"]',
+    'a[href^="/shorts"]'
+  ],
+  'youtube:home': [
+    'ytd-browse[page-subtype="home"] ytd-rich-grid-renderer'
+  ],
+  'reddit:popular': [
+    'a[href="/r/popular/"]',
+    'a[href="/r/popular"]'
+  ],
+  'x:home': [
+    'a[data-testid="AppTabBar_Home_Link"]'
+  ],
+  'x:explore': [
+    'a[data-testid="AppTabBar_Explore_Link"]',
+    '[aria-label="Timeline: Explore"]'
+  ],
+  'tiktok:foryou': [
+    'a[href="/foryou"]',
+    '[data-e2e="nav-foryou"]'
+  ]
+};
+
+function blockedPartsForRule(rule, host) {
+  if (!rule || !hasPartRule(rule)) return [];
+  const clean = sanitizePartRule(rule);
+  if (!hasPartRule(clean)) return [];
+  if (clean.scope === 'only') {
+    return clean.parts.filter(id => Object.prototype.hasOwnProperty.call(PART_HIDE_SELECTORS, id));
+  }
+  if (clean.scope === 'except') {
+    const cleanHost = String(host || '').toLowerCase().replace(/^www\./, '');
+    const allowed = new Set(clean.parts);
+    return Object.keys(PART_HIDE_SELECTORS).filter(id => {
+      const def = PART_CATALOGUE[id];
+      if (!def) return false;
+      const matchesService = !cleanHost || def.service === cleanHost ||
+        (def.service === 'x.com' && cleanHost === 'twitter.com');
+      return matchesService && !allowed.has(id);
+    });
+  }
+  return [];
+}
+
+function hideCssForRule(rule, host) {
+  try {
+    const ids = blockedPartsForRule(rule, host);
+    if (!ids.length) return '';
+    const selectors = [];
+    for (const id of ids) {
+      const list = PART_HIDE_SELECTORS[id];
+      if (Array.isArray(list)) selectors.push(...list);
+    }
+    if (!selectors.length) return '';
+    return `${selectors.join(', ')} { display: none !important; }`;
+  } catch {
+    return '';
+  }
+}

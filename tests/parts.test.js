@@ -1388,3 +1388,20 @@ describe('a pass whose start is ahead of the clock', () => {
     expect(P.passStartedInFuture({ startTime: now - 2 * 60000, seenAt: now - 60000 }, now)).toBe(false);
   });
 });
+
+
+describe('in-page element hiding for part rules (#14)', () => {
+  it('generates hide CSS for blocked parts under only and except scopes', () => {
+    const P = loadSource('parts.js');
+    const ytOnly = P.hideCssForRule({ scope: 'only', parts: ['youtube:shorts'] }, 'youtube.com');
+    expect(ytOnly).toContain('ytd-reel-shelf-renderer');
+    expect(ytOnly).toContain('display: none !important');
+
+    const igExceptDms = P.hideCssForRule({ scope: 'except', parts: ['instagram:dms'] }, 'instagram.com');
+    expect(igExceptDms).toContain('a[href="/reels/"]');
+    expect(igExceptDms).toContain('a[href="/explore/"]');
+    expect(igExceptDms).not.toContain('ytd-reel-shelf-renderer');
+
+    expect(P.hideCssForRule(null, 'youtube.com')).toBe('');
+  });
+});

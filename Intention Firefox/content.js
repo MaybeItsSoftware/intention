@@ -977,6 +977,26 @@ function passIsLive(session) {
   return Date.now() < session.startTime + session.intervalMinutes * 60000;
 }
 
+function applyPartHiding(rule, host) {
+  try {
+    if (typeof hideCssForRule !== "function") return;
+    const css = hideCssForRule(rule, host);
+    const existing = document.getElementById("intention-part-hide");
+    if (!css) {
+      if (existing && existing.remove) existing.remove();
+      return;
+    }
+    const target = document.head || document.documentElement;
+    if (!target || typeof target.appendChild !== "function") return;
+    const style = existing || document.createElement("style");
+    style.id = "intention-part-hide";
+    style.textContent = css;
+    if (!existing) target.appendChild(style);
+  } catch {
+    // Non-fatal: element hiding is a layer on top of route gating.
+  }
+}
+
 function applyCheckResult(response) {
   // "Not blocked" has to win over "setup unfinished", or an unfinished wizard
   // would blank every page on the web: this runs at document_start on
@@ -992,6 +1012,7 @@ function applyCheckResult(response) {
       matchedDomain = response.matchedDomain;
       matchedPartId = null;
       matchedPartRule = response.partRule;
+      applyPartHiding(response.partRule, response.matchedDomain);
       armUrlWatch("parts", response.partRule);
       subscribePartRuleChanges();
       setupInterruptionListener();
@@ -1176,6 +1197,7 @@ async function checkFromStorage(host) {
   const partVerdict = resolvePartVerdict(partEntry, window.location.href);
   matchedPartId = partVerdict.partId;
   if (!partVerdict.gated) {
+    applyPartHiding(matchedPartRule || pageRuleFor(partEntry), matched);
     armUrlWatch("parts", matchedPartRule || pageRuleFor(partEntry));
     subscribePartRuleChanges();
     setupInterruptionListener();
