@@ -2971,3 +2971,126 @@ button.history-more:hover { background: none; color: var(--ink); }
   font: inherit;
   font-size: 13px;
 }
+
+/* ===========================================================================
+   Main App Layout & Navigation Overhaul
+   =========================================================================== */
+
+.section-tabs .tab-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+}
+
+.section-tabs .tab-icon {
+  width: 18px;
+  height: 18px;
+  flex-shrink: 0;
+  opacity: 0.72;
+}
+
+.section-tabs .tab-btn.selected .tab-icon {
+  opacity: 1;
+  color: var(--primary-text);
+}
+
+/* Mobile / narrow: fixed bottom tab bar so navigation stays reachable from
+   anywhere on a long list of sites or stats. */
+@media (max-width: 819px) {
+  body.in-settings .container {
+    padding: 18px 16px calc(88px + env(safe-area-inset-bottom));
+  }
+
+  .settings-side .settings-header {
+    margin-bottom: 16px;
+  }
+
+  .section-tabs.settings-tabs {
+    position: fixed;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    z-index: 40;
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 2px;
+    margin: 0;
+    padding: 6px 8px calc(6px + env(safe-area-inset-bottom));
+    background: var(--raised);
+    border-top: 1px solid var(--border);
+  }
+
+  .section-tabs.settings-tabs .tab-btn {
+    flex-direction: column;
+    gap: 3px;
+    padding: 6px 4px;
+    border: 1px solid transparent;
+    border-radius: 8px;
+    background: transparent;
+    color: var(--text-muted);
+    font-size: 10.5px;
+    font-weight: 600;
+    text-transform: none;
+    letter-spacing: 0;
+    text-indent: 0;
+  }
+
+  .section-tabs.settings-tabs .tab-btn.selected {
+    background: var(--primary-fill-soft);
+    border-color: var(--primary-line);
+    color: var(--primary-text);
+    font-weight: 700;
+  }
+}
+
+/* Desktop sidebar polish */
+@media (min-width: 820px) {
+  .settings-shell {
+    grid-template-columns: 240px minmax(0, 1fr);
+  }
+
+  .settings-main {
+    padding: 32px 40px 80px;
+  }
+
+  .settings-main > .section-head,
+  .settings-main > .settings-grid {
+    max-width: 960px;
+  }
+
+  .section-tabs.settings-tabs {
+    gap: 4px;
+  }
+
+  .section-tabs.settings-tabs .tab-btn {
+    justify-content: flex-start;
+    padding: 10px 12px;
+    border-radius: 10px;
+  }
+
+  .section-tabs.settings-tabs .tab-btn.selected {
+    background: var(--primary-fill-soft);
+    border-color: var(--primary-line);
+    color: var(--primary-text);
+    font-weight: 700;
+  }
+
+  /* Balanced card pairing in Settings & Coach */
+  .settings-main #ai-access-card { grid-column: 1 / -1; }
+  .settings-main #backup-card { grid-column: span 6; }
+  .settings-main #privacy-card { grid-column: span 6; }
+  .settings-main #coach-style-card { grid-column: 1 / -1; }
+}
+
+/* Websites card header + quick filter */
+#websites-card .card-head .add-row-btn {
+  width: auto;
+  margin: 0;
+  padding: 7px 14px;
+  font-size: 13px;
+}
+
+.list-filter-input {
+  margin-bottom: 12px;
+}

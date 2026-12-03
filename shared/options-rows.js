@@ -1713,6 +1713,22 @@ function buildQuickLessButton({ target, label, limitInfo, kind, rerender }) {
 function renderDomains(domains, limits = {}, serviceReasons = {}) {
   renderSiteRecommendations('sites-recommend-grid', 'sites-recommend-more', domains);
   const list = document.getElementById('domain-list');
+  const filterInput = document.getElementById('domain-filter-input');
+  if (filterInput) {
+    filterInput.hidden = domains.length < 4;
+    if (domains.length < 4) filterInput.value = '';
+    if (!filterInput._bound) {
+      filterInput._bound = true;
+      filterInput.addEventListener('input', () => {
+        const q = filterInput.value.trim().toLowerCase();
+        for (const item of list.children) {
+          const name = (item.dataset && item.dataset.target) ? item.dataset.target.toLowerCase() : '';
+          item.hidden = !!(q && name && !name.includes(q));
+        }
+      });
+    }
+  }
+  const activeQuery = filterInput && !filterInput.hidden ? filterInput.value.trim().toLowerCase() : '';
   list.innerHTML = '';
   if (!domains.length) {
     renderEmptyList(list, 'No websites blocked yet. Tap "+ Add website" and it suggests a few.');
@@ -1732,6 +1748,8 @@ function renderDomains(domains, limits = {}, serviceReasons = {}) {
       headExtra: buildQuickLessButton({ target: d, label: d, limitInfo, kind: ROW_KINDS.domain, rerender }),
       onRemove: () => removeDomain(d)
     });
+    li.dataset.target = d;
+    if (activeQuery && !d.toLowerCase().includes(activeQuery)) li.hidden = true;
 
     buildRowBody({
       li, fields, target: d, label: d, limitInfo,
