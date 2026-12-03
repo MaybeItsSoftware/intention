@@ -1491,6 +1491,160 @@ function buildRowLongerAllowanceField(target, label, limitInfo, kind, rerender) 
   return wrap;
 }
 
+function buildRowScheduleField(target, label, limitInfo, kind, rerender) {
+  const saved = sanitizeSchedule(limitInfo && limitInfo.schedule);
+  let draft = saved ? { ...saved, days: [...saved.days] } : {
+    days: [1, 2, 3, 4, 5],
+    startMinutes: 9 * 60,
+    endMinutes: 17 * 60
+  };
+  let enabled = !!saved;
+
+  const wrap = document.createElement('div');
+  wrap.className = 'row-schedule';
+
+  const commit = async (nextSchedule) => {
+    const state = await getConfig();
+    const currentLimits = state[kind.persistKey] || {};
+    const before = currentLimits[target] || limitInfo || {};
+    const cleanNext = sanitizeSchedule(nextSchedule);
+    const nextEntry = { ...before };
+    if (cleanNext) nextEntry.schedule = cleanNext;
+    else delete nextEntry.schedule;
+
+    if (!isScheduleLoosening(before.schedule, cleanNext)) {
+      currentLimits[target] = nextEntry;
+      await sendBg({ action: 'saveSettings', config: { [kind.persistKey]: currentLimits } });
+      await rerender();
+      return;
+    }
+    requestLoosening({
+      isApp: kind.isApp,
+      appLabel: kind.isApp ? label : undefined,
+      changeType: kind.increaseLimit,
+      domain: target,
+      currentValue: before,
+      newValue: nextEntry,
+      title: `Limit blocking hours on ${label}?`,
+      subtitle: `From ${describeSchedule(before.schedule)} to ${describeSchedule(cleanNext)}.`,
+      onApproved: rerender
+    });
+  };
+
+  const toggle = document.createElement('button');
+  toggle.type = 'button';
+  toggle.className = 'chip' + (enabled ? ' selected' : '');
+  toggle.setAttribute('aria-pressed', String(enabled));
+  toggle.textContent = enabled ? describeSchedule(saved) : 'Always on (tap to set hours)';
+
+  const body = document.createElement('div');
+  body.className = 'row-schedule-body';
+  body.hidden = !enabled;
+
+  const dayChips = document.createElement('div');
+  dayChips.className = 'day-chips';
+  const dayBtns = DAY_SHORT_NAMES.map((dayName, idx) => {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'chip day-chip' + (draft.days.includes(idx) ? ' selected' : '');
+    b.textContent = dayName;
+    b.setAttribute('aria-pressed', String(draft.days.includes(idx)));
+    b.addEventListener('click', () => {
+      const set = new Set(draft.days);
+      if (set.has(idx)) {
+        if (set.size > 1) set.delete(idx);
+      } else {
+        set.add(idx);
+      }
+      draft.days = [...set].sort((a, b2) => a - b2);
+      b.classList.toggle('selected', set.has(idx));
+      b.setAttribute('aria-pressed', String(set.has(idx)));
+      paintSummary();
+    });
+    dayChips.appendChild(b);
+    return b;
+  });
+
+  const parseTime = (val, fallback) => {
+    const m = /^(\d{1,2}):(\d{2})$/.exec(String(val || '').trim());
+    if (!m) return fallback;
+    const h = Number(m[1]), min = Number(m[2]);
+    if (h < 0 || h > 23 || min < 0 || min > 59) return fallback;
+    return h * 60 + min;
+  };
+
+  const timeRow = document.createElement('div');
+  timeRow.className = 'schedule-time-row';
+  const startInput = document.createElement('input');
+  startInput.type = 'time';
+  startInput.className = 'schedule-time-input';
+  startInput.value = formatClockMinutes(draft.startMinutes);
+  startInput.setAttribute('aria-label', `Start time for ${label}`);
+  startInput.addEventListener('change', () => {
+    draft.startMinutes = parseTime(startInput.value, draft.startMinutes);
+    paintSummary();
+  });
+
+  const endInput = document.createElement('input');
+  endInput.type = 'time';
+  endInput.className = 'schedule-time-input';
+  endInput.value = formatClockMinutes(draft.endMinutes === 1440 ? 0 : draft.endMinutes);
+  endInput.setAttribute('aria-label', `End time for ${label}`);
+  endInput.addEventListener('change', () => {
+    const parsed = parseTime(endInput.value, draft.endMinutes);
+    draft.endMinutes = parsed === 0 && draft.startMinutes > 0 ? 1440 : parsed;
+    paintSummary();
+  });
+
+  const dash = document.createElement('span');
+  dash.textContent = 'to';
+  dash.className = 'micro-label';
+  timeRow.append(startInput, dash, endInput);
+
+  const summary = document.createElement('p');
+  summary.className = 'intention-summary';
+  const paintSummary = () => {
+    const desc = describeSchedule(draft);
+    summary.textContent = desc === 'Always on'
+      ? 'Blocks at all hours.'
+      : `Blocks during ${desc}. Open outside these hours.`;
+  };
+  paintSummary();
+
+  const actions = document.createElement('div');
+  actions.className = 'schedule-actions';
+  const saveBtn = document.createElement('button');
+  saveBtn.type = 'button';
+  saveBtn.className = 'secondary';
+  saveBtn.textContent = 'Save schedule';
+  saveBtn.addEventListener('click', () => commit(draft));
+
+  const clearBtn = document.createElement('button');
+  clearBtn.type = 'button';
+  clearBtn.className = 'secondary';
+  clearBtn.textContent = 'Always on';
+  clearBtn.hidden = !saved;
+  clearBtn.addEventListener('click', () => commit(null));
+  actions.append(saveBtn, clearBtn);
+
+  toggle.addEventListener('click', () => {
+    enabled = !enabled;
+    toggle.classList.toggle('selected', enabled);
+    toggle.setAttribute('aria-pressed', String(enabled));
+    body.hidden = !enabled;
+  });
+
+  void dayBtns;
+  body.append(
+    buildRowField(microLabel('Active days'), dayChips),
+    buildRowField(microLabel('Active hours'), timeRow),
+    summary,
+    actions
+  );
+  wrap.append(buildRowField(microLabel('Schedule'), toggle), body);
+  return wrap;
+}
+
 function buildRowBody({ li, fields, target, label, limitInfo, kind, serviceReasons, rerender }) {
   fields.appendChild(buildSavedIntentionField({ target, label, limitInfo, kind, rerender }));
 
@@ -1509,6 +1663,7 @@ function buildRowBody({ li, fields, target, label, limitInfo, kind, serviceReaso
     more.appendChild(buildRowPartsField(target, label, limitInfo, kind, rerender));
   }
   more.appendChild(buildRowLongerAllowanceField(target, label, limitInfo, kind, rerender));
+  more.appendChild(buildRowScheduleField(target, label, limitInfo, kind, rerender));
   // Which accounts on it are never blocked — the same kind of decision, so it
   // sits directly under the parts.
   if (hasAccounts) {

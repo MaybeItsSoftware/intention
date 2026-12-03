@@ -713,8 +713,10 @@ async function domainsGatedByRules() {
   // gated on tests/smoke/gate.smoke.mjs proving Chromium matches `||host/path`
   // the way the ABP syntax says it does — and, like the scoped-pass construct
   // above, it would stay off wherever allowOutranksRedirect() says no.
-  return blockedDomains.filter(domain =>
-    !passed.has(domain) && !hasPageRule(limitEntryFor(domain, { domainLimits })));
+  return blockedDomains.filter(domain => {
+    const entry = limitEntryFor(domain, { domainLimits });
+    return !passed.has(domain) && !hasPageRule(entry) && !sanitizeSchedule(entry && entry.schedule);
+  });
 }
 
 // May a priority-2 `allow` session rule be trusted to out-rank a priority-1
@@ -1863,6 +1865,19 @@ async function checkPageMatch(host, tabId, pageContext, url) {
       intention: null
     };
   }
+  if (!isScheduleActive(limitEntryFor(matchedDomain, stored), Date.now())) {
+    return {
+      isBlocked: false,
+      matchedDomain,
+      partId: null,
+      partRule: null,
+      setupComplete: !!setupComplete,
+      accessRoute: null,
+      session: null,
+      intention: null,
+      scheduleInactive: true
+    };
+  }
   // readSession also covers the target-only key, the fallback for a pass
   // granted where no tab id was available (the coaching page on Safari, or a
   // native port). Without it the grant is invisible here and the page gates
@@ -2287,7 +2302,7 @@ function sanitizeLimitsPartRules(limits) {
   const out = {};
   for (const [target, entry] of Object.entries(limits)) {
     if (!entry || typeof entry !== 'object') { out[target] = entry; continue; }
-    const withAccounts = sanitizeLimitsLongerAllowance(sanitizeLimitsRedditAllow(sanitizeLimitsAllowedAccounts(entry)));
+    const withAccounts = sanitizeLimitsSchedule(sanitizeLimitsLongerAllowance(sanitizeLimitsRedditAllow(sanitizeLimitsAllowedAccounts(entry))));
     if (!('scope' in withAccounts) && !('parts' in withAccounts)) { out[target] = withAccounts; continue; }
     const clean = sanitizePartRule(withAccounts);
     const next = { ...withAccounts };
@@ -2324,6 +2339,15 @@ function sanitizeLimitsLongerAllowance(entry) {
   const next = { ...entry };
   if (clean) next.longerAllowance = clean;
   else delete next.longerAllowance;
+  return next;
+}
+
+function sanitizeLimitsSchedule(entry) {
+  if (!('schedule' in entry)) return entry;
+  const clean = sanitizeSchedule(entry.schedule);
+  const next = { ...entry };
+  if (clean) next.schedule = clean;
+  else delete next.schedule;
   return next;
 }
 

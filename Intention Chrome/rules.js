@@ -112,6 +112,11 @@ function isLoosening(current, next) {
       return true;
     }
   }
+  if ((current && current.schedule) || (next && next.schedule)) {
+    if (isScheduleLoosening(current && current.schedule, next && next.schedule)) {
+      return true;
+    }
+  }
   return false;
 }
 
@@ -554,4 +559,85 @@ function describeLongerAllowance(raw) {
     : `once every ${rule.everyDays} days`;
   const check = rule.midpointCheckin ? ' with midpoint check-in' : '';
   return `${rule.minutes} min ${freq}${check}`;
+}
+
+
+// ===========================================================================
+// PER-RULE SCHEDULES — time-based blocking windows (#18)
+// ===========================================================================
+//
+// Optional per-target schedule: intentions only apply during the chosen days
+// and hours. Absence means always on (zero migration for existing entries).
+// Supports overnight windows (e.g. 22:00-07:00) and evaluates against local
+// wall time so timezone and DST changes take effect automatically.
+
+function sanitizeSchedule(raw) {
+  if (!raw || typeof raw !== 'object' || raw.enabled === false) return null;
+  const start = Number(raw.startMinutes);
+  const end = Number(raw.endMinutes);
+  if (!Number.isFinite(start) || !Number.isFinite(end)) return null;
+  const startMinutes = Math.max(0, Math.min(1439, Math.floor(start)));
+  const endMinutes = Math.max(0, Math.min(1440, Math.floor(end)));
+  if (startMinutes === endMinutes) return null;
+  const days = Array.isArray(raw.days)
+    ? [...new Set(raw.days.map(Number).filter(d => Number.isInteger(d) && d >= 0 && d <= 6))].sort((a, b) => a - b)
+    : [];
+  if (!days.length) return null;
+  // Full day, every day is identical to always-on.
+  if (days.length === 7 && startMinutes === 0 && endMinutes === 1440) return null;
+  return { days, startMinutes, endMinutes };
+}
+
+function scheduleActiveAtSlot(schedule, dow, mins) {
+  if (!schedule) return true;
+  if (schedule.startMinutes < schedule.endMinutes) {
+    return schedule.days.includes(dow) && mins >= schedule.startMinutes && mins < schedule.endMinutes;
+  }
+  // Overnight window: evening half on `dow`, or morning spillover from yesterday.
+  const prevDow = (dow + 6) % 7;
+  return (schedule.days.includes(dow) && mins >= schedule.startMinutes) ||
+    (schedule.days.includes(prevDow) && mins < schedule.endMinutes);
+}
+
+function isScheduleActive(entry, now = Date.now()) {
+  const schedule = sanitizeSchedule(entry && entry.schedule);
+  if (!schedule) return true;
+  const d = new Date(now);
+  return scheduleActiveAtSlot(schedule, d.getDay(), d.getHours() * 60 + d.getMinutes());
+}
+
+// Moving from always-on to a partial schedule, or leaving any previously
+// blocked minute unblocked, is a loosening. Expanding blocked hours or
+// removing the schedule (back to always-on) is a tightening.
+function isScheduleLoosening(currentRaw, nextRaw) {
+  const cur = sanitizeSchedule(currentRaw);
+  const next = sanitizeSchedule(nextRaw);
+  if (!next) return false; // back to always-on is always tightening
+  if (!cur) return true;   // adding a schedule when previously always-on is loosening
+  for (let dow = 0; dow < 7; dow++) {
+    for (let mins = 0; mins < 1440; mins++) {
+      if (scheduleActiveAtSlot(cur, dow, mins) && !scheduleActiveAtSlot(next, dow, mins)) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
+function formatClockMinutes(mins) {
+  const clamped = Math.max(0, Math.min(1440, Math.floor(Number(mins) || 0)));
+  const h = Math.floor(clamped / 60);
+  const m = clamped % 60;
+  return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`;
+}
+
+function describeSchedule(raw) {
+  const schedule = sanitizeSchedule(raw);
+  if (!schedule) return 'Always on';
+  const key = schedule.days.join(',');
+  const daysLabel = key === '0,1,2,3,4,5,6' ? 'Every day'
+    : key === '1,2,3,4,5' ? 'Weekdays'
+      : key === '0,6' ? 'Weekends'
+        : schedule.days.map(d => DAY_SHORT_NAMES[d]).join(', ');
+  return `${daysLabel}, ${formatClockMinutes(schedule.startMinutes)}\u2013${formatClockMinutes(schedule.endMinutes)}`;
 }

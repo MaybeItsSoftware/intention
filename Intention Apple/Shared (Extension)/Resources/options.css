@@ -2953,3 +2953,21 @@ button.history-more:hover { background: none; color: var(--ink); }
   color: var(--ink);
   cursor: pointer;
 }
+
+.schedule-time-row,
+.schedule-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.schedule-time-input {
+  padding: 6px 8px;
+  border: 1px solid var(--border-input);
+  border-radius: 8px;
+  background: var(--raised);
+  color: var(--ink);
+  font: inherit;
+  font-size: 13px;
+}

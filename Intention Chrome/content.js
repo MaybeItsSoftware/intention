@@ -1141,6 +1141,7 @@ async function checkFromStorage(host) {
   // Same resolution the background worker would have run, from rules.js — the
   // point of this whole path is reaching that verdict with the worker dead.
   const partEntry = limitEntryFor(matched, stored);
+  if (!isScheduleActive(partEntry, Date.now())) return;
   // Opens used today live in dailyStats, which this path deliberately does
   // not read (it is a year of history). The gate asks the background for the
   // live count when it renders; until then it paints the intention alone.

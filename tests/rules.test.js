@@ -510,3 +510,42 @@ describe('longer periodic allowances (#17)', () => {
     expect(R.longerAllowanceReflectionProblem('Watching the full lecture on distributed systems tonight')).toBe('');
   });
 });
+
+
+describe('per-rule schedules (#18)', () => {
+  it('sanitizes valid schedules and collapses 24/7 to null', () => {
+    expect(R.sanitizeSchedule(null)).toBeNull();
+    expect(R.sanitizeSchedule({ days: [1, 2, 3, 4, 5], startMinutes: 540, endMinutes: 540 })).toBeNull();
+    expect(R.sanitizeSchedule({ days: [0, 1, 2, 3, 4, 5, 6], startMinutes: 0, endMinutes: 1440 })).toBeNull();
+    expect(R.sanitizeSchedule({ days: [5, 1, 1], startMinutes: 540, endMinutes: 1020 }))
+      .toEqual({ days: [1, 5], startMinutes: 540, endMinutes: 1020 });
+  });
+
+  it('evaluates daytime and overnight windows against local time', () => {
+    const workHours = { schedule: { days: [1, 2, 3, 4, 5], startMinutes: 9 * 60, endMinutes: 17 * 60 } };
+    const mon10 = new Date(2026, 4, 18, 10, 0).getTime(); // Mon 10:00
+    const mon18 = new Date(2026, 4, 18, 18, 0).getTime(); // Mon 18:00
+    const sat10 = new Date(2026, 4, 16, 10, 0).getTime(); // Sat 10:00
+    expect(R.isScheduleActive(workHours, mon10)).toBe(true);
+    expect(R.isScheduleActive(workHours, mon18)).toBe(false);
+    expect(R.isScheduleActive(workHours, sat10)).toBe(false);
+
+    const overnight = { schedule: { days: [1, 2, 3, 4, 5], startMinutes: 22 * 60, endMinutes: 7 * 60 } };
+    const mon23 = new Date(2026, 4, 18, 23, 0).getTime(); // Mon 23:00
+    const tue06 = new Date(2026, 4, 19, 6, 0).getTime();  // Tue 06:00 (spillover from Mon)
+    const tue08 = new Date(2026, 4, 19, 8, 0).getTime();  // Tue 08:00
+    expect(R.isScheduleActive(overnight, mon23)).toBe(true);
+    expect(R.isScheduleActive(overnight, tue06)).toBe(true);
+    expect(R.isScheduleActive(overnight, tue08)).toBe(false);
+  });
+
+  it('treats shrinking blocked hours or adding a schedule as loosening, expanding or removing as tightening', () => {
+    const work = { days: [1, 2, 3, 4, 5], startMinutes: 9 * 60, endMinutes: 17 * 60 };
+    const wider = { days: [1, 2, 3, 4, 5], startMinutes: 8 * 60, endMinutes: 18 * 60 };
+    const narrower = { days: [1, 2, 3, 4, 5], startMinutes: 10 * 60, endMinutes: 16 * 60 };
+    expect(R.isScheduleLoosening(null, work)).toBe(true);
+    expect(R.isScheduleLoosening(work, null)).toBe(false);
+    expect(R.isScheduleLoosening(work, wider)).toBe(false);
+    expect(R.isScheduleLoosening(work, narrower)).toBe(true);
+  });
+});

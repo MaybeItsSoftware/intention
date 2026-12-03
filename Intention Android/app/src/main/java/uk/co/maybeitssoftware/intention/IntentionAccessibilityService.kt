@@ -1004,11 +1004,48 @@ class IntentionAccessibilityService : AccessibilityService() {
 
     // blockedDomains/blockedApps are JSON arrays in prefs; SharedState parses
     // each once per stored value rather than once per accessibility event.
-    private fun findBlockedDomain(host: String): String? =
-        SharedState.blockedDomains(this).firstOrNull { d -> host == d || host.endsWith(".$d") }
+    private fun findBlockedDomain(host: String): String? {
+        val matched = SharedState.blockedDomains(this).firstOrNull { d -> host == d || host.endsWith(".$d") }
+            ?: return null
+        return matched.takeIf { isScheduleActiveForTarget(it) }
+    }
 
     private fun isAppBlocked(packageName: String): Boolean =
-        packageName in SharedState.blockedApps(this)
+        packageName in SharedState.blockedApps(this) && isScheduleActiveForTarget(packageName)
+
+    // Evaluates the optional per-target `schedule` object in domainLimits /
+    // appLimits against local wall time (so timezone & clock changes take
+    // effect automatically, and clockReceiver rechecks the foreground).
+    private fun isScheduleActiveForTarget(target: String): Boolean {
+        try {
+            val raw = BackgroundJsHelper.getSharedStorage(this, "[\"domainLimits\",\"appLimits\"]")
+            val storage = JSONObject(raw)
+            val entry = storage.optJSONObject("domainLimits")?.optJSONObject(target)
+                ?: storage.optJSONObject("appLimits")?.optJSONObject(target)
+                ?: return true
+            val sched = entry.optJSONObject("schedule") ?: return true
+            if (sched.optBoolean("enabled", true).not()) return true
+            val start = sched.optInt("startMinutes", -1)
+            val end = sched.optInt("endMinutes", -1)
+            val daysArr = sched.optJSONArray("days") ?: return true
+            if (start < 0 || end < 0 || start == end || daysArr.length() == 0) return true
+            val days = HashSet<Int>(daysArr.length())
+            for (i in 0 until daysArr.length()) days.add(daysArr.optInt(i, -1))
+            val cal = java.util.Calendar.getInstance()
+            // JS Date.getDay(): 0=Sun .. 6=Sat; Calendar.DAY_OF_WEEK: 1=Sun .. 7=Sat.
+            val dow = cal.get(java.util.Calendar.DAY_OF_WEEK) - 1
+            val mins = cal.get(java.util.Calendar.HOUR_OF_DAY) * 60 + cal.get(java.util.Calendar.MINUTE)
+            return if (start < end) {
+                days.contains(dow) && mins in start until end
+            } else {
+                val prevDow = (dow + 6) % 7
+                (days.contains(dow) && mins >= start) || (days.contains(prevDow) && mins < end)
+            }
+        } catch (e: Exception) {
+            // Fail closed on unreadable schedule so a malformed rule never silently unblocks.
+            return true
+        }
+    }
 
     // Returns the latest future expiration time of any active session for
     // this app/domain, or null if there is no unexpired session.
