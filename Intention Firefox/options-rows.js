@@ -1353,6 +1353,33 @@ function describeIntention({ mode, dailyMinutes, opens, minutesEach }) {
   return `${opens} ${opens === 1 ? 'open' : 'opens'} a day, ${minutesEach} min each`;
 }
 
+// One-tap tightening button shown in the row head (and Today card) so cutting
+// down an allowance takes a single tap while raising it stays behind the gate.
+function buildQuickLessButton({ target, label, limitInfo, kind, rerender }) {
+  const step = typeof tightenStepFor === 'function' ? tightenStepFor(limitInfo) : null;
+  if (!step) return null;
+  const btn = document.createElement('button');
+  btn.type = 'button';
+  btn.className = 'quick-less-btn';
+  btn.textContent = step.label;
+  btn.setAttribute('aria-label', `Less time on ${label}: ${step.label}`);
+  btn.addEventListener('click', async () => {
+    btn.disabled = true;
+    const state = await getConfig();
+    const currentLimits = state[kind.persistKey] || {};
+    const before = currentLimits[target] || limitInfo;
+    const freshStep = tightenStepFor(before);
+    if (!freshStep || isLoosening(before, freshStep.next)) {
+      btn.disabled = false;
+      return;
+    }
+    currentLimits[target] = { ...(currentLimits[target] || {}), ...freshStep.next };
+    await sendBg({ action: 'saveSettings', config: { [kind.persistKey]: currentLimits } });
+    await rerender();
+  });
+  return btn;
+}
+
 function renderDomains(domains, limits = {}, serviceReasons = {}) {
   renderSiteRecommendations('sites-recommend-grid', 'sites-recommend-more', domains);
   const list = document.getElementById('domain-list');
@@ -1372,6 +1399,7 @@ function renderDomains(domains, limits = {}, serviceReasons = {}) {
     const { li, fields } = buildBlockedRow({
       target: d,
       label: d,
+      headExtra: buildQuickLessButton({ target: d, label: d, limitInfo, kind: ROW_KINDS.domain, rerender }),
       onRemove: () => removeDomain(d)
     });
 

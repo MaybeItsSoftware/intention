@@ -348,3 +348,85 @@ const COACH_PERSONALITY_COPY = {
 function coachPersonalityCopy(personality) {
   return COACH_PERSONALITY_COPY[normalizeCoachPersonality(personality)];
 }
+
+// ===========================================================================
+// QUICK CUT-DOWN & STEP-DOWN NUDGE (#13)
+// ===========================================================================
+//
+// Lowering an intention should be one tap; raising it stays behind the gate.
+// Both helpers below are pure functions that only ever produce a tightening
+// (isLoosening(entry, next) is always false).
+
+function tightenStepFor(entry) {
+  const cur = resolveIntention(entry);
+  if (cur.mode === 'dailyTime') {
+    if (cur.dailyMinutes <= 0) return null;
+    const step = cur.dailyMinutes > 60 ? 15 : 5;
+    const nextMin = Math.max(0, cur.dailyMinutes - step);
+    return {
+      next: { intentionMode: 'dailyTime', dailyTimeMinutes: nextMin },
+      label: nextMin === 0 ? 'Block' : `\u2212${cur.dailyMinutes - nextMin} min`
+    };
+  }
+  if (cur.opens <= 0) return null;
+  if (cur.opens > 1) {
+    return {
+      next: { intentionMode: 'opens', maxGrants: cur.opens - 1, passMinutes: cur.minutesEach },
+      label: '\u22121 visit'
+    };
+  }
+  if (cur.minutesEach > 5) {
+    const nextMin = Math.max(1, cur.minutesEach - 5);
+    return {
+      next: { intentionMode: 'opens', maxGrants: 1, passMinutes: nextMin },
+      label: `\u2212${cur.minutesEach - nextMin} min`
+    };
+  }
+  return {
+    next: { intentionMode: 'opens', maxGrants: 0, passMinutes: cur.minutesEach },
+    label: 'Block'
+  };
+}
+
+// Suggest a lower allowance when the user has stayed well under their limit
+// across at least 5 completed days. Returns null when the allowance is already
+// tight, history is too short, or usage is close to the limit.
+function stepDownSuggestion(entry, completedDailyMinutes) {
+  if (!Array.isArray(completedDailyMinutes) || completedDailyMinutes.length < 5) return null;
+  const cur = resolveIntention(entry);
+  const allowed = cur.mode === 'dailyTime' ? cur.dailyMinutes : cur.opens * cur.minutesEach;
+  if (allowed <= 5) return null;
+
+  const cleaned = completedDailyMinutes.map(m => Math.max(0, Number(m) || 0));
+  const maxUsed = Math.max(0, ...cleaned);
+  if (maxUsed > allowed * 0.7) return null;
+
+  const targetMinutes = Math.min(allowed - 5, Math.max(5, Math.ceil(maxUsed / 5) * 5));
+  if (targetMinutes >= allowed) return null;
+
+  let next;
+  let label;
+  if (cur.mode === 'dailyTime') {
+    next = { intentionMode: 'dailyTime', dailyTimeMinutes: targetMinutes };
+    label = `${targetMinutes} min / day`;
+  } else {
+    const fewerOpens = Math.max(1, Math.floor(targetMinutes / cur.minutesEach));
+    if (fewerOpens < cur.opens) {
+      next = { intentionMode: 'opens', maxGrants: fewerOpens, passMinutes: cur.minutesEach };
+      label = `${fewerOpens} ${fewerOpens === 1 ? 'visit' : 'visits'} \u00d7 ${cur.minutesEach} min`;
+    } else {
+      const shorterMin = Math.max(1, Math.floor(targetMinutes / cur.opens));
+      if (shorterMin >= cur.minutesEach) return null;
+      next = { intentionMode: 'opens', maxGrants: cur.opens, passMinutes: shorterMin };
+      label = `${cur.opens} ${cur.opens === 1 ? 'visit' : 'visits'} \u00d7 ${shorterMin} min`;
+    }
+  }
+  if (isLoosening(entry, next)) return null;
+  return {
+    next,
+    label,
+    maxUsed: Math.round(maxUsed),
+    allowed,
+    days: cleaned.length
+  };
+}

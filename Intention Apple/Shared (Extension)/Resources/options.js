@@ -1606,7 +1606,30 @@ function todayTargets(config) {
   if (HAS_APP_BLOCKING) {
     for (const pkg of (config.blockedApps || [])) targets.push({ id: pkg, label: labels[pkg] || pkg, kind: 'App' });
   }
-  return targets.map(t => ({ ...t, intention: resolveIntention(limitEntryFor(t.id, config)) }));
+  return targets.map(t => {
+    const entry = limitEntryFor(t.id, config);
+    return { ...t, entry, intention: resolveIntention(entry) };
+  });
+}
+
+const dismissedStepDownTargets = new Set();
+
+async function quickTightenFromToday(targetId, isApp, next) {
+  const state = await getConfig();
+  const persistKey = isApp ? 'appLimits' : 'domainLimits';
+  const currentLimits = state[persistKey] || {};
+  const before = currentLimits[targetId] || limitEntryFor(targetId, state);
+  if (isLoosening(before, next)) return;
+  currentLimits[targetId] = { ...(currentLimits[targetId] || {}), ...next };
+  await sendBg({ action: 'saveSettings', config: { [persistKey]: currentLimits } });
+  const fresh = await getConfig();
+  const summary = await sendBg({ action: 'getStatsSummary' });
+  renderTodayTargets(summary, fresh);
+  renderWeek(summary, fresh);
+  renderDomains(fresh.blockedDomains || [], fresh.domainLimits || {}, fresh.serviceReasons || {});
+  if (HAS_APP_BLOCKING) {
+    renderApps(fresh.blockedApps || [], fresh.appLimits || {}, fresh.appLabels || {}, fresh.serviceReasons || {});
+  }
 }
 
 function intendedMinutesPerDay(targets) {
@@ -1825,6 +1848,20 @@ function renderTodayTargets(summary, config) {
     tag.textContent = tagText;
     foot.appendChild(tag);
 
+    const quickStep = typeof tightenStepFor === 'function' ? tightenStepFor(t.entry) : null;
+    if (quickStep) {
+      const lessBtn = document.createElement('button');
+      lessBtn.type = 'button';
+      lessBtn.className = 'quick-less-btn';
+      lessBtn.textContent = quickStep.label;
+      lessBtn.setAttribute('aria-label', `Less time on ${t.label}: ${quickStep.label}`);
+      lessBtn.addEventListener('click', () => {
+        lessBtn.disabled = true;
+        quickTightenFromToday(t.id, t.kind === 'App', quickStep.next).catch(() => { lessBtn.disabled = false; });
+      });
+      foot.appendChild(lessBtn);
+    }
+
     li.append(name, meter, fig, foot);
     list.appendChild(li);
   }
@@ -1836,6 +1873,54 @@ function renderTodayTargets(summary, config) {
     quiet.textContent = active.length
       ? `No time yet today: ${shown}.`
       : `No time on anything on your list yet today: ${shown}. Nice.`;
+  }
+
+  const nudgeWrap = document.getElementById('today-stepdown-nudges');
+  if (nudgeWrap && typeof stepDownSuggestion === 'function') {
+    nudgeWrap.replaceChildren();
+    const completedDays = Number(summary && summary.completedDaysCount) || 0;
+    const perTargetWeek = (summary && summary.perTargetWeekMinutes) || {};
+    const nudges = [];
+    if (completedDays >= 5) {
+      for (const t of targets) {
+        if (dismissedStepDownTargets.has(t.id)) continue;
+        const series = perTargetWeek[t.id] || Array(completedDays).fill(0);
+        const suggestion = stepDownSuggestion(t.entry, series);
+        if (suggestion) nudges.push({ target: t, suggestion });
+      }
+    }
+    nudgeWrap.hidden = !nudges.length;
+    for (const { target: t, suggestion } of nudges.slice(0, 2)) {
+      const box = document.createElement('div');
+      box.className = 'stepdown-nudge';
+      const copy = document.createElement('p');
+      copy.className = 'stepdown-nudge-text';
+      copy.textContent = suggestion.maxUsed === 0
+        ? `You haven\u2019t used ${t.label} in the last ${suggestion.days} days (allowed ${suggestion.allowed} min/day). Ready to step it down?`
+        : `Your highest day on ${t.label} lately was ${suggestion.maxUsed} min out of ${suggestion.allowed}. Step down to ${suggestion.label}?`;
+      const actions = document.createElement('div');
+      actions.className = 'stepdown-nudge-actions';
+      const applyBtn = document.createElement('button');
+      applyBtn.type = 'button';
+      applyBtn.className = 'quick-less-btn';
+      applyBtn.textContent = `Step down to ${suggestion.label}`;
+      applyBtn.addEventListener('click', () => {
+        applyBtn.disabled = true;
+        quickTightenFromToday(t.id, t.kind === 'App', suggestion.next).catch(() => { applyBtn.disabled = false; });
+      });
+      const dismissBtn = document.createElement('button');
+      dismissBtn.type = 'button';
+      dismissBtn.className = 'stepdown-dismiss-btn';
+      dismissBtn.textContent = 'Not now';
+      dismissBtn.addEventListener('click', () => {
+        dismissedStepDownTargets.add(t.id);
+        box.remove();
+        if (!nudgeWrap.children.length) nudgeWrap.hidden = true;
+      });
+      actions.append(applyBtn, dismissBtn);
+      box.append(copy, actions);
+      nudgeWrap.appendChild(box);
+    }
   }
 }
 
@@ -1959,6 +2044,7 @@ function renderApps(apps, limits = {}, labels = {}, serviceReasons = {}) {
     const { li, fields } = buildBlockedRow({
       target: pkg,
       label: name,
+      headExtra: buildQuickLessButton({ target: pkg, label: name, limitInfo, kind: ROW_KINDS.app, rerender }),
       onRemove: () => removeApp(pkg, labels[pkg])
     });
 

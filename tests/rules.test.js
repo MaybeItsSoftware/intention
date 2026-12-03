@@ -418,3 +418,45 @@ describe('coach personalities', () => {
     expect(placeholders.size).toBe(R.COACH_PERSONALITIES.length);
   });
 });
+
+
+describe('quick cut-down and step-down nudges', () => {
+  it('tightenStepFor steps down dailyTime and opens modes and never loosens', () => {
+    const d1 = R.tightenStepFor({ intentionMode: 'dailyTime', dailyTimeMinutes: 30 });
+    expect(d1.next).toEqual({ intentionMode: 'dailyTime', dailyTimeMinutes: 25 });
+    expect(R.isLoosening({ intentionMode: 'dailyTime', dailyTimeMinutes: 30 }, d1.next)).toBe(false);
+
+    const dLarge = R.tightenStepFor({ intentionMode: 'dailyTime', dailyTimeMinutes: 90 });
+    expect(dLarge.next).toEqual({ intentionMode: 'dailyTime', dailyTimeMinutes: 75 });
+
+    const dZero = R.tightenStepFor({ intentionMode: 'dailyTime', dailyTimeMinutes: 0 });
+    expect(dZero).toBeNull();
+
+    const o1 = R.tightenStepFor({ intentionMode: 'opens', maxGrants: 3, passMinutes: 10 });
+    expect(o1.next).toEqual({ intentionMode: 'opens', maxGrants: 2, passMinutes: 10 });
+    expect(R.isLoosening({ intentionMode: 'opens', maxGrants: 3, passMinutes: 10 }, o1.next)).toBe(false);
+
+    const oSingle = R.tightenStepFor({ intentionMode: 'opens', maxGrants: 1, passMinutes: 10 });
+    expect(oSingle.next).toEqual({ intentionMode: 'opens', maxGrants: 1, passMinutes: 5 });
+
+    const oTiny = R.tightenStepFor({ intentionMode: 'opens', maxGrants: 1, passMinutes: 5 });
+    expect(oTiny.next).toEqual({ intentionMode: 'opens', maxGrants: 0, passMinutes: 5 });
+  });
+
+  it('stepDownSuggestion nudges only after 5+ days consistently under 70% of allowance', () => {
+    const entry = { intentionMode: 'dailyTime', dailyTimeMinutes: 30 };
+    expect(R.stepDownSuggestion(entry, [10, 10, 10, 10])).toBeNull(); // only 4 days
+    expect(R.stepDownSuggestion(entry, [10, 25, 10, 10, 10])).toBeNull(); // 25 > 70% of 30
+
+    const nudge = R.stepDownSuggestion(entry, [10, 12, 8, 15, 5]);
+    expect(nudge).not.toBeNull();
+    expect(nudge.next).toEqual({ intentionMode: 'dailyTime', dailyTimeMinutes: 15 });
+    expect(R.isLoosening(entry, nudge.next)).toBe(false);
+
+    const opensEntry = { intentionMode: 'opens', maxGrants: 3, passMinutes: 10 };
+    const opensNudge = R.stepDownSuggestion(opensEntry, [5, 10, 0, 8, 10]);
+    expect(opensNudge).not.toBeNull();
+    expect(opensNudge.next).toEqual({ intentionMode: 'opens', maxGrants: 1, passMinutes: 10 });
+    expect(R.isLoosening(opensEntry, opensNudge.next)).toBe(false);
+  });
+});

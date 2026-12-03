@@ -688,6 +688,20 @@ async function getStatsSummary() {
   // present as zeros — a strip needs every day in its place. `counted` is
   // false for days before the user started, which are neither kept nor missed.
   const startKey = Number(setupCompletedAt) > 0 ? dateKey(new Date(Number(setupCompletedAt))) : todayKey;
+  const completedKeys = weekKeys.filter(date => date !== todayKey && date >= startKey);
+  const perTargetWeekMinutes = {};
+  if (completedKeys.length) {
+    const seen = new Set();
+    for (const date of completedKeys) {
+      const entries = dailyStats[date] || {};
+      for (const domain of Object.keys(entries)) seen.add(domain);
+    }
+    for (const domain of seen) {
+      perTargetWeekMinutes[domain] = completedKeys.map(date =>
+        Math.round((dailyStats[date] && dailyStats[date][domain] && dailyStats[date][domain].minutes) || 0)
+      );
+    }
+  }
   const week = weekKeys.slice().reverse().map(date => {
     const entries = dailyStats[date] || {};
     let minutes = 0;
@@ -700,6 +714,8 @@ async function getStatsSummary() {
     minutesWeek: Math.round(minutesWeek),
     perSiteToday,
     perTargetToday,
+    perTargetWeekMinutes,
+    completedDaysCount: completedKeys.length,
     week,
     streak: computeStreak(dailyStats, todayKey, setupCompletedAt)
   };
