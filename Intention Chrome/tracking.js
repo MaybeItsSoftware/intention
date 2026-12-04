@@ -418,6 +418,33 @@ function stampSessionOutcome(daySites, domain, outcome, usedMinutes) {
   }
 }
 
+// A running pass topped up from the user's own allowance (extendSession in
+// background.js). Written onto the grant that opened the pass rather than as a
+// grant of its own: stampSessionOutcome stamps the most recent unstamped entry,
+// so a second entry here would take the whole pass's outcome and leave the
+// original open forever. `spendsOpen` is the opens intention's case — the
+// extra time is one more of the day's opens, so it counts as a grant the same
+// way the gate's own opens do (getIntention reads grants minus negotiated).
+async function recordExtension(domain, minutes, { spendsOpen = false, startedAt } = {}) {
+  if (!domain || !(minutes > 0)) return;
+  await withDailyStats((stats, today) => {
+    const day = startedAt ? dateKey(new Date(startedAt)) : today;
+    if (!stats[day]) stats[day] = {};
+    if (!stats[day][domain]) stats[day][domain] = { minutes: 0, grants: 0, sessions: [] };
+    const site = stats[day][domain];
+    if (spendsOpen) site.grants += 1;
+    const sessions = Array.isArray(site.sessions) ? site.sessions : [];
+    for (let i = sessions.length - 1; i >= 0; i--) {
+      const s = sessions[i];
+      if (s && !s.outcome && !s.negotiated) {
+        s.grantedMinutes = (Number(s.grantedMinutes) || 0) + minutes;
+        s.extendedMinutes = (Number(s.extendedMinutes) || 0) + minutes;
+        return;
+      }
+    }
+  });
+}
+
 async function recordSessionMinutes(domain, elapsedMinutes, outcome, startedAt) {
   // Closing the tab the instant the pass opens banks no minutes, but it is the
   // single strongest thing the coach can know about someone — so an outcome is

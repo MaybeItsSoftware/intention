@@ -23,6 +23,12 @@ import androidx.core.view.WindowInsetsControllerCompat
 
 class CoachingActivity : AppCompatActivity() {
 
+    // The page's neutrals in the phone's theme. The WebView follows the theme
+    // too now that Theme.Intention.Fullscreen is DayNight (styles.xml).
+    private val palette get() = HousePalette.of(this)
+    private val COLOR_SURFACE get() = palette.raised
+    private val COLOR_TEXT get() = palette.text
+
     companion object {
         private const val TAG = "CoachingActivity"
         // Blank page to send the browser to on decline. No network, no content,
@@ -34,14 +40,17 @@ class CoachingActivity : AppCompatActivity() {
         // AppParts.PartVerdict; absent for every ordinary block, which is
         // almost all of them.
         const val EXTRA_PART_NOTICE = "partNotice"
+        // What ScreenReader saw on the app or page the coach is covering, as
+        // JSON. Handed to the page as a URL parameter; background.js decides
+        // whether the coach gets to read it.
+        const val EXTRA_SCREEN = "screen"
         const val PART_NOTICE_UNRESOLVED = "unresolved"
         const val PART_NOTICE_REFUSED = "refused"
 
         // The dark surface the coach page itself uses, so the strip reads as
         // part of the same screen rather than as system chrome, with the amber
         // hairline the in-app warning card already uses for caution.
-        private const val COLOR_SURFACE = "#25232f"
-        private const val COLOR_TEXT = "#f5f4f7"
+        // The amber hairline is the accent itself in both themes.
         private const val COLOR_AMBER = "#ffbf00"
     }
 
@@ -93,6 +102,12 @@ class CoachingActivity : AppCompatActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        // Arrive rather than appear: a cut from a scrolling feed straight to a
+        // full-screen gate is a jolt. A fade is what the system offers here;
+        // the page's own column rises in on top of it (coaching.html), and
+        // both collapse under the system's remove-animations setting.
+        @Suppress("DEPRECATION")
+        overridePendingTransition(android.R.anim.fade_in, 0)
 
         // This screen must fully cover the display so the block can't be swiped
         // away. The old android:windowFullscreen theme flag doesn't play well
@@ -191,8 +206,10 @@ class CoachingActivity : AppCompatActivity() {
         val appParam = if (isApp) "1" else "0"
         val encodedBrowserPackage = android.net.Uri.encode(browserPackage ?: "")
         val encodedMode = android.net.Uri.encode(mode)
+        val screenParam = intent.getStringExtra(EXTRA_SCREEN)
+            ?.let { "&screen=" + android.net.Uri.encode(it) }.orEmpty()
         webView.loadDataWithBaseURL(
-            "file:///android_asset/coaching.html?domain=$encodedDomain&app=$appParam&label=$encodedLabel&browserPackage=$encodedBrowserPackage&mode=$encodedMode",
+            "file:///android_asset/coaching.html?domain=$encodedDomain&app=$appParam&label=$encodedLabel&browserPackage=$encodedBrowserPackage&mode=$encodedMode$screenParam",
             modifiedHtml,
             "text/html",
             "UTF-8",

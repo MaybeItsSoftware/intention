@@ -456,6 +456,75 @@
       font-family: inherit;
     }
     .int-solid-btn:disabled { opacity: 0.6; cursor: default; }
+    /* The gate's new controls -- the same rules as content.css's, unprefixed. */
+    .int-outline-btn {
+      border: 1px solid var(--border-input);
+      background: transparent;
+      color: var(--ink);
+      font-size: 16px;
+      min-height: 44px;
+      padding: 10px 20px;
+      border-radius: var(--radius-control);
+      cursor: pointer;
+      font-family: inherit;
+    }
+    .int-outline-btn:hover { background: var(--hover); }
+    .int-outline-btn:disabled { opacity: 0.6; cursor: default; }
+    .int-choice-row { display: flex; flex-wrap: wrap; gap: 10px; width: 100%; }
+    .int-choice-row > button { flex: 1 1 200px; }
+    .int-same-again {
+      display: flex;
+      flex-direction: column;
+      align-items: flex-start;
+      gap: 2px;
+      width: 100%;
+      padding: 10px 14px;
+      border: 1px solid var(--border-input);
+      border-radius: var(--radius-control);
+      background: var(--raised);
+      color: var(--ink);
+      font: inherit;
+      font-size: 15px;
+      text-align: left;
+      cursor: pointer;
+    }
+    .int-same-again:hover { background: var(--hover); }
+    .int-same-again-label, .int-checkin-label {
+      font-family: 'Geist Mono', ui-monospace, 'SFMono-Regular', Menlo, monospace;
+      font-size: 10px;
+      font-weight: 700;
+      letter-spacing: 0.15em;
+      text-transform: uppercase;
+      color: var(--text-muted);
+    }
+    .int-same-again-reason { overflow-wrap: anywhere; }
+    .int-visit-cost { color: var(--ink); }
+    .int-checkin { display: flex; flex-direction: column; gap: 14px; width: 100%; }
+    .int-checkin-reason {
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+      margin: 0;
+      padding: 2px 0 2px 14px;
+      border-left: 2px solid var(--border-input);
+      font-size: 17px;
+      overflow-wrap: anywhere;
+    }
+    .int-checkin-question { margin: 6px 0 0; font-size: 20px; }
+    .int-consent {
+      display: flex; flex-direction: column; gap: 10px;
+      padding: 14px 16px; margin-bottom: 16px;
+      border: 1px solid var(--border); border-radius: 8px; background: var(--raised);
+    }
+    .int-consent-text { margin: 0; font-size: 15px; }
+    @keyframes int-rise {
+      from { opacity: 0; transform: translateY(14px); }
+      to { opacity: 1; transform: translateY(0); }
+    }
+    .int-column { animation: int-rise 240ms ease-out both; }
+    @media (prefers-reduced-motion: reduce) {
+      .int-column { animation-duration: 0.01ms; }
+    }
 
     /* Usage history under the gate's actions -- the third copy of the
        overlay's rules (content.css and OVERLAY_CSS), unprefixed here. A

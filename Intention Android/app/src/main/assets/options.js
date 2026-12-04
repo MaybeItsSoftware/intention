@@ -115,7 +115,8 @@ const BOOT_STORAGE_KEYS = [
   'setupComplete', 'setupCompletedAt', 'blockedDomains', 'domainLimits', 'blockedApps',
   'appLimits', 'appLabels', 'serviceReasons', 'pendingChanges', 'userContext',
   'contextProjects', 'contextReasons', 'coachInstructions', 'coachPersonality', 'provider', 'model',
-  'apiKey', 'entitlement', 'leaveDelayMinutes', 'reasonFreeMinutes', 'promptNewApps'
+  'apiKey', 'entitlement', 'leaveDelayMinutes', 'reasonFreeMinutes', 'promptNewApps',
+  'coachReadsScreen'
 ];
 
 // The first read of the config, with a way round a background that is slow or
@@ -899,6 +900,7 @@ function renderCoachPersonalityCard(currentPersonality) {
     document.getElementById('apps-card').hidden = false;
     renderApps(state.blockedApps || [], state.appLimits || {}, state.appLabels || {}, state.serviceReasons || {});
     wireAndroidNewAppPrompt(state);
+    wireCoachReadsScreen(state);
   } else if (HAS_IOS_APP_BLOCKING) {
     wireIOSAppsCard();
   }
@@ -1998,6 +2000,23 @@ function removeApp(pkg, label) {
       const state = await getConfig();
       renderApps(state.blockedApps || [], state.appLimits || {}, state.appLabels || {}, state.serviceReasons || {});
     }
+  });
+}
+
+// Android only: the accessibility service is what reads the screen, so the
+// browser builds (whose page reading is part of what an extension does) have
+// no switch to show.
+function wireCoachReadsScreen(state) {
+  const card = document.getElementById('screen-read-card');
+  const btn = document.getElementById('coach-reads-screen-btn');
+  if (!card || !btn) return;
+  card.hidden = false;
+  let enabled = state.coachReadsScreen === true;
+  btn.setAttribute('aria-checked', String(enabled));
+  bindOnce('coach-reads-screen-btn', 'click', async () => {
+    enabled = !enabled;
+    btn.setAttribute('aria-checked', String(enabled));
+    await sendBg({ action: 'saveSettings', config: { coachReadsScreen: enabled } });
   });
 }
 

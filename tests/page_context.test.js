@@ -325,3 +325,38 @@ describe('page_context.js', () => {
     }, 10000);
   });
 });
+
+describe('sites without a reader of their own', () => {
+  const ctx = loadSource('page_context.js');
+  const kind = (url) => ctx.extractPageContextFromUrl(url);
+  it.each([
+    ['https://www.facebook.com/reel/123', 'Facebook Reel'],
+    ['https://www.linkedin.com/feed/', 'LinkedIn Feed'],
+    ['https://www.netflix.com/watch/8001', 'Netflix Video'],
+    ['https://www.threads.net/@zuck/post/abc', 'Threads Post'],
+    ['https://bsky.app/profile/alice.bsky.social/post/3k', 'Bluesky Post'],
+    ['https://news.ycombinator.com/item?id=1', 'Hacker News Thread'],
+    ['https://www.pinterest.com/pin/42/', 'Pinterest Pin'],
+    ['https://example.substack.com/p/some-essay', 'Article'],
+  ])('%s reads as %s', (url, type) => {
+    expect(kind(url).contentType).toBe(type);
+  });
+  it('names whose post it is where the address says', () => {
+    expect(kind('https://bsky.app/profile/alice.bsky.social/post/3k').author).toBe('alice.bsky.social');
+    expect(kind('https://www.threads.net/@zuck/post/abc').author).toBe('zuck');
+  });
+  it('leaves an unknown site a plain web page', () => {
+    expect(kind('https://example.org/').contentType).toBe('Web Page');
+  });
+});
+
+describe('X is recognised by its own hosts only', () => {
+  const ctx = loadSource('page_context.js');
+  it('does not read netflix.com as X', () => {
+    expect(ctx.extractPageContextFromUrl('https://www.netflix.com/browse').contentType).not.toMatch(/Twitter/);
+  });
+  it('still reads x.com and twitter.com', () => {
+    expect(ctx.extractPageContextFromUrl('https://x.com/jack/status/20').contentType).toMatch(/Tweet/);
+    expect(ctx.extractPageContextFromUrl('https://mobile.twitter.com/jack/status/20').contentType).toMatch(/Tweet/);
+  });
+});

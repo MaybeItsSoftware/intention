@@ -723,7 +723,15 @@ class IntentionAccessibilityService : AccessibilityService() {
             return
         }
         val expiresAt = sessionExpiresAt(matchedDomain)
-        if (expiresAt != null) {
+        if (expiresAt != null && PassScope.covers(liveScope(matchedDomain), urlText) == false &&
+            !isDismissed(packageName, matchedDomain)) {
+            // A pinned pass (one account, one video) and the address bar now
+            // shows somewhere else on the site: that is outside what the pass
+            // was for. Only a clear "elsewhere" counts — a host-only bar
+            // cannot be judged and leaves the pass alone (PassScope).
+            Log.d(TAG, "Left the page the pass on $matchedDomain was pinned to. Launching Coach!")
+            launchCoachingOverlay(matchedDomain, isApp = false, label = matchedDomain, browserPackage = packageName)
+        } else if (expiresAt != null) {
             // Keep an expiry re-check armed while the user stays on the site,
             // since no further host change will trigger a check.
             scheduleExpiryRecheck(expiresAt)
@@ -900,12 +908,26 @@ class IntentionAccessibilityService : AccessibilityService() {
         }
 
         val urlBarIds = BROWSER_URL_BAR_IDS[packageName] ?: return
-        val urlText = findBrowserUrlText(root ?: return, packageName, urlBarIds) ?: return
-        if (isBlankPage(urlText)) {
-            onBrowserLeftBlockedSite(packageName)
+        val urlText = root?.let { findBrowserUrlText(it, packageName, urlBarIds) }
+        val host = if (urlText != null) {
+            if (isBlankPage(urlText)) {
+                onBrowserLeftBlockedSite(packageName)
+                return
+            }
+            extractHost(urlText) ?: return
+        } else if (root?.packageName?.toString() == packageName) {
+            // The browser is in front but its address bar cannot be read —
+            // Chrome slides it away while the page scrolls down, and keeps it
+            // away for as long as the user keeps scrolling. This is the one
+            // moment the pass runs out, so waiting for the bar to come back
+            // would let them scroll on until they happen to scroll up. Fall
+            // back to the host it last showed, as foregroundTarget does to
+            // keep the pass charging: the page cannot have changed host
+            // without the bar reappearing on the way.
+            lastSeenHost[packageName] ?: return
+        } else {
             return
         }
-        val host = extractHost(urlText) ?: return
         lastSeenHost[packageName] = host
         hostRecheck.remove(packageName)
         val matchedDomain = findBlockedDomain(host)
@@ -1065,6 +1087,30 @@ class IntentionAccessibilityService : AccessibilityService() {
 
     // Returns the latest future expiration time of any active session for
     // this app/domain, or null if there is no unexpired session.
+    // The scope of the newest unbanked pass for this site, or null for a
+    // whole-site pass (or none).
+    private fun liveScope(key: String): org.json.JSONObject? {
+        return try {
+            val json = SharedState.activeSessions(this)
+            var best: org.json.JSONObject? = null
+            var bestStart = -1L
+            val keys = json.keys()
+            while (keys.hasNext()) {
+                val session = json.optJSONObject(keys.next()) ?: continue
+                if (!session.isNull("endedAt")) continue
+                if (!LinkedServices.sameService(session.optString("domain"), key)) continue
+                val start = session.optLong("startTime", 0L)
+                if (start > bestStart) {
+                    bestStart = start
+                    best = session.optJSONObject("scope")
+                }
+            }
+            best
+        } catch (e: Exception) {
+            null
+        }
+    }
+
     private fun sessionExpiresAt(key: String): Long? {
         val latest = latestSessionExpiry(key) ?: return null
         return latest.takeIf { System.currentTimeMillis() < it }
@@ -1272,8 +1318,13 @@ class IntentionAccessibilityService : AccessibilityService() {
         mode: String = MODE_GATE,
         partNotice: String? = null
     ) {
+        // What is on screen, read now — the last moment it is still the app or
+        // page rather than the coach. See ScreenReader for what it skips, and
+        // background.js for the setting that decides whether it is used.
+        val screen = captureScreen(key, isApp, browserPackage)
         val intent = Intent(this, CoachingActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
+            if (screen != null) putExtra(CoachingActivity.EXTRA_SCREEN, screen)
             putExtra("domain", key)
             putExtra("isApp", isApp)
             putExtra("appLabel", label)
@@ -1282,6 +1333,25 @@ class IntentionAccessibilityService : AccessibilityService() {
             putExtra(CoachingActivity.EXTRA_PART_NOTICE, partNotice)
         }
         startActivity(intent)
+    }
+
+    private fun captureScreen(key: String, isApp: Boolean, browserPackage: String?): String? {
+        return try {
+            val root = rootInActiveWindow ?: return null
+            val pkg = root.packageName?.toString() ?: return null
+            val snapshot = if (isApp) {
+                if (pkg != key) return null
+                ScreenReader.readApp(root, pkg)
+            } else {
+                if (browserPackage == null || pkg != browserPackage) return null
+                val urlIds = BROWSER_URL_BAR_IDS[pkg] ?: return null
+                ScreenReader.readBrowser(root, findBrowserUrlText(root, pkg, urlIds))
+            }
+            if (snapshot.isEmpty()) null else snapshot.toJson()
+        } catch (e: Exception) {
+            Log.w(TAG, "Could not read the screen for the coach", e)
+            null
+        }
     }
 
     private fun getAppLabel(packageName: String): String {

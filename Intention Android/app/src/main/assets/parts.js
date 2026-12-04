@@ -808,7 +808,7 @@ function partEditIsLoosening(before, after) {
 // A generic shape every service's handles fit inside. Each service narrows it
 // again at match time; a stored handle that fits here but not there simply
 // never matches.
-const ACCOUNT_HANDLE_RE = /^[a-z0-9_.-]{1,30}$/;
+const ACCOUNT_HANDLE_RE = /^[a-z0-9_.-]{1,100}$/;
 
 // Same cap, same reasoning, as PART_LIST_MAX.
 const ACCOUNT_LIST_MAX = 20;
@@ -864,6 +864,19 @@ const ACCOUNT_SERVICES = [
     account(segments) {
       const first = segments[0] || '';
       return first.charAt(0) === '@' ? first.slice(1) : null;
+    }
+  },
+  {
+    // Profiles live at /in/<vanity>; a post's address carries its author
+    // before the first underscore (/posts/<vanity>_<slug>-activity-…).
+    key: 'linkedin',
+    hosts: ['linkedin.com'],
+    handleRe: /^[a-z0-9][a-z0-9-]{2,99}$/,
+    routes: null,
+    account(segments) {
+      if (segments[0] === 'in') return segments[1] || null;
+      if (segments[0] === 'posts' && segments[1]) return segments[1].split('_')[0] || null;
+      return null;
     }
   },
   {
@@ -1752,6 +1765,56 @@ function passStartedInFuture(session, now = Date.now()) {
   return latest > 0 && latest > now + PASS_CLOCK_SKEW_MS;
 }
 
+// The account a URL's address names as its author, lowercased, or null. Only
+// what the path says: a page whose author has to be looked up (a bare YouTube
+// watch link) has none here, so an account pass does not cover it.
+function accountOfUrl(urlStr) {
+  try {
+    const parsed = new URL(urlStr);
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return null;
+    const service = accountServiceForHost(parsed.hostname);
+    if (!service) return null;
+    const handle = service.account(parsed.pathname.toLowerCase().split('/').filter(Boolean));
+    return accountHandleUsable(service, handle) ? handle : null;
+  } catch (e) {
+    return null;
+  }
+}
+
+// The profile address of `handle` on the blocked site `domain`, as written by
+// Intention and never by the model. null for a site with no accounts or a
+// handle that is not a real one there (or is a route like "explore").
+const ACCOUNT_PROFILE_URLS = {
+  instagram: (h) => `https://www.instagram.com/${h}/`,
+  x: (h) => `https://x.com/${h}`,
+  tiktok: (h) => `https://www.tiktok.com/@${h}`,
+  youtube: (h) => `https://www.youtube.com/@${h}`,
+  linkedin: (h) => `https://www.linkedin.com/in/${h}/`
+};
+
+// A pass pinned to one account: its profile and the pages under it, which is
+// what "I just need to check what @x posted" means. The coach names the
+// handle; this decides whether it is one, and where it lives.
+function accountScopeFor(domain, rawHandle) {
+  try {
+    const service = accountServiceForHost(domain);
+    if (!service || !ACCOUNT_PROFILE_URLS[service.key]) return null;
+    const handle = String(rawHandle || '').trim().replace(/^@/, '').toLowerCase();
+    if (!accountHandleUsable(service, handle)) return null;
+    return {
+      kind: 'account',
+      key: `acct:${service.key}:${handle}`,
+      service: service.key,
+      handle,
+      url: ACCOUNT_PROFILE_URLS[service.key](handle),
+      label: `@${handle}`,
+      verb: 'On'
+    };
+  } catch (e) {
+    return null;
+  }
+}
+
 // Does a granted pass still apply to this URL?
 //
 // THE FIRST LINE IS THE ENTIRE BACKWARD-COMPATIBILITY STORY. A session with no
@@ -1768,6 +1831,12 @@ function passStartedInFuture(session, now = Date.now()) {
 function sessionCoversUrl(session, urlStr) {
   try {
     if (!session || !session.scope || !session.scope.key) return true;
+    // An account pass (the coach's open_page): every page whose author the
+    // address names as that handle, and nothing else on the site.
+    if (session.scope.kind === 'account') {
+      return !!session.scope.handle && accountOfUrl(urlStr) === session.scope.handle &&
+        accountServiceForHost(new URL(urlStr).hostname)?.key === session.scope.service;
+    }
     const key = pageScopeKeyFor(urlStr);
     if (!key) return false;
     return key === session.scope.key;
@@ -1881,6 +1950,22 @@ function dnrUrlFilterFor(urlStr) {
 // they don't keep pulling attention from the allowed page.
 
 const PART_HIDE_SELECTORS = {
+  // LinkedIn's top bar: Home is the feed.
+  'linkedin:feed': [
+    'a[href="https://www.linkedin.com/feed/"]',
+    'a[href="/feed/"]',
+    'a[href^="https://www.linkedin.com/feed/?"]'
+  ],
+  'linkedin:jobs': [
+    'a[href="https://www.linkedin.com/jobs/"]',
+    'a[href^="https://www.linkedin.com/jobs/?"]',
+    'a[href="/jobs/"]'
+  ],
+  'linkedin:messaging': [
+    'a[href="https://www.linkedin.com/messaging/"]',
+    'a[href^="https://www.linkedin.com/messaging/?"]',
+    'a[href="/messaging/"]'
+  ],
   'instagram:reels': [
     'a[href="/reels/"]',
     'a[href^="/reels/"]',

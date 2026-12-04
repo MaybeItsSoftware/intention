@@ -159,6 +159,75 @@ function classifyTikTok(path) {
   return out;
 }
 
+// The sites without a reader of their own above: what kind of page it is, and
+// whose, from the address alone. Shared by the DOM and URL extractors, so the
+// coach hears "a Bluesky post by @x" rather than "Web Page" either way; the
+// title still comes from og:title (DOM) or nowhere (URL).
+// X by its real hosts only. A bare includes('x.com') matched netflix.com (and
+// any other host ending in "x.com"), so Netflix pages reached the coach as
+// "Twitter / X Profile".
+function isXHost(host) {
+  const h = String(host || '').toLowerCase();
+  return h === 'x.com' || h.endsWith('.x.com') || h === 'twitter.com' || h.endsWith('.twitter.com');
+}
+
+function classifyOtherSite(host, path) {
+  const seg = path.split('/').filter(Boolean);
+  const on = (d) => host === d || host.endsWith('.' + d);
+  if (on('facebook.com') || on('fb.com')) {
+    if (/^\/(reel|reels)\b/i.test(path)) return { contentType: 'Facebook Reel' };
+    if (/^\/watch\b/i.test(path)) return { contentType: 'Facebook Video' };
+    if (/^\/marketplace\b/i.test(path)) return { contentType: 'Facebook Marketplace' };
+    if (/^\/groups\//i.test(path)) return { contentType: 'Facebook Group' };
+    if (/^\/stories\b/i.test(path)) return { contentType: 'Facebook Story' };
+    if (/\/(posts|videos|photos)\//i.test(path)) return { contentType: 'Facebook Post', author: seg[0] || '' };
+    return { contentType: seg.length ? 'Facebook Profile or Page' : 'Facebook Feed', author: seg[0] && !/\.php$/.test(seg[0]) ? seg[0] : '' };
+  }
+  if (on('linkedin.com')) {
+    if (/^\/feed\/?$/i.test(path)) return { contentType: 'LinkedIn Feed' };
+    if (/^\/(posts|feed\/update)\//i.test(path)) return { contentType: 'LinkedIn Post' };
+    if (/^\/in\//i.test(path)) return { contentType: 'LinkedIn Profile', author: seg[1] || '' };
+    if (/^\/jobs\b/i.test(path)) return { contentType: 'LinkedIn Jobs' };
+    if (/^\/messaging\b/i.test(path)) return { contentType: 'LinkedIn Messages' };
+    return { contentType: 'LinkedIn Page' };
+  }
+  if (on('netflix.com')) {
+    if (/^\/watch\//i.test(path)) return { contentType: 'Netflix Video' };
+    if (/^\/title\//i.test(path)) return { contentType: 'Netflix Title Page' };
+    return { contentType: 'Netflix Browse' };
+  }
+  if (on('threads.net') || on('threads.com')) {
+    if (/\/post\//i.test(path)) return { contentType: 'Threads Post', author: (seg[0] || '').replace(/^@/, '') };
+    if (seg[0] && seg[0].startsWith('@')) return { contentType: 'Threads Profile', author: seg[0].slice(1) };
+    return { contentType: 'Threads Feed' };
+  }
+  if (on('bsky.app')) {
+    if (seg[0] === 'profile' && seg[2] === 'post') return { contentType: 'Bluesky Post', author: seg[1] || '' };
+    if (seg[0] === 'profile') return { contentType: 'Bluesky Profile', author: seg[1] || '' };
+    return { contentType: 'Bluesky Feed' };
+  }
+  if (on('news.ycombinator.com')) {
+    return { contentType: /^\/item\b/i.test(path) ? 'Hacker News Thread' : 'Hacker News Front Page' };
+  }
+  if (on('pinterest.com') || /(^|\.)pinterest\.[a-z.]+$/.test(host)) {
+    return { contentType: /^\/pin\//i.test(path) ? 'Pinterest Pin' : 'Pinterest Feed' };
+  }
+  if (on('tumblr.com')) {
+    if (/\/post\//i.test(path) || seg.length >= 2) return { contentType: 'Tumblr Post' };
+    return { contentType: 'Tumblr Dashboard' };
+  }
+  if (on('medium.com') || on('substack.com')) {
+    return { contentType: seg.length ? 'Article' : 'Reading Feed', author: (seg[0] || '').replace(/^@/, '') };
+  }
+  if (on('twitch.tv')) return null;
+  if (on('primevideo.com') || on('disneyplus.com') || on('hulu.com') || on('max.com') || on('tv.apple.com')) {
+    return { contentType: /\/(watch|video|play)\b/i.test(path) ? 'Streaming Video' : 'Streaming Browse' };
+  }
+  if (on('discord.com')) return { contentType: 'Discord' };
+  if (on('9gag.com') || on('imgur.com')) return { contentType: seg.length ? 'Meme Post' : 'Meme Feed' };
+  return null;
+}
+
 function extractPageContextFromDOM(doc, win) {
   const documentObj = doc || (typeof document !== 'undefined' ? document : null);
   const windowObj = win || (typeof window !== 'undefined' ? window : null);
@@ -226,7 +295,7 @@ function extractPageContextFromDOM(doc, win) {
     if (userMatch) author = `u/${userMatch[1]}`;
   }
   // 3. Twitter / X
-  else if (host.includes('twitter.com') || host.includes('x.com')) {
+  else if (isXHost(host)) {
     if (url.includes('/status/')) contentType = 'Tweet / X Post';
     else contentType = 'Twitter / X Profile';
 
@@ -273,6 +342,12 @@ function extractPageContextFromDOM(doc, win) {
   // 8. Generic
   else {
     threadTitle = ogTitle || rawTitle;
+    let classified = null;
+    try { classified = classifyOtherSite(host.toLowerCase(), new URL(url).pathname); } catch (e) {}
+    if (classified) {
+      contentType = classified.contentType;
+      if (classified.author) author = classified.author;
+    }
   }
 
   let searchQuery = '';
@@ -352,7 +427,7 @@ function extractPageContextFromUrl(urlStr) {
     }
   }
   // Twitter / X
-  else if (host.includes('twitter.com') || host.includes('x.com')) {
+  else if (isXHost(host)) {
     const statusMatch = path.match(/\/([a-zA-Z0-9_]+)\/status\/(\d+)/i);
     const profileMatch = path.match(/\/([a-zA-Z0-9_]+)\/?$/i);
 
@@ -399,6 +474,11 @@ function extractPageContextFromUrl(urlStr) {
     const lastSeg = segments[segments.length - 1];
     if (lastSeg && lastSeg.includes('-')) {
       threadTitle = cleanSlug(lastSeg);
+    }
+    const classified = classifyOtherSite(host, path);
+    if (classified) {
+      contentType = classified.contentType;
+      if (classified.author) author = classified.author;
     }
   }
 

@@ -56,6 +56,14 @@ object SessionOverlay {
     private const val COLOR_BORDER = "#34313f"
     private const val COLOR_TEXT = "#f5f4f7"
     private const val COLOR_MUTED = "#b6b3bf"
+    // The last minute of a pass: the house amber, as border and text on the
+    // same surface rather than a solid block.
+    private const val COLOR_WARNING = "#ffbf00"
+
+    private const val PREFS = "intention_session_overlay"
+    private const val KEY_X = "x"
+    private const val KEY_Y = "y"
+    private const val KEY_COLLAPSED = "collapsed"
 
     private const val TICK_MS = 1_000L
     private const val FINISH_GRACE_MS = 15_000L
@@ -88,6 +96,16 @@ object SessionOverlay {
     private var view: View? = null
     private var layoutParams: WindowManager.LayoutParams? = null
     private var timeLabel: TextView? = null
+    private var detailViews: List<View> = emptyList()
+    private var extendRow: LinearLayout? = null
+    private var warnLabel: TextView? = null
+    private var badgeBackground: GradientDrawable? = null
+    // Folded down to the clock alone, so it can sit in a corner of a feed
+    // without covering it. Remembered across passes, like its position.
+    private var collapsed = false
+    // The pass (by start time and length) the last-minute warning was given
+    // for, so it is given once — and again after a top-up moves the end.
+    private var warnedFor: String? = null
     // The session currently on screen (window or notification), so a tick can
     // re-render without re-reading storage, and a re-sync can tell "same pass,
     // just move the clock on" from "different pass, rebuild".
@@ -249,10 +267,11 @@ object SessionOverlay {
             PixelFormat.TRANSLUCENT
         ).apply {
             gravity = Gravity.TOP or Gravity.END
-            x = dp(context, 12f)
+            val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            x = prefs.getInt(KEY_X, dp(context, 12f))
             // Overlay windows are placed against the raw display, so an
             // untouched y would tuck the badge under the status bar.
-            y = statusBarHeight(context) + dp(context, 8f)
+            y = prefs.getInt(KEY_Y, statusBarHeight(context) + dp(context, 8f))
         }
 
         try {
@@ -299,24 +318,37 @@ object SessionOverlay {
         windowManager = null
         layoutParams = null
         timeLabel = null
+        detailViews = emptyList()
+        extendRow = null
+        warnLabel = null
+        badgeBackground = null
     }
 
     private fun buildBadge(context: Context, session: LiveSession): View {
+        collapsed = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            .getBoolean(KEY_COLLAPSED, false)
+        val details = mutableListOf<View>()
+        val surface = GradientDrawable().apply {
+            shape = GradientDrawable.RECTANGLE
+            setColor(Color.parseColor(COLOR_SURFACE))
+            cornerRadius = dp(context, 6f).toFloat()
+            setStroke(dp(context, 1f).coerceAtLeast(1), Color.parseColor(COLOR_BORDER))
+        }
+        badgeBackground = surface
+        val root = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            // Flat and bordered: a hairline does the separating, so the badge
+            // keeps its edge over a white app and a black one alike. No
+            // elevation — shadows are not part of the language.
+            background = surface
+            elevation = 0f
+        }
         val row = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             setPadding(dp(context, 12f), dp(context, 4f), dp(context, 4f), dp(context, 4f))
-            // Flat and bordered: a hairline does the separating, so the badge
-            // keeps its edge over a white app and a black one alike. No
-            // elevation — shadows are not part of the language.
-            background = GradientDrawable().apply {
-                shape = GradientDrawable.RECTANGLE
-                setColor(Color.parseColor(COLOR_SURFACE))
-                cornerRadius = dp(context, 6f).toFloat()
-                setStroke(dp(context, 1f).coerceAtLeast(1), Color.parseColor(COLOR_BORDER))
-            }
-            elevation = 0f
         }
+        root.addView(row)
 
         // The loud part. Monospace so the digits don't jitter as they tick —
         // the job Geist Mono does for tickers on the web side, where we have a
@@ -348,7 +380,17 @@ object SessionOverlay {
                 LinearLayout.LayoutParams.WRAP_CONTENT,
                 1f
             ))
+            details.add(purpose)
         }
+
+        // More time, from their own allowance. Opens the row of choices under
+        // the badge; the background decides what (if anything) is on offer.
+        val more = microButton(context, "+ TIME") { toggleExtendRow(context) }
+        row.addView(more, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.WRAP_CONTENT,
+            LinearLayout.LayoutParams.WRAP_CONTENT
+        ).apply { leftMargin = dp(context, 8f) })
+        details.add(more)
 
         // Micro-label styling (10sp, bold, uppercase, wide tracking) sized to a
         // 44dp touch target. The target is grown on the control itself rather
@@ -383,12 +425,198 @@ object SessionOverlay {
             LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.WRAP_CONTENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT
-            ).apply { leftMargin = dp(context, 10f) }
+            ).apply { leftMargin = dp(context, 6f) }
         )
+        details.add(finish)
+
+        val warn = TextView(context).apply {
+            setTextColor(Color.parseColor(COLOR_WARNING))
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+            setPadding(dp(context, 12f), 0, dp(context, 12f), dp(context, 8f))
+            visibility = View.GONE
+        }
+        root.addView(warn)
+
+        val extend = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(context, 12f), dp(context, 4f), dp(context, 8f), dp(context, 8f))
+            visibility = View.GONE
+        }
+        root.addView(extend)
 
         attachDragHandler(context, row)
         timeLabel = time
-        return row
+        detailViews = details
+        warnLabel = warn
+        extendRow = extend
+        applyCollapsed()
+        return root
+    }
+
+    private fun microButton(context: Context, label: String, onClick: () -> Unit): TextView =
+        TextView(context).apply {
+            text = label
+            setSingleLine(true)
+            setTextColor(Color.parseColor(COLOR_TEXT))
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 10f)
+            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+            letterSpacing = 0.15f
+            gravity = Gravity.CENTER
+            minHeight = dp(context, 44f)
+            minWidth = dp(context, 44f)
+            setPadding(dp(context, 10f), 0, dp(context, 10f), 0)
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.RECTANGLE
+                setColor(Color.parseColor(COLOR_SUBTLE))
+                cornerRadius = dp(context, 6f).toFloat()
+                setStroke(dp(context, 1f).coerceAtLeast(1), Color.parseColor(COLOR_BORDER))
+            }
+            isClickable = true
+            setOnClickListener { onClick() }
+        }
+
+    private fun applyCollapsed() {
+        for (v in detailViews) v.visibility = if (collapsed) View.GONE else View.VISIBLE
+        if (collapsed) extendRow?.visibility = View.GONE
+        showing?.let { render(it) }
+    }
+
+    private fun toggleCollapsed(context: Context) {
+        collapsed = !collapsed
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+            .putBoolean(KEY_COLLAPSED, collapsed).apply()
+        applyCollapsed()
+    }
+
+    // ---- More time ----
+
+    private fun toggleExtendRow(context: Context) {
+        val row = extendRow ?: return
+        if (row.visibility == View.VISIBLE) {
+            row.visibility = View.GONE
+            return
+        }
+        row.visibility = View.VISIBLE
+        loadExtension(context)
+    }
+
+    private fun loadExtension(context: Context) {
+        val session = showing ?: return
+        val row = extendRow ?: return
+        row.removeAllViews()
+        row.addView(noteView(context, "Checking what's left…"))
+        BackgroundJsHelper.init(context)
+        val message = JSONObject().put("action", "getExtension").put("domain", session.domain).toString()
+        BackgroundJsHelper.sendMessage(message) { response ->
+            onMain { paintExtension(context, parse(response)) }
+        }
+    }
+
+    private fun parse(response: String?): JSONObject =
+        try { JSONObject(response ?: "{}") } catch (e: Exception) { JSONObject() }
+
+    private fun paintExtension(context: Context, offer: JSONObject) {
+        val row = extendRow ?: return
+        row.removeAllViews()
+        if (!offer.optBoolean("available")) {
+            row.addView(noteView(context, when (offer.optString("why")) {
+                "coach pass" -> "The coach gave this time, so more means asking the coach."
+                "allowance spent" -> "Nothing left of today's intention to add."
+                else -> "No more time to add to this pass."
+            }))
+            return
+        }
+        val max = offer.optInt("maxMinutes", 0)
+        val opens = offer.optString("mode") == "opens"
+        val steps = if (opens) listOf(max) else listOf(2, 5, 10).filter { it <= max }
+            .let { if (max in 1..9 && max !in it) it + max else it }
+        val chips = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL }
+        for (m in steps) {
+            chips.addView(microButton(context, "+$m MIN") { extend(context, m) },
+                LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                ).apply { rightMargin = dp(context, 6f) })
+        }
+        row.addView(chips)
+        row.addView(noteView(context, if (opens) {
+            "Uses one of your opens (${offer.optInt("opensLeft")} left)."
+        } else {
+            "From today's intention: ${offer.optInt("minutesLeft")} min left."
+        }))
+    }
+
+    private fun extend(context: Context, minutes: Int) {
+        val session = showing ?: return
+        val message = JSONObject()
+            .put("action", "extendSession")
+            .put("domain", session.domain)
+            .put("minutes", minutes)
+            .toString()
+        BackgroundJsHelper.sendMessage(message) { response ->
+            val resp = parse(response)
+            onMain {
+                val extended = resp.optJSONObject("extendedSession")
+                if (extended == null) {
+                    paintExtension(context, resp.optJSONObject("extension") ?: JSONObject())
+                    return@onMain
+                }
+                val current = showing ?: return@onMain
+                showing = current.copy(intervalMinutes = extended.optLong("intervalMinutes", current.intervalMinutes))
+                extendRow?.visibility = View.GONE
+                setWarning(false)
+                showing?.let { render(it) }
+                // The accessibility service's own expiry re-check was armed
+                // for the old end; this moves it.
+                IntentionAccessibilityService.instance?.recheckForeground()
+            }
+        }
+    }
+
+    private fun noteView(context: Context, text: String): TextView = TextView(context).apply {
+        this.text = text
+        setTextColor(Color.parseColor(COLOR_MUTED))
+        setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+        setPadding(0, dp(context, 4f), 0, 0)
+    }
+
+    // ---- The last minute ----
+
+    private fun setWarning(on: Boolean) {
+        val context = view?.context ?: return
+        badgeBackground?.setStroke(
+            dp(context, 1f).coerceAtLeast(1),
+            Color.parseColor(if (on) COLOR_WARNING else COLOR_BORDER)
+        )
+        timeLabel?.setTextColor(Color.parseColor(if (on) COLOR_WARNING else COLOR_TEXT))
+        warnLabel?.visibility = if (on && !collapsed) View.VISIBLE else View.GONE
+    }
+
+    private fun maybeWarn(session: LiveSession, now: Long) {
+        val remaining = session.expiresAt - now
+        val warnAt = if (session.intervalMinutes <= 2) 30_000L else 60_000L
+        val key = "${session.startTime}:${session.intervalMinutes}"
+        if (remaining > warnAt || remaining <= 0L) return
+        if (warnedFor == key) return
+        warnedFor = key
+        val context = view?.context ?: appContext ?: return
+        warnLabel?.text = if (remaining > 45_000L) "About a minute left. Time to wrap up." else "Nearly time. Time to wrap up."
+        setWarning(true)
+        // One short buzz: notice that does not need eyes on the badge. Never a
+        // pattern, never repeated.
+        try {
+            val vibrator = if (android.os.Build.VERSION.SDK_INT >= 31) {
+                (context.getSystemService(Context.VIBRATOR_MANAGER_SERVICE) as android.os.VibratorManager).defaultVibrator
+            } else {
+                @Suppress("DEPRECATION")
+                context.getSystemService(Context.VIBRATOR_SERVICE) as android.os.Vibrator
+            }
+            vibrator.vibrate(android.os.VibrationEffect.createOneShot(60L, android.os.VibrationEffect.DEFAULT_AMPLITUDE))
+        } catch (e: Exception) {
+            Log.w(TAG, "Could not vibrate for the last-minute warning", e)
+        }
+        // And the choices, so finishing up or topping up is one tap away.
+        if (!collapsed && extendRow?.visibility != View.VISIBLE) toggleExtendRow(context)
     }
 
     // Let them move it out of the way — anything fixed will eventually sit on
@@ -399,6 +627,8 @@ object SessionOverlay {
         var startY = 0
         var touchX = 0f
         var touchY = 0f
+        val slop = android.view.ViewConfiguration.get(context).scaledTouchSlop
+        var moved = false
         row.setOnTouchListener { _, event ->
             val params = layoutParams ?: return@setOnTouchListener false
             when (event.action) {
@@ -407,18 +637,35 @@ object SessionOverlay {
                     startY = params.y
                     touchX = event.rawX
                     touchY = event.rawY
+                    moved = false
+                    true
+                }
+                MotionEvent.ACTION_UP -> {
+                    val target = view
+                    if (!moved) {
+                        // A tap, not a drag: fold to the clock alone, or open
+                        // back out.
+                        toggleCollapsed(context)
+                    } else if (target != null) {
+                        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+                            .putInt(KEY_X, params.x).putInt(KEY_Y, params.y).apply()
+                    }
                     true
                 }
                 MotionEvent.ACTION_MOVE -> {
+                    if (!moved && kotlin.math.abs(event.rawX - touchX) < slop &&
+                        kotlin.math.abs(event.rawY - touchY) < slop) return@setOnTouchListener true
+                    moved = true
+                    val target = view ?: return@setOnTouchListener true
                     val metrics = context.resources.displayMetrics
                     // Gravity is TOP|END, so x grows towards the left edge and
                     // a rightward drag has to decrease it.
                     params.x = (startX - (event.rawX - touchX).roundToInt())
-                        .coerceIn(0, (metrics.widthPixels - row.width).coerceAtLeast(0))
+                        .coerceIn(0, (metrics.widthPixels - target.width).coerceAtLeast(0))
                     params.y = (startY + (event.rawY - touchY).roundToInt())
-                        .coerceIn(0, (metrics.heightPixels - row.height).coerceAtLeast(0))
+                        .coerceIn(0, (metrics.heightPixels - target.height).coerceAtLeast(0))
                     try {
-                        windowManager?.updateViewLayout(row, params)
+                        windowManager?.updateViewLayout(target, params)
                     } catch (e: Exception) {
                         Log.w(TAG, "Could not move the pass overlay", e)
                     }
@@ -451,7 +698,16 @@ object SessionOverlay {
     }
 
     private fun render(session: LiveSession) {
-        timeLabel?.text = elapsedText(session, System.currentTimeMillis())
+        val now = System.currentTimeMillis()
+        // Folded, the badge shows what is left rather than what is spent: at
+        // a glance from the corner of a feed, that is the number that matters.
+        timeLabel?.text = if (collapsed) remainingText(session, now) else elapsedText(session, now)
+        if (view != null) maybeWarn(session, now)
+    }
+
+    private fun remainingText(session: LiveSession, now: Long): String {
+        val left = ((session.expiresAt - now) / 1000L).coerceAtLeast(0L)
+        return if (left >= 60L) "${(left + 59L) / 60L}m" else "${left}s"
     }
 
     // Character for character the desktop badge's clock: elapsed, then the

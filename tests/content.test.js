@@ -439,7 +439,7 @@ describe('when the background never answers', () => {
         }
       });
       await vi.advanceTimersByTimeAsync(10000);
-      const take = dom.created.find(el => el.className === 'int-solid-btn');
+      const take = dom.created.find(el => el.className === 'int-outline-btn');
       const reason = dom.created.find(el => (el.className || '').includes('int-visit-reason'));
       expect(take.disabled).toBe(true);
       press(take);
@@ -462,7 +462,7 @@ describe('when the background never answers', () => {
         }
       });
       await vi.advanceTimersByTimeAsync(10000);
-      const take = dom.created.find(el => el.className === 'int-solid-btn');
+      const take = dom.created.find(el => el.className === 'int-outline-btn');
       const field = dom.created.find(el => el.className === 'int-step-input');
       const note = dom.created.find(el => el.className === 'int-visit-note');
       const reasonLabel = dom.created.find(el => el.className === 'int-visit-label');
@@ -507,7 +507,7 @@ describe('when the background never answers', () => {
       });
       await vi.advanceTimersByTimeAsync(10000);
       expect(dom.created.some(el => el.className === 'int-visit-stepper')).toBe(false);
-      expect(dom.created.find(el => el.className === 'int-solid-btn').textContent).toBe('Open for 1 minute');
+      expect(dom.created.find(el => el.className === 'int-outline-btn').textContent).toBe('Open for 1 minute');
       vi.useRealTimers();
     });
 
@@ -522,7 +522,7 @@ describe('when the background never answers', () => {
         }
       });
       await vi.advanceTimersByTimeAsync(10000);
-      const take = dom.created.find(el => el.className === 'int-solid-btn');
+      const take = dom.created.find(el => el.className === 'int-outline-btn');
       const [less, more] = dom.created.filter(el => el.className === 'int-step-btn');
       for (let i = 0; i < 10; i++) if (!more.disabled) more._on.click[0]();
       expect(dom.created.find(el => el.className === 'int-step-input').value).toBe('7');
@@ -549,7 +549,7 @@ describe('when the background never answers', () => {
       }
     });
     await vi.advanceTimersByTimeAsync(10000);
-    const take = dom.created.find(el => el.className === 'int-solid-btn');
+    const take = dom.created.find(el => el.className === 'int-outline-btn');
     const value = dom.created.find(el => el.className === 'int-step-input');
     const reasonLabel = dom.created.find(el => el.className === 'int-visit-label');
     const [less, more] = dom.created.filter(el => el.className === 'int-step-btn');
@@ -599,7 +599,7 @@ describe('when the background never answers', () => {
       }
     });
     await vi.advanceTimersByTimeAsync(10000);
-    const take = dom.created.find(el => el.className === 'int-solid-btn');
+    const take = dom.created.find(el => el.className === 'int-outline-btn');
     const field = dom.created.find(el => el.className === 'int-step-input');
     const note = dom.created.find(el => el.className === 'int-visit-note');
     const type = text => { field.value = text; field._on.input[0](); };

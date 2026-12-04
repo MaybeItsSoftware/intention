@@ -32,6 +32,27 @@ const browserPackage = urlParams.get('browserPackage') || '';
 // ports have no content script, so the platform relaunches this page with
 // mode=checkin when a granted session runs out.
 const mode = urlParams.get('mode') === 'checkin' ? 'checkin' : 'gate';
+// What Android's accessibility service read off the app or page this gate is
+// covering (ScreenReader.kt), as JSON. Sent along with each coach message;
+// the background uses it only if the user has allowed it (coachReadsScreen).
+const screenContext = (() => {
+  try {
+    const raw = urlParams.get('screen');
+    const parsed = raw ? JSON.parse(raw) : null;
+    return parsed && typeof parsed === 'object' ? parsed : null;
+  } catch (e) {
+    return null;
+  }
+})();
+const screenTitle = screenContext && typeof screenContext.title === 'string'
+  ? screenContext.title.slice(0, 200) : '';
+// The check-in asks whether the pass worked before offering more; these hold
+// the answer and the reason the pass was opened for, which it quotes.
+let checkinAnswered = false;
+let lastPassReason = '';
+let screenConsent = 'off';
+// The pinned pass they wandered off, if that is why this gate is up.
+let driftedScope = null;
 // On iOS the coach grants a pass across all shielded apps (the Screen Time
 // selection is opaque), so there is no per-app label — use a generic name.
 const displayName = isApp ? (appLabel || 'a blocked app') : domain;
@@ -255,6 +276,8 @@ async function init() {
   try {
     const resp = await sendChatMessage({ action: 'getBlockInfo', domain, isApp });
     intention = resp?.intention || null;
+    if (resp?.lastPass?.reason) lastPassReason = resp.lastPass.reason;
+    if (resp?.screenConsent) screenConsent = resp.screenConsent;
   } catch (e) {
     intention = null;
   }
@@ -294,7 +317,12 @@ async function passThroughIfGranted() {
   // which is a worse answer than the coach they were expecting. Also covers
   // the case where the address they were heading for was never recorded: with
   // nowhere to check the scope against, the gate is the safe answer.
-  if (!covers) return false;
+  if (!covers) {
+    // Android: the pass is pinned (one account, one video) and they wandered
+    // off it. Offer the way back alongside the gate.
+    if (session.scope && session.scope.url && window.intentionApps && browserPackage) driftedScope = session.scope;
+    return false;
+  }
 
   const marker = `intention:passed:${domain}:${session.startTime}`;
   try {
@@ -309,6 +337,19 @@ async function passThroughIfGranted() {
   return true;
 }
 
+// "Yes, done" at a check-in: the pass is over and they say it did its job.
+function finishOnTime() {
+  postTabMessage({ action: 'endSession', domain, reason: 'fulfilled' });
+  showWalkAwayMoment(() => {
+    postTabMessage({ action: 'closeCurrentTab' });
+    if (isApp && !window.intentionApps) {
+      window.location.href = 'options.html';
+      return;
+    }
+    window.close();
+  }, domainStats, ON_TIME_LINE);
+}
+
 async function renderCoachUI() {
   conversation.wireComposer();
   inputEl.focus();
@@ -316,12 +357,55 @@ async function renderCoachUI() {
   // Bail if this tab is the duplicate — window.close() is already on its way.
   if (await dupCheckPromise) return;
 
+  // The first time there is something on screen to read, ask before the coach
+  // reads it — the answer is kept (Settings has the switch), so this is asked
+  // once per install, never per visit.
+  if (screenContext && screenConsent === 'unasked') {
+    await askScreenConsent();
+  }
+
   // Every visit opens on an empty chat and the coach speaks first. The day's
   // earlier conversation is still in the transcript the background sends the
   // model (keyed per target and day, see transcriptKeyFor), so the coach
   // remembers it; it just isn't replayed on screen, where a reopened gate
   // read as one conversation that never reset.
   conversation.attemptOpen();
+}
+
+function askScreenConsent() {
+  return new Promise((resolve) => {
+    const wrap = document.createElement('div');
+    wrap.className = 'int-consent';
+    const label = document.createElement('p');
+    label.className = 'int-checkin-label';
+    label.textContent = 'Before you talk';
+    const text = document.createElement('p');
+    text.className = 'int-consent-text';
+    text.textContent = 'Let the coach see what was on screen? It reads the title and visible text of ' +
+      (isApp ? (appLabel || 'the app') : domain) +
+      ' as this opened (a video name, a post), never what you type, and sends it with your messages. You can change this in Settings.';
+    const row = document.createElement('div');
+    row.className = 'int-choice-row';
+    const answer = (on) => {
+      screenConsent = on ? 'on' : 'off';
+      postTabMessage({ action: 'saveSettings', config: { coachReadsScreen: on } });
+      wrap.remove();
+      resolve();
+    };
+    const yes = document.createElement('button');
+    yes.type = 'button';
+    yes.className = 'int-solid-btn';
+    yes.textContent = 'Yes, let it see';
+    yes.addEventListener('click', () => answer(true));
+    const no = document.createElement('button');
+    no.type = 'button';
+    no.className = 'int-outline-btn';
+    no.textContent = 'No';
+    no.addEventListener('click', () => answer(false));
+    row.append(yes, no);
+    wrap.append(label, text, row);
+    messagesEl.parentNode.insertBefore(wrap, messagesEl);
+  });
 }
 
 // The gate, before any conversation. Three states, decided by the intention:
@@ -375,6 +459,33 @@ function renderIntentionUI(intention) {
     return el;
   };
 
+  if (driftedScope && mode !== 'checkin') {
+    const back = button(`Back to ${driftedScope.label || 'your page'}`, 'int-solid-btn', () => {
+      window.intentionApps.openUrlInBrowser(browserPackage, driftedScope.url);
+    });
+    back.title = 'Your pass is still running there.';
+    const note = document.createElement('p');
+    note.className = 'int-visit-note';
+    note.textContent = `Your pass is for ${driftedScope.label || 'one page'} only. Anything else on ${domain} needs its own time.`;
+    actionsEl.appendChild(note);
+  }
+
+  // Check-in: ask whether it worked before offering anything. The bottom bar's
+  // "I'm done" stays as it was; this is the question in the page's own voice.
+  if (mode === 'checkin' && !checkinAnswered) {
+    countEl.textContent = '';
+    ledeEl.textContent = '';
+    renderCheckinQuestion(actionsEl, {
+      reason: lastPassReason,
+      onDone: finishOnTime,
+      onMore: () => {
+        checkinAnswered = true;
+        renderIntentionUI(intention);
+      },
+    });
+    return;
+  }
+
   const longerAvailable = !!(intention.longerAllowance && intention.longerAllowance.available);
   if (left > 0 || longerAvailable) {
     countEl.textContent = left <= 0 && longerAvailable
@@ -393,13 +504,15 @@ function renderIntentionUI(intention) {
       take.disabled = !state.valid;
       take.textContent = intentionTakeLabel(intention, mode, state.minutes);
     });
-    take = button(intentionTakeLabel(intention, mode, form.read().minutes), 'int-solid-btn', async () => {
+    // The bottom bar's Leave is the weighted button on this page; taking the
+    // time is the quieter one, as it is on the browser gate.
+    take = button(intentionTakeLabel(intention, mode, form.read().minutes), 'int-outline-btn', async () => {
       const visit = form.read();
       if (!visit.valid) return;
       take.disabled = true;
       let resp;
       try {
-        resp = await sendTabMessage({ action: 'intentionGrant', domain, isApp, appLabel: isApp ? appLabel : undefined, reason: visit.reason, minutes: visit.minutes, useLongerAllowance: !!visit.useLongerAllowance });
+        resp = await sendTabMessage({ action: 'intentionGrant', domain, isApp, appLabel: isApp ? appLabel : undefined, reason: visit.reason, minutes: visit.minutes, useLongerAllowance: !!visit.useLongerAllowance, startedOn: screenTitle || undefined });
       } catch (e) {
         resp = null;
       }
@@ -498,6 +611,7 @@ const conversation = createGateConversation({
     domain,
     isApp,
     appLabel: isApp ? appLabel : undefined,
+    ...(screenContext ? { screenContext } : {}),
     // Absent rather than empty when opening the conversation: the background
     // reads the missing key as "no user turn yet" and records its own marker
     // turn instead.
@@ -527,8 +641,14 @@ function followGrantedSession(grantedSession, delayMs = 600) {
       });
     } else if (!isApp && window.intentionApps && browserPackage) {
       // Android website: bring the real browser (which still holds the
-      // blocked tab) back to the foreground and close this overlay.
-      window.intentionApps.launchApp(browserPackage);
+      // blocked tab) back to the foreground and close this overlay — on the
+      // page the coach pinned the pass to, when it did (open_page).
+      const pinned = grantedSession?.scope?.url || '';
+      if (pinned && window.intentionApps.openUrlInBrowser) {
+        window.intentionApps.openUrlInBrowser(browserPackage, pinned);
+      } else {
+        window.intentionApps.launchApp(browserPackage);
+      }
     } else {
       // Chrome/Firefox/Safari: coaching.html IS the blocked tab, so redirect it
       // — back to whatever was asked for, if the background still knows it.

@@ -323,6 +323,35 @@ class WebAppInterface(
         }
     }
 
+    // The coach's open_page: send the browser that holds the blocked tab to
+    // the page the pass was pinned to. The address comes from background.js
+    // (resolveOpenPage), never the model; it is still checked to be a web
+    // address before any intent is built from it. A browser that will not
+    // take it is simply brought back, as launchApp would.
+    @JavascriptInterface
+    fun openUrlInBrowser(packageName: String, url: String) {
+        val uri = try { android.net.Uri.parse(url) } catch (e: Exception) { null }
+        if (uri == null || (uri.scheme != "https" && uri.scheme != "http")) {
+            launchApp(packageName)
+            return
+        }
+        Handler(Looper.getMainLooper()).post {
+            val intent = Intent(Intent.ACTION_VIEW, uri).apply {
+                `package` = packageName
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            try {
+                context.startActivity(intent)
+            } catch (e: Exception) {
+                context.packageManager.getLaunchIntentForPackage(packageName)?.let {
+                    it.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    context.startActivity(it)
+                }
+            }
+            if (context is CoachingActivity) context.finish()
+        }
+    }
+
     // Usage Access is a special-access permission (no runtime dialog) — the
     // user grants it via Settings, mirrored to shared/options.js the same way
     // as the Accessibility gate in MainActivity.
