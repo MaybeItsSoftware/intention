@@ -2412,7 +2412,8 @@ function renderIntentionGateUI({ mode, domain }) {
           const visit = form.read();
           if (!visit.valid) return;
           take.disabled = true;
-          chrome.runtime.sendMessage({ action: "intentionGrant", domain, isApp: false, reason: visit.reason, minutes: visit.minutes, useLongerAllowance: !!visit.useLongerAllowance }, (resp) => {
+          const seen = capturePageContext() || {};
+          chrome.runtime.sendMessage({ action: "intentionGrant", domain, isApp: false, reason: visit.reason, minutes: visit.minutes, useLongerAllowance: !!visit.useLongerAllowance, startedOn: seen.videoTitle || seen.threadTitle || seen.title || undefined }, (resp) => {
             if (chrome.runtime.lastError) {
               take.disabled = !form.read().valid;
               addMessage(messagesEl, "assistant", "Couldn't open a pass. Please try again.");

@@ -1575,7 +1575,8 @@ async function handleMessage(message, sender) {
         changeType: message.changeType,
         currentValue: message.currentValue,
         newValue: message.newValue,
-        pageContext: message.pageContext
+        pageContext: message.pageContext,
+        screenContext: message.screenContext
       });
     case 'clearChatHistory': {
       // A caller-supplied key is honoured only for the fixed namespaces the
@@ -1658,6 +1659,7 @@ async function handleMessage(message, sender) {
       return intentionGrant({ tabId, domain: message.domain, isApp: message.isApp,
         reason: message.reason, minutes: message.minutes,
         useLongerAllowance: !!message.useLongerAllowance,
+        startedOn: message.startedOn,
         androidForegroundTime: senderTrust(sender) === 'native' && sender.nativePlatform === 'android' });
     }
     case 'getExtension':
@@ -1742,7 +1744,11 @@ async function handleMessage(message, sender) {
       const lastPass = held && held.domain === message.domain
         ? { reason: held.source === 'coach' ? '' : String(held.reason || '').slice(0, 500), source: held.source || null }
         : null;
-      return lastPass ? { intention, lastPass } : { intention };
+      // Whether the coach may read the screen: 'unasked' lets the Android
+      // coach page ask once, before the first conversation that would use it.
+      const { coachReadsScreen } = await getStorage(['coachReadsScreen']);
+      const screenConsent = coachReadsScreen === true ? 'on' : coachReadsScreen === false ? 'off' : 'unasked';
+      return lastPass ? { intention, lastPass, screenConsent } : { intention, screenConsent };
     }
     // The redirect that opens the gate carries only the domain, so the deep
     // link the user actually clicked is lost by the time they've talked their
@@ -2310,7 +2316,7 @@ function sanitizeServiceReasons(raw) {
 
 async function getFullConfig() {
   await applyDuePendingChanges();
-  const keys = ['provider', 'apiKey', 'model', 'userContext', 'contextProjects', 'contextReasons', 'coachInstructions', 'coachPersonality', 'blockedDomains', 'domainLimits', 'blockedApps', 'appLimits', 'appLabels', 'serviceReasons', 'setupComplete', 'entitlement', 'backendUrl', 'leaveDelayMinutes', 'reasonFreeMinutes', 'setupCompletedAt', 'pendingChanges', 'screenTimeClearPending', 'promptNewApps'];
+  const keys = ['provider', 'apiKey', 'model', 'userContext', 'contextProjects', 'contextReasons', 'coachInstructions', 'coachPersonality', 'blockedDomains', 'domainLimits', 'blockedApps', 'appLimits', 'appLabels', 'serviceReasons', 'setupComplete', 'entitlement', 'backendUrl', 'leaveDelayMinutes', 'reasonFreeMinutes', 'setupCompletedAt', 'pendingChanges', 'screenTimeClearPending', 'promptNewApps', 'coachReadsScreen'];
   const stored = await getStorage(keys);
   const access = await resolveAIRoute();
   return {
@@ -2343,6 +2349,7 @@ async function getFullConfig() {
     setupCompletedAt: Number(stored.setupCompletedAt) || 0,
     screenTimeClearPending: stored.screenTimeClearPending === true,
     promptNewApps: stored.promptNewApps !== false,
+    coachReadsScreen: stored.coachReadsScreen === true,
     providers: PROVIDERS
   };
 }
@@ -2803,6 +2810,9 @@ async function saveSettings(partial) {
   if (partial && 'coachPersonality' in partial) {
     partial = { ...partial, coachPersonality: normalizeCoachPersonality(partial.coachPersonality) };
   }
+  if (partial && 'coachReadsScreen' in partial) {
+    partial = { ...partial, coachReadsScreen: partial.coachReadsScreen === true };
+  }
   if (partial && 'promptNewApps' in partial) {
     partial = { ...partial, promptNewApps: partial.promptNewApps !== false };
   }
@@ -3027,7 +3037,52 @@ function describePartContext(entry, url) {
   }
 }
 
-async function handleChat({ tabId, mode, domain, isApp, appLabel, userMessage, changeType, currentValue, newValue, pageContext, androidForegroundTime }) {
+// The screen the Android coach was opened over, as ScreenReader sent it, or
+// null. Read only with the user's say-so: `coachReadsScreen` is off until they
+// turn it on (the coach page asks once, and Settings has the switch). It is
+// screen text going to a model, so every field is clamped the way page
+// context is, and the whole thing is bounded.
+async function screenContextFor(raw) {
+  if (!raw) return null;
+  const { coachReadsScreen } = await getStorage(['coachReadsScreen']);
+  if (coachReadsScreen !== true) return null;
+  let parsed = raw;
+  if (typeof raw === 'string') {
+    try { parsed = JSON.parse(raw); } catch { return null; }
+  }
+  if (!parsed || typeof parsed !== 'object' || typeof clampField !== 'function') return null;
+  const title = clampField(parsed.title, 200);
+  const url = clampField(parsed.url, 500);
+  const lines = (Array.isArray(parsed.lines) ? parsed.lines : [])
+    .slice(0, 12).map(l => clampField(l, 200)).filter(Boolean);
+  if (!title && !url && !lines.length) return null;
+  return { title, url, lines };
+}
+
+// A site seen through a browser's address bar and page title (Android Chrome
+// and friends), as the page context the extension would have recorded. The
+// address bar often shows only the host; when it carries a path, the URL
+// readers in page_context.js get their go first.
+function pageContextFromScreen(screen, domain) {
+  const raw = screen.url || '';
+  let fromUrl = null;
+  if (raw && raw.includes('/') && typeof extractPageContextFromUrl === 'function') {
+    fromUrl = extractPageContextFromUrl(/^https?:\/\//i.test(raw) ? raw : `https://${raw}`);
+  }
+  const ctx = { ...(fromUrl || {}), url: (fromUrl && fromUrl.url) || `https://${domain}/` };
+  if (screen.title && !ctx.title && !ctx.videoTitle && !ctx.threadTitle) ctx.title = screen.title;
+  if (screen.lines && screen.lines.length && !ctx.snippet) ctx.snippet = screen.lines.slice(0, 4).join(' \u00b7 ');
+  return typeof clampPageContext === 'function' ? clampPageContext(ctx) : ctx;
+}
+
+// The one line naming what is on screen, for the session record and drift.
+function onScreenTitle(pageCtx, appCtx) {
+  const fromApp = appCtx && appCtx.screen && appCtx.screen.title;
+  const fromPage = pageCtx && (pageCtx.videoTitle || pageCtx.threadTitle || pageCtx.title);
+  return String(fromApp || fromPage || '').slice(0, 200);
+}
+
+async function handleChat({ tabId, mode, domain, isApp, appLabel, userMessage, changeType, currentValue, newValue, pageContext, screenContext, androidForegroundTime }) {
   const { userContext, contextProjects, contextReasons, coachInstructions, coachPersonality, coachObservations = [], serviceReasons = {} } = await getStorage(['userContext', 'contextProjects', 'contextReasons', 'coachInstructions', 'coachPersonality', 'coachObservations', 'serviceReasons']);
   // What the user said this particular service is for, written during setup
   // when they were nowhere near it. One lookup covers both gates: `domain` is
@@ -3055,6 +3110,10 @@ async function handleChat({ tabId, mode, domain, isApp, appLabel, userMessage, c
   // telling the coach about the wrong site is worse than telling it nothing,
   // because it will confidently quote it back to the user. getIntendedUrl
   // makes the same check before it hands a URL out.
+  // What the Android accessibility service read off the screen (ScreenReader),
+  // used only when the user has said the coach may — see screenContextFor.
+  const screen = await screenContextFor(screenContext);
+  if (screen && !isAppTarget && !pageCtx) pageCtx = pageContextFromScreen(screen, domain);
   if (pageCtx && !isAppTarget && !pageContextMatchesDomain(pageCtx, domain)) pageCtx = null;
   if (pageCtx && typeof enrichPageContext === 'function') {
     try {
@@ -3096,6 +3155,7 @@ async function handleChat({ tabId, mode, domain, isApp, appLabel, userMessage, c
     const label = appLabel || appLabels[domain];
     displayName = label ? `the ${label} app` : 'a blocked app';
     appCtx = { appId: domain, appLabel: label || '' };
+    if (screen) appCtx.screen = screen;
   }
 
   const sessionKey = sessionKeyFor(tabId, domain);
@@ -3176,6 +3236,9 @@ async function handleChat({ tabId, mode, domain, isApp, appLabel, userMessage, c
       coachInstructions,
       coachPersonality,
       originalReason: session.reason,
+      // What they started on and what is in front of them now, for drift.
+      startedOn: session.startedOn || '',
+      nowOn: onScreenTitle(pageCtx, appCtx),
       // What the pass that just ran out was pinned to, if anything. Read off
       // the ended session rather than recomputed, because by check-in time the
       // tab may be somewhere else entirely.
@@ -3419,7 +3482,7 @@ async function handleChat({ tabId, mode, domain, isApp, appLabel, userMessage, c
         // skips it silently disables both the daily cap checked above and the
         // escalating skepticism the check-in prompt is built on.
         grantedSession = await grantSession({ sessionKey, tabId, domain, isApp, minutes, reason,
-          scope, negotiated: true, androidForegroundTime });
+          scope, negotiated: true, startedOn: onScreenTitle(pageCtx, appCtx), androidForegroundTime });
       } else if (tc.name === 'note_observation' && (mode === 'gate' || mode === 'checkin')) {
         // The coach's cross-day memory. Capped, deduplicated, and readable in
         // settings — a bounded notepad, not a dossier. Thirty, not ten: with
@@ -3926,7 +3989,7 @@ async function applySettingChange({ domain, changeType, newValue }) {
 // recordGrant still accepts a { quickCheck } option and tracking.js still
 // keeps that tally — see the note there. Nothing passes it any more: every
 // grant is a normal grant now, so every grant counts against the daily cap.
-async function grantSession({ sessionKey, tabId, domain, isApp, minutes, reason, scope, negotiated, source, wallExpiresAt, androidForegroundTime }) {
+async function grantSession({ sessionKey, tabId, domain, isApp, minutes, reason, scope, negotiated, source, startedOn, wallExpiresAt, androidForegroundTime }) {
   const grantOptions = {};
   if (scope) grantOptions.scope = 'page';
   if (negotiated) grantOptions.negotiated = true;
@@ -3943,6 +4006,12 @@ async function grantSession({ sessionKey, tabId, domain, isApp, minutes, reason,
   }
 
   const session = { domain, reason, intervalMinutes: minutes, startTime: Date.now() };
+  // What was on screen when the pass began (a video title, a post), so the
+  // check-in can tell "finished what they came for" from "drifted to
+  // something else". Page- or screen-derived, so clamped like any page field.
+  const startedOnClean = typeof startedOn === 'string' && typeof clampField === 'function'
+    ? clampField(startedOn, 200) : '';
+  if (startedOnClean) session.startedOn = startedOnClean;
   // Where the time came from: 'intention' (one of the day's own opens or
   // minutes), 'longer' (the periodic longer allowance) or 'coach' (negotiated
   // past the intention). Additive — the native readers ignore it, and a session
@@ -3978,18 +4047,18 @@ async function grantSession({ sessionKey, tabId, domain, isApp, minutes, reason,
 // it goes through grantSession — so it counts toward the day the same way.
 const intentionGrantLocks = new Map();
 
-async function intentionGrant({ tabId, domain, isApp, reason, minutes, useLongerAllowance, androidForegroundTime }) {
+async function intentionGrant({ tabId, domain, isApp, reason, minutes, useLongerAllowance, startedOn, androidForegroundTime }) {
   // Serialize grants for a target. Two tabs can ask while both getIntention
   // reads are in flight; only the second may see the first one's reservation.
   const prior = intentionGrantLocks.get(domain) || Promise.resolve();
   const work = prior.catch(() => {}).then(() => intentionGrantUnlocked({ tabId, domain, isApp,
-    reason, minutes, useLongerAllowance, androidForegroundTime }));
+    reason, minutes, useLongerAllowance, startedOn, androidForegroundTime }));
   intentionGrantLocks.set(domain, work);
   try { return await work; }
   finally { if (intentionGrantLocks.get(domain) === work) intentionGrantLocks.delete(domain); }
 }
 
-async function intentionGrantUnlocked({ tabId, domain, isApp, reason, minutes, useLongerAllowance, androidForegroundTime }) {
+async function intentionGrantUnlocked({ tabId, domain, isApp, reason, minutes, useLongerAllowance, startedOn, androidForegroundTime }) {
   const sessionKey = sessionKeyFor(tabId, domain);
   if (!sessionKey) return { denied: 'no session target' };
 
@@ -4016,7 +4085,7 @@ async function intentionGrantUnlocked({ tabId, domain, isApp, reason, minutes, u
     });
     const grantedSession = await grantSession({
       sessionKey, tabId, domain, isApp, minutes: requested, reason: why,
-      source: 'longer', androidForegroundTime
+      source: 'longer', startedOn, androidForegroundTime
     });
     if (longer.midpointCheckin && requested > 30 && tabId != null) {
       chrome.alarms.create(`midpoint-${sessionKey}`, {
@@ -4044,7 +4113,7 @@ async function intentionGrantUnlocked({ tabId, domain, isApp, reason, minutes, u
     }
     const grantedSession = await grantSession({
       sessionKey, tabId, domain, isApp, minutes: requested, reason: why,
-      wallExpiresAt: nextDayStart(), androidForegroundTime
+      wallExpiresAt: nextDayStart(), startedOn, androidForegroundTime
     });
     return { grantedSession };
   }
@@ -4058,7 +4127,7 @@ async function intentionGrantUnlocked({ tabId, domain, isApp, reason, minutes, u
 
   const grantedSession = await grantSession({
     sessionKey, tabId, domain, isApp, minutes: length, reason: why,
-    androidForegroundTime
+    startedOn, androidForegroundTime
   });
   return { grantedSession };
 }

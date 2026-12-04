@@ -1927,3 +1927,18 @@ describe('coach personalities in system prompts', () => {
     }
   });
 });
+
+describe('renderDriftLine', () => {
+  it('says nothing unless both ends are known', () => {
+    expect(P.renderDriftLine('', 'x')).toBe('');
+    expect(P.renderDriftLine('x', '')).toBe('');
+  });
+  it('names the same thing as staying on task', () => {
+    expect(P.renderDriftLine('Bike chain fix', 'bike chain fix')).toContain('stayed on what they opened');
+  });
+  it('sets the two side by side when they differ', () => {
+    const line = P.renderDriftLine('Bike chain fix', '10 epic fails');
+    expect(line).toContain('"Bike chain fix"');
+    expect(line).toContain('"10 epic fails"');
+  });
+});

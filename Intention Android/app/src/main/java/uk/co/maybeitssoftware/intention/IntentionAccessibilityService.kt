@@ -1286,8 +1286,13 @@ class IntentionAccessibilityService : AccessibilityService() {
         mode: String = MODE_GATE,
         partNotice: String? = null
     ) {
+        // What is on screen, read now — the last moment it is still the app or
+        // page rather than the coach. See ScreenReader for what it skips, and
+        // background.js for the setting that decides whether it is used.
+        val screen = captureScreen(key, isApp, browserPackage)
         val intent = Intent(this, CoachingActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
+            if (screen != null) putExtra(CoachingActivity.EXTRA_SCREEN, screen)
             putExtra("domain", key)
             putExtra("isApp", isApp)
             putExtra("appLabel", label)
@@ -1296,6 +1301,25 @@ class IntentionAccessibilityService : AccessibilityService() {
             putExtra(CoachingActivity.EXTRA_PART_NOTICE, partNotice)
         }
         startActivity(intent)
+    }
+
+    private fun captureScreen(key: String, isApp: Boolean, browserPackage: String?): String? {
+        return try {
+            val root = rootInActiveWindow ?: return null
+            val pkg = root.packageName?.toString() ?: return null
+            val snapshot = if (isApp) {
+                if (pkg != key) return null
+                ScreenReader.readApp(root, pkg)
+            } else {
+                if (browserPackage == null || pkg != browserPackage) return null
+                val urlIds = BROWSER_URL_BAR_IDS[pkg] ?: return null
+                ScreenReader.readBrowser(root, findBrowserUrlText(root, pkg, urlIds))
+            }
+            if (snapshot.isEmpty()) null else snapshot.toJson()
+        } catch (e: Exception) {
+            Log.w(TAG, "Could not read the screen for the coach", e)
+            null
+        }
     }
 
     private fun getAppLabel(packageName: String): String {
