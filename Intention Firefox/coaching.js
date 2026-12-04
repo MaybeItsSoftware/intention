@@ -32,6 +32,10 @@ const browserPackage = urlParams.get('browserPackage') || '';
 // ports have no content script, so the platform relaunches this page with
 // mode=checkin when a granted session runs out.
 const mode = urlParams.get('mode') === 'checkin' ? 'checkin' : 'gate';
+// The check-in asks whether the pass worked before offering more; these hold
+// the answer and the reason the pass was opened for, which it quotes.
+let checkinAnswered = false;
+let lastPassReason = '';
 // On iOS the coach grants a pass across all shielded apps (the Screen Time
 // selection is opaque), so there is no per-app label — use a generic name.
 const displayName = isApp ? (appLabel || 'a blocked app') : domain;
@@ -255,6 +259,7 @@ async function init() {
   try {
     const resp = await sendChatMessage({ action: 'getBlockInfo', domain, isApp });
     intention = resp?.intention || null;
+    if (resp?.lastPass?.reason) lastPassReason = resp.lastPass.reason;
   } catch (e) {
     intention = null;
   }
@@ -307,6 +312,19 @@ async function passThroughIfGranted() {
   // that page is where the hop has to land.
   window.location.href = session.scope?.url || intendedUrl || `https://${domain}`;
   return true;
+}
+
+// "Yes, done" at a check-in: the pass is over and they say it did its job.
+function finishOnTime() {
+  postTabMessage({ action: 'endSession', domain, reason: 'fulfilled' });
+  showWalkAwayMoment(() => {
+    postTabMessage({ action: 'closeCurrentTab' });
+    if (isApp && !window.intentionApps) {
+      window.location.href = 'options.html';
+      return;
+    }
+    window.close();
+  }, domainStats, ON_TIME_LINE);
 }
 
 async function renderCoachUI() {
@@ -375,6 +393,22 @@ function renderIntentionUI(intention) {
     return el;
   };
 
+  // Check-in: ask whether it worked before offering anything. The bottom bar's
+  // "I'm done" stays as it was; this is the question in the page's own voice.
+  if (mode === 'checkin' && !checkinAnswered) {
+    countEl.textContent = '';
+    ledeEl.textContent = '';
+    renderCheckinQuestion(actionsEl, {
+      reason: lastPassReason,
+      onDone: finishOnTime,
+      onMore: () => {
+        checkinAnswered = true;
+        renderIntentionUI(intention);
+      },
+    });
+    return;
+  }
+
   const longerAvailable = !!(intention.longerAllowance && intention.longerAllowance.available);
   if (left > 0 || longerAvailable) {
     countEl.textContent = left <= 0 && longerAvailable
@@ -393,7 +427,9 @@ function renderIntentionUI(intention) {
       take.disabled = !state.valid;
       take.textContent = intentionTakeLabel(intention, mode, state.minutes);
     });
-    take = button(intentionTakeLabel(intention, mode, form.read().minutes), 'int-solid-btn', async () => {
+    // The bottom bar's Leave is the weighted button on this page; taking the
+    // time is the quieter one, as it is on the browser gate.
+    take = button(intentionTakeLabel(intention, mode, form.read().minutes), 'int-outline-btn', async () => {
       const visit = form.read();
       if (!visit.valid) return;
       take.disabled = true;

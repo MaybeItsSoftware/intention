@@ -1660,6 +1660,18 @@ async function handleMessage(message, sender) {
         useLongerAllowance: !!message.useLongerAllowance,
         androidForegroundTime: senderTrust(sender) === 'native' && sender.nativePlatform === 'android' });
     }
+    case 'getExtension':
+    case 'extendSession': {
+      // Same bar as intentionGrant: a page may only top up the pass for the
+      // site it is running on.
+      if (senderTrust(sender) === 'content' &&
+          !hostMatchesDomain(senderPageHost(sender), message.domain)) {
+        return { denied: 'not available', available: false };
+      }
+      return message.action === 'getExtension'
+        ? getExtension({ tabId, domain: message.domain })
+        : extendSession({ tabId, domain: message.domain, minutes: message.minutes });
+    }
     case 'applySettingChange': {
       // Our own UI asking for a loosening without the coach. It is never
       // refused and never applied on the spot: it is queued for tomorrow (see
@@ -1720,8 +1732,18 @@ async function handleMessage(message, sender) {
       if (senderTrust(sender) === 'content') return { error: 'Not allowed from a web page' };
       return completeRemoval();
     }
-    case 'getBlockInfo':
-      return { intention: await getIntention(message.domain) };
+    case 'getBlockInfo': {
+      const intention = await getIntention(message.domain);
+      // The pass this tab (or native target) last held here, live or just
+      // ended: what the check-in quotes back as "You came to…". Only the
+      // user's own words — a coach pass's reason is the coach's summary.
+      const { activeSessions = {} } = await getStorage(['activeSessions']);
+      const held = message.domain ? activeSessions[sessionKeyFor(tabId, message.domain)] : null;
+      const lastPass = held && held.domain === message.domain
+        ? { reason: held.source === 'coach' ? '' : String(held.reason || '').slice(0, 500), source: held.source || null }
+        : null;
+      return lastPass ? { intention, lastPass } : { intention };
+    }
     // The redirect that opens the gate carries only the domain, so the deep
     // link the user actually clicked is lost by the time they've talked their
     // way through it. webNavigation recorded it a moment earlier — hand it
@@ -2202,6 +2224,7 @@ async function getIntention(domain) {
     return {
       ...resolved,
       ...longerExtra,
+      ...lastVisitFor(display.dailyStats, domain, now),
       minutesUsed: Math.min(resolved.dailyMinutes, Math.ceil(banked + liveElapsed)),
       minutesLeft: Math.max(0, Math.floor(resolved.dailyMinutes - banked - liveReserved)),
       visitMinutesMax: Math.max(0, Math.min(
@@ -2228,7 +2251,37 @@ async function getIntention(domain) {
   const byMinutes = minutesEach > 0 ? Math.ceil(Math.round(freeMinutes * 10) / 10 / minutesEach) : 0;
   const byGrants = Math.max(0, stats.grantsToday - (stats.negotiatedToday || 0));
   const opensUsed = Math.min(opens, Math.max(byGrants, byMinutes));
-  return { opens, minutesEach, reasonFreeMinutes, opensUsed, opensLeft: Math.max(0, opens - opensUsed), ...longerExtra };
+  return { opens, minutesEach, reasonFreeMinutes, opensUsed, opensLeft: Math.max(0, opens - opensUsed), ...longerExtra,
+    ...lastVisitFor(display.dailyStats, domain) };
+}
+
+// The most recent visit the user gave a reason for, from their own allowance,
+// in the last week — what the gate offers back as "Same again". Their own
+// words, so a routine visit costs a tap rather than retyping. Never a coach
+// pass: the coach's one-line summary is not something they wrote, and a
+// negotiated pass is exactly the visit that should not become routine.
+const LAST_VISIT_DAYS = 7;
+function lastVisitFor(dailyStats, domain, now = Date.now()) {
+  if (!dailyStats || !domain) return {};
+  let best = null;
+  for (let back = 0; back < LAST_VISIT_DAYS; back++) {
+    const d = new Date(now);
+    d.setDate(d.getDate() - back);
+    const sessions = dailyStats[dateKey(d)]?.[domain]?.sessions;
+    if (!Array.isArray(sessions)) continue;
+    for (const s of sessions) {
+      if (!s || s.negotiated || s.quickCheck) continue;
+      const reason = typeof s.reason === 'string' ? s.reason.trim() : '';
+      if (!reason) continue;
+      const at = Number(s.grantedAt) || 0;
+      if (!best || at > best.at) {
+        const minutes = Math.floor(Number(s.grantedMinutes) - (Number(s.extendedMinutes) || 0));
+        best = { at, reason: reason.slice(0, 500), minutes: minutes > 0 ? minutes : null };
+      }
+    }
+    if (best) break;
+  }
+  return best ? { lastVisit: { reason: best.reason, minutes: best.minutes } } : {};
 }
 
 // The two setup answers, keyed by service (see serviceKeyFor in sites.js).
@@ -3873,7 +3926,7 @@ async function applySettingChange({ domain, changeType, newValue }) {
 // recordGrant still accepts a { quickCheck } option and tracking.js still
 // keeps that tally — see the note there. Nothing passes it any more: every
 // grant is a normal grant now, so every grant counts against the daily cap.
-async function grantSession({ sessionKey, tabId, domain, isApp, minutes, reason, scope, negotiated, wallExpiresAt, androidForegroundTime }) {
+async function grantSession({ sessionKey, tabId, domain, isApp, minutes, reason, scope, negotiated, source, wallExpiresAt, androidForegroundTime }) {
   const grantOptions = {};
   if (scope) grantOptions.scope = 'page';
   if (negotiated) grantOptions.negotiated = true;
@@ -3890,6 +3943,12 @@ async function grantSession({ sessionKey, tabId, domain, isApp, minutes, reason,
   }
 
   const session = { domain, reason, intervalMinutes: minutes, startTime: Date.now() };
+  // Where the time came from: 'intention' (one of the day's own opens or
+  // minutes), 'longer' (the periodic longer allowance) or 'coach' (negotiated
+  // past the intention). Additive — the native readers ignore it, and a session
+  // written before it existed has none, which extensionFor reads as "not
+  // something the user's own allowance can top up".
+  session.source = source || (negotiated ? 'coach' : 'intention');
   if (androidForegroundTime && tabId == null) session.pausedAt = session.startTime;
   if (tabId == null && wallExpiresAt) session.wallExpiresAt = wallExpiresAt;
   // Written ONLY when there is one. Absence is the third state and it is the
@@ -3957,7 +4016,7 @@ async function intentionGrantUnlocked({ tabId, domain, isApp, reason, minutes, u
     });
     const grantedSession = await grantSession({
       sessionKey, tabId, domain, isApp, minutes: requested, reason: why,
-      androidForegroundTime
+      source: 'longer', androidForegroundTime
     });
     if (longer.midpointCheckin && requested > 30 && tabId != null) {
       chrome.alarms.create(`midpoint-${sessionKey}`, {
@@ -4002,6 +4061,91 @@ async function intentionGrantUnlocked({ tabId, domain, isApp, reason, minutes, u
     androidForegroundTime
   });
   return { grantedSession };
+}
+
+// ---------------------------------------------------------------------------
+// Topping up a running pass from the user's own allowance
+// ---------------------------------------------------------------------------
+//
+// Mid-pass, "I need a few more minutes" used to mean letting the pass run out
+// and going back through the gate. Now the time can be added to the pass that
+// is running, out of the same allowance the gate would have spent:
+//
+//   daily minutes   up to what is left of today's budget (the live pass's own
+//                   remaining minutes are already reserved, see getIntention)
+//   opens           one more of the day's opens, up to an open's length
+//
+// Never for a pass the coach negotiated: that time was beyond the intention by
+// definition, and the only way to more of it is the coach again. Never for
+// the longer allowance either, which is a one-off with its own reflection.
+
+// What can be added to this session now, and if nothing, why not.
+function extensionFor(session, intention, now = Date.now()) {
+  if (!session || !activeSession(session)) return { available: false, why: 'no pass' };
+  if (session.source !== 'intention') {
+    return { available: false, why: session.source === 'coach' ? 'coach pass' : 'not extendable' };
+  }
+  const remainingMs = Math.max(0, sessionExpiryTime(session) - now);
+  if (intention.mode === 'dailyTime') {
+    if (!(intention.minutesLeft > 0)) return { available: false, why: 'allowance spent' };
+    const wallRoomMin = session.wallExpiresAt
+      ? Math.floor((Number(session.wallExpiresAt) - now - remainingMs) / 60000)
+      : Infinity;
+    const maxMinutes = Math.max(0, Math.min(intention.minutesLeft, wallRoomMin));
+    if (maxMinutes < 1) return { available: false, why: 'allowance spent' };
+    return { available: true, mode: 'dailyTime', maxMinutes, minutesLeft: intention.minutesLeft };
+  }
+  if (!(intention.opensLeft > 0)) return { available: false, why: 'allowance spent' };
+  return { available: true, mode: 'opens', maxMinutes: intention.minutesEach, opensLeft: intention.opensLeft };
+}
+
+async function getExtension({ tabId, domain }) {
+  const sessionKey = sessionKeyFor(tabId, domain);
+  if (!sessionKey) return { available: false, why: 'no pass' };
+  const { activeSessions = {} } = await getStorage(['activeSessions']);
+  const intention = await getIntention(domain);
+  return extensionFor(activeSessions[sessionKey], intention);
+}
+
+async function extendSession({ tabId, domain, minutes }) {
+  // Shares the grant lock: an extension and a fresh open for the same target
+  // read the same remaining allowance, so they must not interleave.
+  const prior = intentionGrantLocks.get(domain) || Promise.resolve();
+  const work = prior.catch(() => {}).then(() => extendSessionUnlocked({ tabId, domain, minutes }));
+  intentionGrantLocks.set(domain, work);
+  try { return await work; }
+  finally { if (intentionGrantLocks.get(domain) === work) intentionGrantLocks.delete(domain); }
+}
+
+async function extendSessionUnlocked({ tabId, domain, minutes }) {
+  const sessionKey = sessionKeyFor(tabId, domain);
+  if (!sessionKey) return { denied: 'no pass' };
+  const { activeSessions = {} } = await getStorage(['activeSessions']);
+  const session = activeSessions[sessionKey];
+  const intention = await getIntention(domain);
+  const ext = extensionFor(session, intention);
+  if (!ext.available) return { denied: ext.why, extension: ext };
+  const requested = Number(minutes);
+  if (!Number.isInteger(requested) || requested < 1 || requested > ext.maxMinutes) {
+    return { denied: 'invalid duration', extension: ext };
+  }
+  let extended = null;
+  await mutateStorage('activeSessions', (sessions) => {
+    const current = sessions[sessionKey];
+    // The pass read above, still: a re-grant under the same key since then is
+    // a different pass with its own allowance arithmetic.
+    if (!current || current.startTime !== session.startTime) return;
+    current.intervalMinutes = Number(current.intervalMinutes) + requested;
+    current.extendedMinutes = (Number(current.extendedMinutes) || 0) + requested;
+    extended = { ...current };
+  });
+  if (!extended) return { denied: 'no pass' };
+  await recordExtension(domain, requested, { spendsOpen: ext.mode === 'opens', startedAt: session.startTime });
+  // Same alarm name, so this replaces the check-in armed at grant time.
+  if (Number.isFinite(sessionExpiryTime(extended))) {
+    chrome.alarms.create(`checkin-${sessionKey}`, { when: sessionExpiryTime(extended) });
+  }
+  return { extendedSession: extended, added: requested };
 }
 
 // ---------------------------------------------------------------------------

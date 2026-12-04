@@ -381,6 +381,82 @@
 
 #intention-root .int-solid-btn:disabled { opacity: 0.6; cursor: default; }
 
+#intention-root .int-outline-btn {
+  border: 1px solid var(--border-input);
+  background: transparent;
+  color: var(--ink);
+  font-size: 16px;
+  min-height: 44px;
+  padding: 10px 20px;
+  border-radius: var(--radius-control);
+  cursor: pointer;
+  font-family: inherit;
+}
+
+#intention-root .int-outline-btn:hover { background: var(--hover); }
+#intention-root .int-outline-btn:disabled { opacity: 0.6; cursor: default; }
+
+/* Leave and take, side by side, leave first. */
+#intention-root .int-choice-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  width: 100%;
+}
+#intention-root .int-choice-row > button { flex: 1 1 200px; }
+
+/* "Same as last time": their own words, one tap. A bordered row, not a chip. */
+#intention-root .int-same-again {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  width: 100%;
+  padding: 10px 14px;
+  border: 1px solid var(--border-input);
+  border-radius: var(--radius-control);
+  background: var(--raised);
+  color: var(--ink);
+  font: inherit;
+  font-size: 15px;
+  text-align: left;
+  cursor: pointer;
+}
+#intention-root .int-same-again:hover { background: var(--hover); }
+#intention-root .int-same-again-label,
+#intention-root .int-checkin-label {
+  font-family: 'Geist Mono', ui-monospace, 'SFMono-Regular', Menlo, monospace;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.15em;
+  text-transform: uppercase;
+  color: var(--text-muted);
+}
+#intention-root .int-same-again-reason { overflow-wrap: anywhere; }
+
+#intention-root .int-visit-cost { color: var(--ink); }
+
+#intention-root .int-checkin { display: flex; flex-direction: column; gap: 14px; width: 100%; }
+#intention-root .int-checkin-reason {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 0;
+  padding: 2px 0 2px 14px;
+  border-left: 2px solid var(--border-input);
+  font-size: 17px;
+  overflow-wrap: anywhere;
+}
+#intention-root .int-checkin-question { margin: 6px 0 0; font-size: 20px; }
+
+/* The gate arrives rather than appears: a short rise, collapsed to nothing
+   under reduced motion by the rule further down. */
+@keyframes int-rise {
+  from { opacity: 0; transform: translateY(14px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+#intention-root .int-column { animation: int-rise 240ms ease-out both; }
+
 #intention-root .int-note {
   margin: 26px 0 0;
   font-size: 14px;
@@ -661,7 +737,70 @@
 
 #intention-badge-finish:hover { background: var(--ink); }
 
+/* The last minute of a pass: amber, the house "pending / caution" hue, as
+   tinted fill + border + text rather than a solid block. */
+#intention-badge.is-ending {
+  border-color: var(--warning-line);
+  /* A flat tint laid over the raised surface (one colour stop, so no actual
+     gradient): the badge floats over arbitrary pages and a bare translucent
+     fill would let the page show through. */
+  background: linear-gradient(var(--warning-fill), var(--warning-fill)), var(--raised);
+}
+#intention-badge.is-ending #intention-badge-time { color: var(--warning-text); }
+
+#intention-badge-warn {
+  display: block;
+  margin-top: 4px;
+  font-size: 12px;
+  color: var(--warning-text);
+}
+
+#intention-badge-warn[hidden] { display: none; }
+
+#intention-badge-more {
+  all: unset;
+  display: inline-block;
+  white-space: nowrap;
+  margin-left: 6px;
+  padding: 2px 8px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--ink);
+  border: 1px solid var(--border-input);
+  border-radius: 6px;
+  cursor: pointer;
+}
+#intention-badge-more:hover { background: var(--hover); }
+
+#intention-badge-extend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 6px;
+  padding-top: 6px;
+  border-top: 1px solid var(--border);
+}
+#intention-badge-extend[hidden] { display: none; }
+.intention-badge-chip {
+  all: unset;
+  padding: 3px 9px;
+  font-size: 12px;
+  color: var(--ink);
+  border: 1px solid var(--border-input);
+  border-radius: 6px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.intention-badge-chip:hover { background: var(--hover); }
+.intention-badge-chip:disabled { opacity: 0.5; cursor: default; }
+#intention-badge-extend-note {
+  flex-basis: 100%;
+  font-size: 11px;
+  color: var(--text-muted);
+}
+
 @media (prefers-reduced-motion: reduce) {
+  #intention-badge, #intention-badge * { transition-duration: 0.01ms !important; }
   #intention-root *, #intention-root *::before, #intention-root *::after {
     animation-duration: 0.01ms !important;
     transition-duration: 0.01ms !important;

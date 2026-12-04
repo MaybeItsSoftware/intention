@@ -5898,3 +5898,74 @@ describe('entitlement writes from a web page', () => {
     expect(chrome.storage._store.entitlement).toEqual(ACTIVE_ENTITLEMENT);
   });
 });
+
+// Mid-pass top-ups come out of the user's own allowance, never the coach's.
+describe('extendSession', () => {
+  const DAILY = { ...CONFIGURED, blockedDomains: ['instagram.com'],
+    domainLimits: { 'instagram.com': { intentionMode: 'dailyTime', dailyTimeMinutes: 30 } } };
+  const OPENS = { ...CONFIGURED, blockedDomains: ['instagram.com'],
+    domainLimits: { 'instagram.com': { maxGrants: 2, passMinutes: 5 } } };
+
+  async function grant(ctx, minutes) {
+    return ctx.handleMessage({ action: 'intentionGrant', domain: 'instagram.com',
+      reason: 'reply to my sister about Sunday', minutes }, tab(7));
+  }
+
+  it('adds minutes from the remaining daily budget and re-arms the check-in', async () => {
+    const { ctx, chrome } = loadBackground({ seed: DAILY });
+    const { grantedSession } = await grant(ctx, 10);
+    expect(grantedSession.source).toBe('intention');
+    const offer = await ctx.handleMessage({ action: 'getExtension', domain: 'instagram.com' }, tab(7));
+    expect(offer).toMatchObject({ available: true, mode: 'dailyTime', maxMinutes: 20 });
+    const resp = await ctx.handleMessage({ action: 'extendSession', domain: 'instagram.com', minutes: 5 }, tab(7));
+    expect(resp.extendedSession.intervalMinutes).toBe(15);
+    const stored = chrome.storage._store.activeSessions['tab:7:instagram.com'];
+    expect(stored.intervalMinutes).toBe(15);
+    const alarm = chrome.alarms._created.filter(a => a.name === 'checkin-tab:7:instagram.com').pop();
+    expect(alarm.info.when).toBe(stored.startTime + 15 * 60000);
+    const after = await ctx.handleMessage({ action: 'getExtension', domain: 'instagram.com' }, tab(7));
+    expect(after.maxMinutes).toBe(15);
+  });
+
+  it('refuses more than is left', async () => {
+    const { ctx } = loadBackground({ seed: DAILY });
+    await grant(ctx, 25);
+    const resp = await ctx.handleMessage({ action: 'extendSession', domain: 'instagram.com', minutes: 6 }, tab(7));
+    expect(resp.denied).toBe('invalid duration');
+  });
+
+  it('spends one more open in the opens intention', async () => {
+    const { ctx, chrome } = loadBackground({ seed: OPENS });
+    await grant(ctx);
+    const resp = await ctx.handleMessage({ action: 'extendSession', domain: 'instagram.com', minutes: 5 }, tab(7));
+    expect(resp.extendedSession.intervalMinutes).toBe(10);
+    const day = chrome.storage._store.dailyStats[today()]['instagram.com'];
+    expect(day.grants).toBe(2);
+    expect(day.sessions).toHaveLength(1);
+    expect(day.sessions[0]).toMatchObject({ grantedMinutes: 10, extendedMinutes: 5 });
+    const again = await ctx.handleMessage({ action: 'getExtension', domain: 'instagram.com' }, tab(7));
+    expect(again).toMatchObject({ available: false, why: 'allowance spent' });
+  });
+
+  it('never tops up a pass the coach negotiated', async () => {
+    const { ctx } = loadBackground({ seed: { ...DAILY, activeSessions: { 'tab:7:instagram.com': {
+      domain: 'instagram.com', reason: 'x', intervalMinutes: 10, startTime: Date.now(), source: 'coach'
+    } } } });
+    const resp = await ctx.handleMessage({ action: 'extendSession', domain: 'instagram.com', minutes: 2 }, tab(7));
+    expect(resp.denied).toBe('coach pass');
+  });
+
+  it('refuses a page asking about another site', async () => {
+    const { ctx } = loadBackground({ seed: DAILY });
+    await grant(ctx, 10);
+    const resp = await ctx.handleMessage({ action: 'extendSession', domain: 'instagram.com', minutes: 2 }, tab(7, 'evil.com'));
+    expect(resp.denied).toBeTruthy();
+  });
+
+  it('offers the last reason back as the next visit', async () => {
+    const { ctx } = loadBackground({ seed: DAILY });
+    await grant(ctx, 10);
+    const info = await ctx.getIntention('instagram.com');
+    expect(info.lastVisit).toEqual({ reason: 'reply to my sister about Sunday', minutes: 10 });
+  });
+});

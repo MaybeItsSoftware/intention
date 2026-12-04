@@ -110,7 +110,9 @@ const WALK_AWAY_LINES = [
 // `stats` is what the host already fetched at load — the line must render
 // instantly, so it never asks anything at close time. The +1 is the walk-away
 // that just happened, which those stats predate.
-function showWalkAwayMoment(onDone, stats) {
+// `line` overrides the walk-away copy, for the one other ending worth marking
+// the same way: finishing a pass on time (the check-in's "Yes, done").
+function showWalkAwayMoment(onDone, stats, line) {
   const overlay = document.createElement('div');
   overlay.className = 'int-walkaway';
   const weekCount = ((stats && stats.walkedAwayWeek) || 0) + 1;
@@ -118,7 +120,7 @@ function showWalkAwayMoment(onDone, stats) {
     ? coachPersonalityCopy(stats && stats.coachPersonality)
     : null;
   const lines = (copy && copy.walkAwayLines) || WALK_AWAY_LINES;
-  overlay.textContent = weekCount >= 2
+  overlay.textContent = line ? line : weekCount >= 2
     ? (copy && copy.walkAwayStreak ? copy.walkAwayStreak(weekCount) : `That's ${weekCount} times this week you've walked away. That streak is the real work.`)
     : lines[Math.floor(Math.random() * lines.length)];
   // In the overlay host it goes inside the extension's own root, so the
@@ -526,6 +528,38 @@ function createIntentionVisitForm(container, intention, draft, onChange) {
     cooldownNote.textContent = `Longer allowance (${longer.minutes} min): ${longer.reason.toLowerCase()}.`;
     fields.appendChild(cooldownNote);
   }
+  // "Same again": the last visit they gave a reason for, offered back in their
+  // own words. Most visits are routine, and a routine visit should cost a tap,
+  // not retyping the same sentence. Hidden once they start typing something
+  // else, and never on the longer allowance, which asks for a fresh reflection.
+  const last = intention.lastVisit && typeof intention.lastVisit.reason === 'string'
+    ? intention.lastVisit : null;
+  let sameAgain = null;
+  if (last && last.reason.trim() && regularLeft > 0) {
+    sameAgain = document.createElement('button');
+    sameAgain.type = 'button';
+    sameAgain.className = 'int-same-again';
+    const eyebrow = document.createElement('span');
+    eyebrow.className = 'int-same-again-label';
+    eyebrow.textContent = 'Same as last time';
+    const quote = document.createElement('span');
+    quote.className = 'int-same-again-reason';
+    const lastMinutes = Number(last.minutes) > 0 ? Math.min(regularLeft, Math.floor(Number(last.minutes))) : null;
+    quote.textContent = `\u201c${last.reason.trim()}\u201d${lastMinutes ? ` \u00b7 ${lastMinutes} min` : ''}`;
+    sameAgain.appendChild(eyebrow);
+    sameAgain.appendChild(quote);
+    sameAgain.addEventListener('click', () => {
+      useLonger = false;
+      draft.useLongerAllowance = false;
+      if (longerBtn) longerBtn.setAttribute('aria-pressed', 'false');
+      maxMinutes = currentMax();
+      if (lastMinutes) minutes = Math.min(maxMinutes, lastMinutes);
+      reasonInput.value = last.reason.trim();
+      changed();
+    });
+    fields.appendChild(sameAgain);
+  }
+
   // A one-minute open has nothing to choose between.
   if (isDailyTime || maxMinutes > 1 || (longer && longer.available)) {
     // One minute at a time up to five, then fives: the short visits are the
@@ -603,6 +637,13 @@ function createIntentionVisitForm(container, intention, draft, onChange) {
   note.className = 'int-visit-note';
   fields.appendChild(note);
 
+  // What this visit costs, before they commit to it: where it leaves today.
+  // The usage strip under the actions has the history; this is the one
+  // number that belongs next to the button.
+  const cost = document.createElement('p');
+  cost.className = 'int-visit-note int-visit-cost';
+  fields.appendChild(cost);
+
   const reasonLabel = document.createElement('label');
   reasonLabel.className = 'int-visit-label';
   reasonLabel.textContent = 'What is this visit for?';
@@ -662,6 +703,9 @@ function createIntentionVisitForm(container, intention, draft, onChange) {
               ? 'A shorter visit still uses one open.'
               : '';
     note.hidden = !note.textContent;
+    cost.textContent = visitCostLine(intention, state.minutes, useLonger);
+    cost.hidden = !cost.textContent;
+    if (sameAgain) sameAgain.hidden = !!reasonInput.value.trim() && reasonInput.value.trim() !== last.reason.trim();
     return state;
   };
   const changed = () => {
@@ -673,6 +717,70 @@ function createIntentionVisitForm(container, intention, draft, onChange) {
   paint();
   container.appendChild(fields);
   return { read, reasonInput };
+}
+
+// The check-in's first question, asked before anything is offered. A pass
+// running out is not the same moment as being stopped at the door: they kept
+// to what they set, and the useful question is whether it worked, not "more?".
+// "Yes, done" is the ending this tool is for and gets the same weight the
+// gate gives leaving; more time is one honest tap away, never hidden.
+function renderCheckinQuestion(container, { reason, onDone, onMore }) {
+  const wrap = document.createElement('div');
+  wrap.className = 'int-checkin';
+  const said = typeof reason === 'string' ? reason.trim() : '';
+  if (said) {
+    const quote = document.createElement('p');
+    quote.className = 'int-checkin-reason';
+    const label = document.createElement('span');
+    label.className = 'int-checkin-label';
+    label.textContent = 'You came to';
+    const text = document.createElement('span');
+    text.textContent = `\u201c${said}\u201d`;
+    quote.appendChild(label);
+    quote.appendChild(text);
+    wrap.appendChild(quote);
+  }
+  const question = document.createElement('p');
+  question.className = 'int-checkin-question';
+  question.textContent = 'Did you get what you came for?';
+  wrap.appendChild(question);
+  const row = document.createElement('div');
+  row.className = 'int-choice-row';
+  const done = document.createElement('button');
+  done.type = 'button';
+  done.className = 'int-solid-btn';
+  done.textContent = 'Yes, done';
+  done.addEventListener('click', onDone);
+  const more = document.createElement('button');
+  more.type = 'button';
+  more.className = 'int-outline-btn';
+  more.textContent = 'I need a bit more';
+  more.addEventListener('click', () => { wrap.remove(); onMore(); });
+  row.appendChild(done);
+  row.appendChild(more);
+  wrap.appendChild(row);
+  container.appendChild(wrap);
+  return wrap;
+}
+
+const ON_TIME_LINE = 'Finished on time. That is the intention, kept.';
+
+// One line on what the chosen visit does to today's intention.
+function visitCostLine(intention, minutes, useLonger) {
+  if (useLonger || !Number.isInteger(minutes) || minutes < 1) return '';
+  if (intention.mode === 'dailyTime') {
+    const total = Number(intention.dailyMinutes) || 0;
+    const used = Math.max(0, total - (Number(intention.minutesLeft) || 0));
+    if (!total) return '';
+    const after = Math.min(total, used + minutes);
+    const leftAfter = Math.max(0, total - after);
+    return `Brings today to ${after} of ${total} min${leftAfter ? ` \u00b7 ${leftAfter} left after` : ' \u00b7 none left after'}.`;
+  }
+  // An opens intention already says which open this is in the count above the
+  // form; the only thing worth adding is that it is the last one.
+  const opens = Number(intention.opens) || 0;
+  const used = Math.min(opens, Number(intention.opensUsed) || 0);
+  return opens > 1 && used + 1 === opens ? 'This is your last open today.' : '';
 }
 
 // The take button's words, which follow the stepper.

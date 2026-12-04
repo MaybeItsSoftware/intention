@@ -388,6 +388,82 @@ const OVERLAY_CSS = `/* The gate and status badge's own tokens, declared on thei
 
 #intention-root .int-solid-btn:disabled { opacity: 0.6; cursor: default; }
 
+#intention-root .int-outline-btn {
+  border: 1px solid var(--border-input);
+  background: transparent;
+  color: var(--ink);
+  font-size: 16px;
+  min-height: 44px;
+  padding: 10px 20px;
+  border-radius: var(--radius-control);
+  cursor: pointer;
+  font-family: inherit;
+}
+
+#intention-root .int-outline-btn:hover { background: var(--hover); }
+#intention-root .int-outline-btn:disabled { opacity: 0.6; cursor: default; }
+
+/* Leave and take, side by side, leave first. */
+#intention-root .int-choice-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  width: 100%;
+}
+#intention-root .int-choice-row > button { flex: 1 1 200px; }
+
+/* "Same as last time": their own words, one tap. A bordered row, not a chip. */
+#intention-root .int-same-again {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  width: 100%;
+  padding: 10px 14px;
+  border: 1px solid var(--border-input);
+  border-radius: var(--radius-control);
+  background: var(--raised);
+  color: var(--ink);
+  font: inherit;
+  font-size: 15px;
+  text-align: left;
+  cursor: pointer;
+}
+#intention-root .int-same-again:hover { background: var(--hover); }
+#intention-root .int-same-again-label,
+#intention-root .int-checkin-label {
+  font-family: 'Geist Mono', ui-monospace, 'SFMono-Regular', Menlo, monospace;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.15em;
+  text-transform: uppercase;
+  color: var(--text-muted);
+}
+#intention-root .int-same-again-reason { overflow-wrap: anywhere; }
+
+#intention-root .int-visit-cost { color: var(--ink); }
+
+#intention-root .int-checkin { display: flex; flex-direction: column; gap: 14px; width: 100%; }
+#intention-root .int-checkin-reason {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 0;
+  padding: 2px 0 2px 14px;
+  border-left: 2px solid var(--border-input);
+  font-size: 17px;
+  overflow-wrap: anywhere;
+}
+#intention-root .int-checkin-question { margin: 6px 0 0; font-size: 20px; }
+
+/* The gate arrives rather than appears: a short rise, collapsed to nothing
+   under reduced motion by the rule further down. */
+@keyframes int-rise {
+  from { opacity: 0; transform: translateY(14px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+#intention-root .int-column { animation: int-rise 240ms ease-out both; }
+
 #intention-root .int-note {
   margin: 26px 0 0;
   font-size: 14px;
@@ -668,7 +744,70 @@ const OVERLAY_CSS = `/* The gate and status badge's own tokens, declared on thei
 
 #intention-badge-finish:hover { background: var(--ink); }
 
+/* The last minute of a pass: amber, the house "pending / caution" hue, as
+   tinted fill + border + text rather than a solid block. */
+#intention-badge.is-ending {
+  border-color: var(--warning-line);
+  /* A flat tint laid over the raised surface (one colour stop, so no actual
+     gradient): the badge floats over arbitrary pages and a bare translucent
+     fill would let the page show through. */
+  background: linear-gradient(var(--warning-fill), var(--warning-fill)), var(--raised);
+}
+#intention-badge.is-ending #intention-badge-time { color: var(--warning-text); }
+
+#intention-badge-warn {
+  display: block;
+  margin-top: 4px;
+  font-size: 12px;
+  color: var(--warning-text);
+}
+
+#intention-badge-warn[hidden] { display: none; }
+
+#intention-badge-more {
+  all: unset;
+  display: inline-block;
+  white-space: nowrap;
+  margin-left: 6px;
+  padding: 2px 8px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--ink);
+  border: 1px solid var(--border-input);
+  border-radius: 6px;
+  cursor: pointer;
+}
+#intention-badge-more:hover { background: var(--hover); }
+
+#intention-badge-extend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 6px;
+  padding-top: 6px;
+  border-top: 1px solid var(--border);
+}
+#intention-badge-extend[hidden] { display: none; }
+.intention-badge-chip {
+  all: unset;
+  padding: 3px 9px;
+  font-size: 12px;
+  color: var(--ink);
+  border: 1px solid var(--border-input);
+  border-radius: 6px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.intention-badge-chip:hover { background: var(--hover); }
+.intention-badge-chip:disabled { opacity: 0.5; cursor: default; }
+#intention-badge-extend-note {
+  flex-basis: 100%;
+  font-size: 11px;
+  color: var(--text-muted);
+}
+
 @media (prefers-reduced-motion: reduce) {
+  #intention-badge, #intention-badge * { transition-duration: 0.01ms !important; }
   #intention-root *, #intention-root *::before, #intention-root *::after {
     animation-duration: 0.01ms !important;
     transition-duration: 0.01ms !important;
@@ -2157,6 +2296,11 @@ function renderIntentionGateUI({ mode, domain }) {
   const actionsEl = root.querySelector("#int-gate-actions");
   const noteEl = root.querySelector(".int-note");
   const visitDraft = { reason: "", minutes: null };
+  // The check-in asks "did you get what you came for?" before it offers
+  // anything; more time only appears once they say they need it.
+  let checkinAnswered = mode !== "checkin";
+  let lastPassReason = "";
+  let shownIntention = null;
 
   renderTargetHeading(targetEl, {
     domain,
@@ -2171,10 +2315,15 @@ function renderIntentionGateUI({ mode, domain }) {
   // hand in: the strip draws Intention's own tracking of passes.
   loadUsageHistory(domain);
 
-  const leave = () => {
+  const leave = (onTime) => {
     if (mode === "checkin") {
       chrome.runtime.sendMessage({ action: "endSession", domain, reason: "fulfilled" });
-      window.close();
+      const close = () => {
+        chrome.runtime.sendMessage({ action: "closeCurrentTab" });
+        window.close();
+      };
+      if (onTime === true) showWalkAwayMoment(close, domainStats, ON_TIME_LINE);
+      else close();
       return;
     }
     // Closing the gate without taking time is a walk-away, the exact habit
@@ -2199,6 +2348,7 @@ function renderIntentionGateUI({ mode, domain }) {
   };
 
   const paint = (intention) => {
+    shownIntention = intention;
     const { opens, minutesEach } = intention;
     const isDailyTime = intention.mode === "dailyTime";
     const used = Math.min(opens, Math.max(0, Number(intention.opensUsed) || 0));
@@ -2215,6 +2365,20 @@ function renderIntentionGateUI({ mode, domain }) {
     }
     actionsEl.textContent = "";
     messagesEl.textContent = "";
+
+    if (!checkinAnswered) {
+      countEl.textContent = "";
+      ledeEl.textContent = "";
+      renderCheckinQuestion(actionsEl, {
+        reason: lastPassReason,
+        onDone: () => leave(true),
+        onMore: () => {
+          checkinAnswered = true;
+          paint(shownIntention);
+        },
+      });
+      return;
+    }
 
     const longerAvailable = !!(intention.longerAllowance && intention.longerAllowance.available);
     if (left > 0 || longerAvailable) {
@@ -2234,9 +2398,16 @@ function renderIntentionGateUI({ mode, domain }) {
         take.disabled = !state.valid;
         take.textContent = intentionTakeLabel(intention, mode, state.minutes);
       });
+      // Leaving is the outcome this tool exists for, so it is the button with
+      // the weight, and it comes first. Taking the time is still one tap.
+      const choices = document.createElement("div");
+      choices.className = "int-choice-row";
+      actionsEl.appendChild(choices);
+      const leaveBtn = button(mode === "checkin" ? "I'm done after all" : "Leave", "int-solid-btn", leave);
+      choices.appendChild(leaveBtn);
       take = button(
         intentionTakeLabel(intention, mode, form.read().minutes),
-        "int-solid-btn",
+        "int-outline-btn",
         () => {
           const visit = form.read();
           if (!visit.valid) return;
@@ -2261,7 +2432,7 @@ function renderIntentionGateUI({ mode, domain }) {
         },
       );
       take.disabled = !form.read().valid;
-      button(mode === "checkin" ? "Done" : "Not now", "int-secondary", leave);
+      choices.appendChild(take);
       return;
     }
 
@@ -2290,7 +2461,7 @@ function renderIntentionGateUI({ mode, domain }) {
         : "That was today's intention. If something genuinely needs more, you can make your case to the coach.";
       button("Ask the coach", "int-solid-btn", () => renderChatUI({ mode, domain }));
     }
-    button(mode === "checkin" ? "Done" : "Close", "int-secondary", leave);
+    button(mode === "checkin" ? "I'm done after all" : "Close", "int-secondary", leave);
   };
 
   paint(matchedIntention || { opens: 0, minutesEach: 10, opensUsed: 0 });
@@ -2302,6 +2473,7 @@ function renderIntentionGateUI({ mode, domain }) {
       if (chrome.runtime.lastError || !resp || !resp.intention) return;
       if (!document.body.contains(root)) return;
       matchedIntention = resp.intention;
+      if (resp.lastPass && resp.lastPass.reason) lastPassReason = resp.lastPass.reason;
       paint(resp.intention);
     });
   } catch (e) {}
@@ -2373,6 +2545,129 @@ function renderStatusBadge(session) {
   finishBtn.textContent = "Finished";
   badge.appendChild(finishBtn);
 
+  // More time, from their own allowance. Shown only once the background says
+  // there is some to add: never on a coach pass, never past today's intention.
+  const moreBtn = document.createElement("button");
+  moreBtn.id = "intention-badge-more";
+  moreBtn.type = "button";
+  moreBtn.textContent = "+ time";
+  moreBtn.hidden = true;
+  moreBtn.style.display = "none";
+  badge.appendChild(moreBtn);
+
+  const warnEl = document.createElement("span");
+  warnEl.id = "intention-badge-warn";
+  warnEl.hidden = true;
+  badge.appendChild(warnEl);
+
+  const extendRow = document.createElement("div");
+  extendRow.id = "intention-badge-extend";
+  extendRow.hidden = true;
+  badge.appendChild(extendRow);
+
+  let offer = null;
+  let warned = false;
+  let extending = false;
+
+  const remainingMs = () =>
+    Number(session.startTime) + Number(session.intervalMinutes) * 60000 - Date.now();
+  // A minute's notice, or half a minute on a pass of two minutes or less,
+  // where a whole minute would be half the visit.
+  const warnAtMs = () => (Number(session.intervalMinutes) <= 2 ? 30000 : 60000);
+
+  // The video still to play past the end of the pass, in whole minutes, or 0.
+  // Read straight off the page's own player: the longest media element that
+  // has a known length and is not finished.
+  function videoOverrunMinutes() {
+    let best = 0;
+    for (const media of document.querySelectorAll("video")) {
+      const left = Number(media.duration) - Number(media.currentTime);
+      if (!Number.isFinite(left) || left <= 0 || media.ended) continue;
+      best = Math.max(best, left);
+    }
+    if (!best) return 0;
+    const overrunSec = best - remainingMs() / 1000;
+    return overrunSec > 0 ? Math.ceil(overrunSec / 60) : 0;
+  }
+
+  function paintExtendRow() {
+    extendRow.textContent = "";
+    if (!offer || !offer.available) {
+      if (offer && offer.why) {
+        const note = document.createElement("span");
+        note.id = "intention-badge-extend-note";
+        note.textContent = offer.why === "coach pass"
+          ? "The coach gave this time, so more means asking the coach."
+          : "Nothing left of today's intention to add.";
+        extendRow.appendChild(note);
+      }
+      return;
+    }
+    const chip = (label, minutes) => {
+      const el = document.createElement("button");
+      el.type = "button";
+      el.className = "intention-badge-chip";
+      el.textContent = label;
+      el.addEventListener("click", () => extend(minutes));
+      extendRow.appendChild(el);
+    };
+    const max = Number(offer.maxMinutes) || 0;
+    const video = videoOverrunMinutes();
+    if (video >= 1 && video <= max) chip(`Finish this video (+${video} min)`, video);
+    const steps = offer.mode === "opens" ? [max] : [2, 5, 10].filter((m) => m <= max);
+    if (offer.mode !== "opens" && max > 0 && !steps.includes(max) && max < 10) steps.push(max);
+    for (const m of steps) chip(`+${m} min`, m);
+    const note = document.createElement("span");
+    note.id = "intention-badge-extend-note";
+    note.textContent = offer.mode === "opens"
+      ? `Uses one of your opens (${offer.opensLeft} left).`
+      : `From today's intention: ${offer.minutesLeft} min left.`;
+    extendRow.appendChild(note);
+  }
+
+  function refreshOffer(open) {
+    try {
+      chrome.runtime.sendMessage({ action: "getExtension", domain: session.domain }, (resp) => {
+        if (chrome.runtime.lastError || !resp) return;
+        offer = resp;
+        const can = !!resp.available;
+        moreBtn.hidden = !can;
+        moreBtn.style.display = can ? "" : "none";
+        if (open) extendRow.hidden = false;
+        paintExtendRow();
+      });
+    } catch (e) {}
+  }
+
+  function extend(minutes) {
+    if (extending) return;
+    extending = true;
+    for (const b of extendRow.querySelectorAll("button")) b.disabled = true;
+    chrome.runtime.sendMessage(
+      { action: "extendSession", domain: session.domain, minutes },
+      (resp) => {
+        extending = false;
+        if (chrome.runtime.lastError || !resp || !resp.extendedSession) {
+          if (resp && resp.extension) offer = resp.extension;
+          paintExtendRow();
+          return;
+        }
+        session.intervalMinutes = resp.extendedSession.intervalMinutes;
+        warned = false;
+        badge.classList.remove("is-ending");
+        warnEl.hidden = true;
+        extendRow.hidden = true;
+        update();
+        refreshOffer(false);
+      },
+    );
+  }
+
+  moreBtn.addEventListener("click", () => {
+    extendRow.hidden = !extendRow.hidden;
+    if (!extendRow.hidden) refreshOffer(true);
+  });
+
   function update() {
     // Count UP from when the session started — show elapsed time, not
     // remaining — with the granted length alongside ("03:12 / 10:00"): the
@@ -2394,8 +2689,20 @@ function renderStatusBadge(session) {
       ? ` · ${scope.verb || "On"} "${scope.label || "this page"}"`
       : "";
     timeEl.textContent = `⏱ ${timeStr}${boundary}${tail}`;
+
+    // The warning: once, as the last minute starts. The page keeps running —
+    // this is notice, not a block — and the ways to finish properly or to add
+    // their own time open with it.
+    if (!warned && Number(session.intervalMinutes) > 0 && remainingMs() <= warnAtMs()) {
+      warned = true;
+      badge.classList.add("is-ending");
+      warnEl.textContent = remainingMs() > 45000 ? "About a minute left. Time to wrap up." : "Nearly time. Time to wrap up.";
+      warnEl.hidden = false;
+      refreshOffer(true);
+    }
   }
   update();
+  refreshOffer(false);
   // The badge's own tick is also what ends a site pass on the page. The
   // check-in alarm was the only other thing that could, and it does not
   // survive Safari quitting: reopened, the restored tab came back under a live
