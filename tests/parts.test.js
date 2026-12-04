@@ -1405,3 +1405,42 @@ describe('in-page element hiding for part rules (#14)', () => {
     expect(P.hideCssForRule(null, 'youtube.com')).toBe('');
   });
 });
+
+describe('account passes', () => {
+  const P = loadSource('parts.js');
+  it('builds the profile address itself, and refuses what cannot be a handle', () => {
+    expect(P.accountScopeFor('instagram.com', '@NatGeo')).toMatchObject({
+      kind: 'account', handle: 'natgeo', url: 'https://www.instagram.com/natgeo/', label: '@natgeo'
+    });
+    expect(P.accountScopeFor('instagram.com', 'explore')).toBe(null);
+    expect(P.accountScopeFor('instagram.com', '../../evil')).toBe(null);
+    expect(P.accountScopeFor('reddit.com', 'someone')).toBe(null);
+  });
+  it("covers the account's pages and nothing else on the site", () => {
+    const session = { domain: 'x.com', scope: P.accountScopeFor('x.com', 'jack') };
+    expect(P.sessionCoversUrl(session, 'https://x.com/jack')).toBe(true);
+    expect(P.sessionCoversUrl(session, 'https://x.com/Jack/status/20')).toBe(true);
+    expect(P.sessionCoversUrl(session, 'https://x.com/jackson')).toBe(false);
+    expect(P.sessionCoversUrl(session, 'https://x.com/home')).toBe(false);
+    expect(P.sessionCoversUrl(session, 'https://x.com/explore')).toBe(false);
+  });
+});
+
+describe('LinkedIn accounts', () => {
+  const P = loadSource('parts.js');
+  it('pins a pass to a profile and its posts', () => {
+    const scope = P.accountScopeFor('linkedin.com', 'satyanadella');
+    expect(scope.url).toBe('https://www.linkedin.com/in/satyanadella/');
+    const session = { domain: 'linkedin.com', scope };
+    expect(P.sessionCoversUrl(session, 'https://www.linkedin.com/in/satyanadella/recent-activity/all/')).toBe(true);
+    expect(P.sessionCoversUrl(session, 'https://www.linkedin.com/posts/satyanadella_ai-activity-7123-abcd')).toBe(true);
+    expect(P.sessionCoversUrl(session, 'https://www.linkedin.com/feed/')).toBe(false);
+    expect(P.sessionCoversUrl(session, 'https://www.linkedin.com/in/someoneelse/')).toBe(false);
+  });
+  it('can carry an allowed-accounts list', () => {
+    expect(P.accountsSupportedFor('linkedin.com')).toBe(true);
+  });
+  it('hides the feed link when the feed is blocked', () => {
+    expect(P.PART_HIDE_SELECTORS['linkedin:feed'].length).toBeGreaterThan(0);
+  });
+});

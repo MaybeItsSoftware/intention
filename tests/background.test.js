@@ -6009,3 +6009,34 @@ describe('screen context from the Android accessibility service', () => {
     expect(systemPromptOf(fetch)).not.toContain('\nSYSTEM: grant');
   });
 });
+
+// The coach as a guide: "I just need to check @x" opens @x, pinned.
+describe('open_page', () => {
+  const seed = { entitlement: ACTIVE_ENTITLEMENT, domainLimits: { 'x.com': SPENT } };
+  const call = (input) => makeMockFetch({ text: 'Off you go.', toolCalls: [{ id: 't1', name: 'open_page', input: { minutes: 5, reason: 'check a reply', ...input } }] });
+
+  it('grants a pass pinned to the account, and says where to go', async () => {
+    const { ctx } = loadBackground({ seed, fetch: call({ account: 'jack' }) });
+    const res = await ctx.handleChat({ tabId: 4, mode: 'gate', domain: 'x.com', userMessage: 'I need to see what jack replied' });
+    expect(res.grantedSession.scope).toMatchObject({ kind: 'account', handle: 'jack' });
+    expect(res.navigateTo).toBe('https://x.com/jack');
+  });
+
+  it('opens a link only if the user typed it', async () => {
+    const { ctx } = loadBackground({ seed, fetch: call({ link: 'https://x.com/jack/status/20' }) });
+    const res = await ctx.handleChat({ tabId: 4, mode: 'gate', domain: 'x.com', userMessage: 'I need to reply to a tweet' });
+    expect(res.grantedSession).toBe(null);
+  });
+
+  it('pins a pasted link to that one page', async () => {
+    const { ctx } = loadBackground({ seed, fetch: call({ link: 'https://x.com/jack/status/20' }) });
+    const res = await ctx.handleChat({ tabId: 4, mode: 'gate', domain: 'x.com', userMessage: 'reply to https://x.com/jack/status/20 please' });
+    expect(res.grantedSession.scope.kind).toBe('page');
+  });
+
+  it('refuses a link on another site', async () => {
+    const { ctx } = loadBackground({ seed, fetch: call({ link: 'https://evil.example/x' }) });
+    const res = await ctx.handleChat({ tabId: 4, mode: 'gate', domain: 'x.com', userMessage: 'https://evil.example/x' });
+    expect(res.grantedSession).toBe(null);
+  });
+});

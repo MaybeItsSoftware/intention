@@ -97,6 +97,9 @@
       const cbId = window.AndroidCallbacks.register(callback);
       AndroidInterface.getInstalledApps(cbId);
     },
+    openUrlInBrowser: function(packageName, url) {
+      AndroidInterface.openUrlInBrowser(packageName, url);
+    },
     launchApp: function(packageName) {
       AndroidInterface.launchApp(packageName);
     },

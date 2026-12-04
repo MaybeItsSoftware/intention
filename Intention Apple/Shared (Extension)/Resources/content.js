@@ -2218,7 +2218,13 @@ function renderChatUI({ mode, domain }) {
     // The gate is drawn over the page it is gating, so getting the user
     // through is a reload: the check runs again, finds the pass, and stands
     // down.
-    onGranted: () => setTimeout(() => window.location.reload(), 600),
+    // A pass pinned somewhere else (the coach's open_page) goes there; any
+    // other pass reloads the page it was granted on.
+    onGranted: (session) => setTimeout(() => {
+      const pinned = session && session.scope && session.scope.url;
+      if (pinned && !sessionCoversUrl(session, window.location.href)) window.location.href = pinned;
+      else window.location.reload();
+    }, 600),
     onOpenSettings: () =>
       chrome.runtime.sendMessage({ action: "openOptions", section: "settings" }),
   });
@@ -2524,7 +2530,9 @@ function renderStatusBadge(session) {
   if (scope) {
     const scopeEl = document.createElement("span");
     scopeEl.id = "intention-badge-scope";
-    scopeEl.textContent = "This page only";
+    scopeEl.textContent = session.scope.kind === "account" && session.scope.label
+      ? `Only ${session.scope.label}`
+      : "This page only";
     badge.appendChild(scopeEl);
   }
 

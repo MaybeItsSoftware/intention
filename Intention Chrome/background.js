@@ -947,12 +947,33 @@ async function applyBlockingRules() {
 // the block — a different Instagram post, since shortcodes are case-sensitive.
 // sessionCoversUrl compares the scope key exactly, so the overlay re-gated a
 // moment later, but the wrong page had already loaded live.
+function accountDnrFilterFor(scope) {
+  try {
+    const parsed = new URL(scope.url);
+    const host = parsed.hostname.replace(/^www\./, '');
+    const segs = parsed.pathname.split('/').filter(Boolean);
+    // /<handle> on most sites; /in/<handle> on LinkedIn.
+    const path = segs[0] === 'in' ? segs.slice(0, 2) : segs.slice(0, 1);
+    if (!path.length || !path.every(p => /^@?[a-z0-9_.-]{1,100}$/.test(p))) return '';
+    return `||${host}/${path.join('/')}^`;
+  } catch (e) {
+    return '';
+  }
+}
+
 async function registerSessionRule(tabId, session) {
   try {
     const domain = session && session.domain;
-    const scopedFilter = session && session.scope && session.scope.url
-      ? dnrUrlFilterFor(session.scope.url)
-      : '';
+    const accountScope = session && session.scope && session.scope.kind === 'account';
+    // An account pass allows its handle's pages: `||host/handle^` matches the
+    // profile and everything under it, and the separator stops it at
+    // /handle — never /handlebar. Case-insensitive, because handles are; the
+    // content script's sessionCoversUrl is the exact check behind it.
+    const scopedFilter = accountScope
+      ? accountDnrFilterFor(session.scope)
+      : session && session.scope && session.scope.url
+        ? dnrUrlFilterFor(session.scope.url)
+        : '';
     const urlFilter = scopedFilter || `||${domain}^`;
     const ruleId = await sessionRuleIdFor(tabId, domain);
     const addRules = [{
@@ -963,7 +984,7 @@ async function registerSessionRule(tabId, session) {
       },
       condition: {
         urlFilter,
-        isUrlFilterCaseSensitive: true,
+        isUrlFilterCaseSensitive: !accountScope,
         tabIds: [tabId],
         resourceTypes: ['main_frame']
       }
@@ -3075,6 +3096,44 @@ function pageContextFromScreen(screen, domain) {
   return typeof clampPageContext === 'function' ? clampPageContext(ctx) : ctx;
 }
 
+// Where the coach's open_page call goes, decided here and never by the model:
+// { scope } with the scope (and its URL) to grant and navigate to, or
+// { why } saying why not, in words the coach is told.
+//
+// A link counts only if the user typed it themselves in this conversation:
+// the model could otherwise lift one from the page data, which is written by
+// the very page the gate is holding back.
+function resolveOpenPage(input, domain, isAppTarget, userTexts) {
+  if (isAppTarget) return { why: 'this is an app, and Intention can only pin passes to pages on websites.' };
+  const link = typeof input.link === 'string' ? input.link.trim() : '';
+  if (link) {
+    if (!userTexts.some(t => t.includes(link))) {
+      return { why: 'that link does not appear in anything the user wrote. Only a link they pasted themselves can be opened.' };
+    }
+    let parsed;
+    try { parsed = new URL(link); } catch { return { why: 'that is not a link Intention can open.' }; }
+    if ((parsed.protocol !== 'https:' && parsed.protocol !== 'http:') || !hostOnDomain(parsed.hostname, domain)) {
+      return { why: `that link is not on ${domain}.` };
+    }
+    const ctx = typeof extractPageContextFromUrl === 'function' ? extractPageContextFromUrl(link) : null;
+    const page = pageScopeFor(link, ctx || {});
+    if (page) return { scope: page };
+    const author = accountOfUrl(link);
+    const byAccount = author ? accountScopeFor(domain, author) : null;
+    if (byAccount) return { scope: byAccount };
+    return { why: 'Intention cannot pin a pass to that page (it is a feed, or a page whose next step it cannot follow).' };
+  }
+  const account = typeof input.account === 'string' ? input.account : '';
+  if (account) {
+    const scope = accountScopeFor(domain, account);
+    if (scope) return { scope };
+    return { why: accountsSupportedFor(domain)
+      ? `"${account.slice(0, 40)}" is not a handle that can exist on ${domain}.`
+      : `${domain} has no accounts Intention can pin a pass to.` };
+  }
+  return { why: 'it named neither an account nor a link.' };
+}
+
 // The one line naming what is on screen, for the session record and drift.
 function onScreenTitle(pageCtx, appCtx) {
   const fromApp = appCtx && appCtx.screen && appCtx.screen.title;
@@ -3217,7 +3276,7 @@ async function handleChat({ tabId, mode, domain, isApp, appLabel, userMessage, c
       pageScope,
       partContext
     });
-    tools = [GRANT_TOOL, NOTE_OBSERVATION_TOOL];
+    tools = isAppTarget ? [GRANT_TOOL, NOTE_OBSERVATION_TOOL] : [GRANT_TOOL, OPEN_PAGE_TOOL, NOTE_OBSERVATION_TOOL];
   } else if (mode === 'checkin') {
     const { activeSessions = {} } = await getStorage(['activeSessions']);
     // Deliberately live: false — by check-in time the native ports have
@@ -3264,7 +3323,7 @@ async function handleChat({ tabId, mode, domain, isApp, appLabel, userMessage, c
       pageScope,
       partContext
     });
-    tools = [GRANT_TOOL, NOTE_OBSERVATION_TOOL];
+    tools = isAppTarget ? [GRANT_TOOL, NOTE_OBSERVATION_TOOL] : [GRANT_TOOL, OPEN_PAGE_TOOL, NOTE_OBSERVATION_TOOL];
   } else if (mode === 'settings_gate') {
     const stats = await getStatsForDomain(domain);
     // A part rule is the one change value that is an object. Rendered to the
@@ -3389,6 +3448,8 @@ async function handleChat({ tabId, mode, domain, isApp, appLabel, userMessage, c
   let balanceCredits = await applyHostedBalance(access, llmResponse);
 
   let grantedSession = null;
+  // Where open_page sends them, written by Intention (resolveOpenPage).
+  let navigateTo = null;
   let contextUpdated = null;
   let settingApproved = null;
   // Two channels, deliberately separate: systemNote is a short user-facing
@@ -3409,7 +3470,7 @@ async function handleChat({ tabId, mode, domain, isApp, appLabel, userMessage, c
         settingApproved = await applySettingChange({ domain, changeType, newValue });
         continue;
       }
-      if (tc.name === 'grant_access' && (mode === 'gate' || mode === 'checkin')) {
+      if ((tc.name === 'grant_access' || tc.name === 'open_page') && (mode === 'gate' || mode === 'checkin')) {
         const intention = await getIntention(domain);
 
         // The number the model actually asked for, kept before clamping so the
@@ -3436,9 +3497,21 @@ async function handleChat({ tabId, mode, domain, isApp, appLabel, userMessage, c
         // is told scoped passes are unavailable there and a `scope: 'page'` it
         // asks for anyway downgrades with the correction below.
         const wantsPage = input.scope === 'page';
-        const scope = (wantsPage && !isAppTarget && pageCtx && typeof pageCtx.url === 'string')
+        let scope = (wantsPage && !isAppTarget && pageCtx && typeof pageCtx.url === 'string')
           ? pageScopeFor(pageCtx.url, pageCtx)
           : null;
+        if (tc.name === 'open_page') {
+          const userTexts = history.filter(m => m && m.role === 'user' && typeof m.content === 'string')
+            .map(m => m.content);
+          const dest = resolveOpenPage(input, domain, isAppTarget, userTexts);
+          if (!dest.scope) {
+            systemNote = 'The coach could not open that page, so nothing was unlocked.';
+            correction = `Your open_page call was NOT applied: ${dest.why} Tell the user honestly, and either ask for the exact account or link, or decide on grant_access.`;
+            continue;
+          }
+          scope = dest.scope;
+          navigateTo = dest.scope.url;
+        }
         if (wantsPage && !scope) {
           systemNote = 'There was no single page to pin that to, so your pass covers the whole site for the full time.';
           correction = 'Your grant_access call asked for scope "page", but Intention could not identify a single page to scope it to: the destination is a feed, an app, or its address was not recorded. The pass was granted for the WHOLE SITE instead. Tell the user that, honestly and in your own words.';
@@ -3626,6 +3699,7 @@ async function handleChat({ tabId, mode, domain, isApp, appLabel, userMessage, c
   return {
     assistantText: assistantText || '(\u2026)',
     grantedSession,
+    navigateTo: grantedSession && navigateTo ? navigateTo : undefined,
     contextUpdated,
     approved: settingApproved ? true : false,
     systemNote: systemNote || undefined,

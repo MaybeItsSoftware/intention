@@ -623,8 +623,14 @@ function followGrantedSession(grantedSession, delayMs = 600) {
       });
     } else if (!isApp && window.intentionApps && browserPackage) {
       // Android website: bring the real browser (which still holds the
-      // blocked tab) back to the foreground and close this overlay.
-      window.intentionApps.launchApp(browserPackage);
+      // blocked tab) back to the foreground and close this overlay — on the
+      // page the coach pinned the pass to, when it did (open_page).
+      const pinned = grantedSession?.scope?.url || '';
+      if (pinned && window.intentionApps.openUrlInBrowser) {
+        window.intentionApps.openUrlInBrowser(browserPackage, pinned);
+      } else {
+        window.intentionApps.launchApp(browserPackage);
+      }
     } else {
       // Chrome/Firefox/Safari: coaching.html IS the blocked tab, so redirect it
       // — back to whatever was asked for, if the background still knows it.
