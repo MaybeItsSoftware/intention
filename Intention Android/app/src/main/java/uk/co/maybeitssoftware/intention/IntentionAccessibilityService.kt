@@ -900,12 +900,26 @@ class IntentionAccessibilityService : AccessibilityService() {
         }
 
         val urlBarIds = BROWSER_URL_BAR_IDS[packageName] ?: return
-        val urlText = findBrowserUrlText(root ?: return, packageName, urlBarIds) ?: return
-        if (isBlankPage(urlText)) {
-            onBrowserLeftBlockedSite(packageName)
+        val urlText = root?.let { findBrowserUrlText(it, packageName, urlBarIds) }
+        val host = if (urlText != null) {
+            if (isBlankPage(urlText)) {
+                onBrowserLeftBlockedSite(packageName)
+                return
+            }
+            extractHost(urlText) ?: return
+        } else if (root?.packageName?.toString() == packageName) {
+            // The browser is in front but its address bar cannot be read —
+            // Chrome slides it away while the page scrolls down, and keeps it
+            // away for as long as the user keeps scrolling. This is the one
+            // moment the pass runs out, so waiting for the bar to come back
+            // would let them scroll on until they happen to scroll up. Fall
+            // back to the host it last showed, as foregroundTarget does to
+            // keep the pass charging: the page cannot have changed host
+            // without the bar reappearing on the way.
+            lastSeenHost[packageName] ?: return
+        } else {
             return
         }
-        val host = extractHost(urlText) ?: return
         lastSeenHost[packageName] = host
         hostRecheck.remove(packageName)
         val matchedDomain = findBlockedDomain(host)
