@@ -24,20 +24,26 @@ import androidx.core.view.WindowInsetsCompat
 
 class MainActivity : AppCompatActivity() {
 
+    // House neutrals for the screens drawn in code — the accessibility gate,
+    // its disclosure, the overlay and battery prompts — in whichever theme the
+    // phone is in. They used to be the dark set always.
+    private val palette get() = HousePalette.of(this)
+    private val COLOR_SURFACE get() = palette.raised
+    private val COLOR_BORDER get() = palette.border
+    private val COLOR_TEXT get() = palette.text
+    private val COLOR_MUTED get() = palette.muted
+    // Amber as text or hairline-adjacent label colour: legible on chalk too.
+    private val COLOR_AMBER get() = palette.warningText
+
     companion object {
-        // House palette, dark mode — used by the accessibility gate, its
-        // disclosure buttons and the overlay prompt.
-        private const val COLOR_SURFACE = "#25232f"
-        private const val COLOR_BORDER = "#34313f"
-        private const val COLOR_TEXT = "#f5f4f7"
-        private const val COLOR_MUTED = "#b6b3bf"
+        // The accents keep their hex in both themes; the neutrals follow the
+        // system theme (see the instance getters below and HousePalette).
         private const val COLOR_AZURE = "#007fff"
         private const val COLOR_AZURE_FILL = "#1a007fff"
         private const val COLOR_AZURE_BORDER = "#66007fff"
         // Amber is the warning role: pending, caution, "this is not working the
         // way you asked". Same tinted-fill-plus-stronger-border treatment the
         // azure card uses, never a solid block.
-        private const val COLOR_AMBER = "#ffbf00"
         private const val COLOR_AMBER_FILL = "#1affbf00"
         private const val COLOR_AMBER_BORDER = "#66ffbf00"
         private const val REQUEST_POST_NOTIFICATIONS = 0x1973
@@ -46,10 +52,6 @@ class MainActivity : AppCompatActivity() {
         private const val SETUP_STEPS = "1.  Tap the button below and agree\n\n" +
             "2.  Find Intention in the list (on Samsung it's under \"Installed apps\", on others sometimes \"Downloaded apps\") and turn it on\n\n" +
             "3.  Tap \"Allow\". Intention reopens by itself"
-
-        // The accessibility gate's own background. The page's paper is
-        // R.color.paper (values / values-night), see paintSystemBars.
-        private const val COLOR_GATE = "#1c1a23"
 
         // "Open the leaving conversation rather than the settings page you
         // were going to open anyway." Set by IntentionAccessibilityService
@@ -1017,11 +1019,10 @@ class MainActivity : AppCompatActivity() {
     // on screen: the page's paper for the WebView, the gate's own dark grape
     // while the accessibility gate is up (its text is light-on-dark whatever
     // the system theme). The bar icons follow, so they stay legible on it.
-    private fun paintSystemBars(gate: Boolean) {
-        val dark = gate || isDarkTheme()
-        rootLayout.setBackgroundColor(
-            if (gate) android.graphics.Color.parseColor(COLOR_GATE) else paperColor()
-        )
+    private fun paintSystemBars(@Suppress("UNUSED_PARAMETER") gate: Boolean) {
+        // The gate is on the page's own paper now, in either theme.
+        val dark = isDarkTheme()
+        rootLayout.setBackgroundColor(paperColor())
         WindowCompat.getInsetsController(window, window.decorView).apply {
             isAppearanceLightStatusBars = !dark
             isAppearanceLightNavigationBars = !dark

@@ -10,8 +10,8 @@
          shared/tokens.css said. DayNight follows the system, so the page does
          too. -->
     <style name="Theme.Intention" parent="Theme.AppCompat.DayNight.NoActionBar">
-        <item name="colorPrimary">#0f1115</item>
-        <item name="colorAccent">#e7e7ea</item>
+        <item name="colorPrimary">#444054</item>
+        <item name="colorAccent">#007fff</item>
         <!-- The page's own paper, so the launch frame and anything behind the
              system bars is already the colour the page will be. -->
         <item name="android:windowBackground">@color/paper</item>
@@ -21,10 +21,14 @@
          WindowInsetsControllerCompat (CoachingActivity) rather than the legacy
          android:windowFullscreen flag, which conflicts with SDK 35+ edge-to-edge
          enforcement. -->
-    <style name="Theme.Intention.Fullscreen" parent="Theme.AppCompat.NoActionBar">
+    <!-- DayNight for the same reason as above: the coach is a WebView, and
+         on plain (dark) AppCompat it rendered dark on every phone, so a light
+         phone met a near-black gate. Paper behind it, so the first frame is
+         already the page's colour. -->
+    <style name="Theme.Intention.Fullscreen" parent="Theme.AppCompat.DayNight.NoActionBar">
         <item name="android:windowNoTitle">true</item>
         <item name="android:windowActionBar">false</item>
         <item name="android:windowContentOverlay">@null</item>
-        <item name="android:windowBackground">#0f1115</item>
+        <item name="android:windowBackground">@color/paper</item>
     </style>
 </resources>
