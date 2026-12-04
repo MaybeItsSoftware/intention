@@ -1,3 +1,18 @@
+## [1.11.0](https://github.com/MaybeItsSoftware/intention/compare/v1.10.0...v1.11.0) (2026-12-04)
+
+### Features
+
+* **android:** enforce pinned passes from the address bar ([d165c33](https://github.com/MaybeItsSoftware/intention/commit/d165c33f1dbe26343a0f141e0c3afaecf62fd935))
+* **android:** pass badge warns, folds and tops up; coach follows the phone theme ([069851a](https://github.com/MaybeItsSoftware/intention/commit/069851a717260c5020126179eadd2fc6ed3512f5))
+* the coach can see what's on screen on Android, and notices drift at check-in ([a839df5](https://github.com/MaybeItsSoftware/intention/commit/a839df52dd02bd0b63e2387c1db20174dadabe34))
+* the coach can take you to one account or link and pin the pass there; LinkedIn ([0f6401f](https://github.com/MaybeItsSoftware/intention/commit/0f6401fb046d93b633311a1fa2090972f2b9439b))
+* the coach recognises Facebook, LinkedIn, Netflix, Threads, Bluesky, HN and more ([752ea6a](https://github.com/MaybeItsSoftware/intention/commit/752ea6a75e829c49947938b113dddd7625779894))
+* top up a pass from your own allowance, warn before it ends, kinder check-in ([45ef2b5](https://github.com/MaybeItsSoftware/intention/commit/45ef2b592fbe4530432c0ab31180162f02c3a1bd))
+
+### Bug Fixes
+
+* **android:** gate expired site while the browser's address bar is hidden ([f2a6a85](https://github.com/MaybeItsSoftware/intention/commit/f2a6a857bdb57fb2f2db2c4d8143d8c70b830cb3))
+
 ## [1.10.0](https://github.com/MaybeItsSoftware/intention/compare/v1.9.0...v1.10.0) (2026-12-03)
 
 ### Features
