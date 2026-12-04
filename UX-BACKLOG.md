@@ -212,6 +212,37 @@ at least let a bug report carry it.
 
 ---
 
+## 8. December 2026 interrupt work — what a device still has to settle
+
+Built on `feat/interrupt-ux`, tested in unit tests only.
+
+### 8.1 ScreenReader's title ids are guesses
+`ScreenReader.TITLE_IDS` names view ids in YouTube, Reddit, X, Instagram,
+TikTok and others that were not read off a device. When none match it falls
+back to the first heading / first long line, which is usually right but can be
+a caption or a username. Open each app with "Let the coach read what's on
+screen" on and look at what the coach is told (logcat, `IntentionAccessibilityService`).
+
+### 8.2 Play: the Accessibility declaration must be updated BEFORE this ships
+Reading on-screen text and sending it to the coach is a new use of the
+Accessibility API. It is opt-in and disclosed (coach page question, Settings
+switch, PRIVACY.md), but the Play Console Permissions Declaration and the
+prominent-disclosure text have to describe it, or the update can be rejected.
+See §7.8 — the same form.
+
+### 8.3 PassScope trusts the address bar
+Pinned passes on Android are enforced only when the browser's address bar
+shows a path. Chrome often shows the host alone; then the pass covers the
+whole site (as every pass did before). Check what `url_bar` actually carries
+on current Chrome, Samsung Internet and Firefox.
+
+### 8.4 iOS cannot read inside apps
+Screen Time hides which app (and certainly what is in it) behind opaque
+tokens, and there is no accessibility API into other apps. Safari gets
+everything the browser extensions get; native apps stay "which app, nothing
+inside". A share-sheet entry ("share this video to Intention to ask for it")
+is the only public route to content and is not built.
+
 ## Working notes
 
 - Edit `shared/` only, then `npm run sync`. `build.sh` and CI both fail on
@@ -257,7 +288,13 @@ someone reading this file needs to know they no longer apply.
 
 ## 6. New follow-ups from the retheme
 
-### 6.1 The Android native gate is still a dark slab
+### 6.1 The Android native gate is still a dark slab — RESOLVED IN CODE, NOT YET SEEN
+
+`HousePalette.kt` gives the accessibility gate, its prompts and the coach's
+part notice the house neutrals in both themes, and
+`Theme.Intention.Fullscreen` is DayNight with paper behind it — so the coach
+WebView no longer renders dark on a light phone. Needs a look on a device in
+both themes before release; §2.2's sequencing problem is still open.
 
 `MainActivity.kt` hardcodes `#0f1115` / `#e7e7ea` for the full-screen
 accessibility-permission gate. Now that the web layer follows the system

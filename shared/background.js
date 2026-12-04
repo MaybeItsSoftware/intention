@@ -4228,6 +4228,9 @@ function extensionFor(session, intention, now = Date.now()) {
   if (session.source !== 'intention') {
     return { available: false, why: session.source === 'coach' ? 'coach pass' : 'not extendable' };
   }
+  // iOS app passes end on a Screen Time schedule this worker cannot move, so
+  // adding minutes here would only put the two out of step.
+  if (session.domain === IOS_APPS_TARGET) return { available: false, why: 'not extendable' };
   const remainingMs = Math.max(0, sessionExpiryTime(session) - now);
   if (intention.mode === 'dailyTime') {
     if (!(intention.minutesLeft > 0)) return { available: false, why: 'allowance spent' };
