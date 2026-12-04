@@ -723,7 +723,15 @@ class IntentionAccessibilityService : AccessibilityService() {
             return
         }
         val expiresAt = sessionExpiresAt(matchedDomain)
-        if (expiresAt != null) {
+        if (expiresAt != null && PassScope.covers(liveScope(matchedDomain), urlText) == false &&
+            !isDismissed(packageName, matchedDomain)) {
+            // A pinned pass (one account, one video) and the address bar now
+            // shows somewhere else on the site: that is outside what the pass
+            // was for. Only a clear "elsewhere" counts — a host-only bar
+            // cannot be judged and leaves the pass alone (PassScope).
+            Log.d(TAG, "Left the page the pass on $matchedDomain was pinned to. Launching Coach!")
+            launchCoachingOverlay(matchedDomain, isApp = false, label = matchedDomain, browserPackage = packageName)
+        } else if (expiresAt != null) {
             // Keep an expiry re-check armed while the user stays on the site,
             // since no further host change will trigger a check.
             scheduleExpiryRecheck(expiresAt)
@@ -1079,6 +1087,30 @@ class IntentionAccessibilityService : AccessibilityService() {
 
     // Returns the latest future expiration time of any active session for
     // this app/domain, or null if there is no unexpired session.
+    // The scope of the newest unbanked pass for this site, or null for a
+    // whole-site pass (or none).
+    private fun liveScope(key: String): org.json.JSONObject? {
+        return try {
+            val json = SharedState.activeSessions(this)
+            var best: org.json.JSONObject? = null
+            var bestStart = -1L
+            val keys = json.keys()
+            while (keys.hasNext()) {
+                val session = json.optJSONObject(keys.next()) ?: continue
+                if (!session.isNull("endedAt")) continue
+                if (!LinkedServices.sameService(session.optString("domain"), key)) continue
+                val start = session.optLong("startTime", 0L)
+                if (start > bestStart) {
+                    bestStart = start
+                    best = session.optJSONObject("scope")
+                }
+            }
+            best
+        } catch (e: Exception) {
+            null
+        }
+    }
+
     private fun sessionExpiresAt(key: String): Long? {
         val latest = latestSessionExpiry(key) ?: return null
         return latest.takeIf { System.currentTimeMillis() < it }

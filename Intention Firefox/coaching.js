@@ -51,6 +51,8 @@ const screenTitle = screenContext && typeof screenContext.title === 'string'
 let checkinAnswered = false;
 let lastPassReason = '';
 let screenConsent = 'off';
+// The pinned pass they wandered off, if that is why this gate is up.
+let driftedScope = null;
 // On iOS the coach grants a pass across all shielded apps (the Screen Time
 // selection is opaque), so there is no per-app label — use a generic name.
 const displayName = isApp ? (appLabel || 'a blocked app') : domain;
@@ -315,7 +317,12 @@ async function passThroughIfGranted() {
   // which is a worse answer than the coach they were expecting. Also covers
   // the case where the address they were heading for was never recorded: with
   // nowhere to check the scope against, the gate is the safe answer.
-  if (!covers) return false;
+  if (!covers) {
+    // Android: the pass is pinned (one account, one video) and they wandered
+    // off it. Offer the way back alongside the gate.
+    if (session.scope && session.scope.url && window.intentionApps && browserPackage) driftedScope = session.scope;
+    return false;
+  }
 
   const marker = `intention:passed:${domain}:${session.startTime}`;
   try {
@@ -451,6 +458,17 @@ function renderIntentionUI(intention) {
     actionsEl.appendChild(el);
     return el;
   };
+
+  if (driftedScope && mode !== 'checkin') {
+    const back = button(`Back to ${driftedScope.label || 'your page'}`, 'int-solid-btn', () => {
+      window.intentionApps.openUrlInBrowser(browserPackage, driftedScope.url);
+    });
+    back.title = 'Your pass is still running there.';
+    const note = document.createElement('p');
+    note.className = 'int-visit-note';
+    note.textContent = `Your pass is for ${driftedScope.label || 'one page'} only. Anything else on ${domain} needs its own time.`;
+    actionsEl.appendChild(note);
+  }
 
   // Check-in: ask whether it worked before offering anything. The bottom bar's
   // "I'm done" stays as it was; this is the question in the page's own voice.
