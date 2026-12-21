@@ -1227,3 +1227,92 @@ describe('longerAllowance and schedule row controls use dedicated change types (
     });
   });
 });
+
+describe('Stage 2 options UI: YouTube UC... channel IDs, verified playlists, export/import, pending descriptions', () => {
+  const UC_ID = 'UCYO_jab_esuFRV4b17AJtAw';
+
+  it('accepts UC... channel IDs in buildRowAccountsField (loosening on add, immediate on remove)', async () => {
+    config.blockedDomains = ['youtube.com'];
+    config.domainLimits['youtube.com'] = { maxGrants: 0, allowedChannelIds: [] };
+    const field = ctx.buildRowAccountsField('youtube.com', 'YouTube', config.domainLimits['youtube.com'], noop);
+    const input = find(field, 'row-allow-input').children.find(c => c.tagName === 'input');
+    const addBtn = find(field, 'row-parts-add');
+    input.value = `https://www.youtube.com/channel/${UC_ID}`;
+    await fire(addBtn, 'click');
+    expect(saved).toEqual([]);
+    expect(gates).toHaveLength(1);
+    expect(gates[0]).toMatchObject({
+      changeType: 'allow_channel_ids',
+      domain: 'youtube.com',
+      newValue: [UC_ID]
+    });
+
+    // Removing an existing channelId saves immediately without a coach gate
+    config.domainLimits['youtube.com'] = { maxGrants: 0, allowedChannelIds: [UC_ID] };
+    const field2 = ctx.buildRowAccountsField('youtube.com', 'YouTube', config.domainLimits['youtube.com'], noop);
+    const removeBtn = find(field2, 'row-part-chip-remove');
+    await fire(removeBtn, 'click');
+    expect(saved).toHaveLength(1);
+    expect(saved[0].domainLimits['youtube.com'].allowedChannelIds).toBeUndefined();
+  });
+
+  it('verifies playlists via fetchYouTubePlaylist in buildRowPlaylistsField and gates additions', async () => {
+    const playlist = { id: 'PL_OS_2026', title: 'COMP301 2026', channelId: UC_ID, videoIds: ['vidOS010001', 'vidOS020001'] };
+    config.blockedDomains = ['youtube.com'];
+    config.domainLimits['youtube.com'] = { maxGrants: 0 };
+    ctx.sendBg = async (msg) => {
+      if (msg.action === 'getConfig') return structuredClone(config);
+      if (msg.action === 'fetchYouTubePlaylist') return { ok: true, playlist };
+      if (msg.action === 'saveSettings') saved.push(structuredClone(msg.config));
+      return { ok: true };
+    };
+
+    const field = ctx.buildRowPlaylistsField('youtube.com', 'YouTube', config.domainLimits['youtube.com'], noop);
+    const input = find(field, 'row-allow-input').children.find(c => c.tagName === 'input');
+    const addBtn = find(field, 'row-parts-add');
+    input.value = 'https://www.youtube.com/playlist?list=PL_OS_2026';
+    await fire(addBtn, 'click');
+    expect(saved).toEqual([]);
+    expect(gates).toHaveLength(1);
+    expect(gates[0]).toMatchObject({
+      changeType: 'allow_playlists',
+      domain: 'youtube.com',
+      newValue: [playlist]
+    });
+
+    // Removing an existing playlist saves immediately
+    config.domainLimits['youtube.com'] = { maxGrants: 0, allowedPlaylists: [playlist] };
+    const field2 = ctx.buildRowPlaylistsField('youtube.com', 'YouTube', config.domainLimits['youtube.com'], noop);
+    const removeBtn = find(field2, 'row-part-chip-remove');
+    await fire(removeBtn, 'click');
+    expect(saved).toHaveLength(1);
+    expect(saved[0].domainLimits['youtube.com'].allowedPlaylists).toBeUndefined();
+  });
+
+  it('describes new Stage 2 pending changes and round-trips Stage 2 keys in backup export/import', () => {
+    expect(ctx.describePendingChange({ changeType: 'allow_channel_ids', domain: 'youtube.com', newValue: [UC_ID] }, {}))
+      .toContain(UC_ID);
+    expect(ctx.describePendingChange({ changeType: 'allow_playlists', domain: 'youtube.com', newValue: [{ id: 'PL1', title: 'MIT OS' }] }, {}))
+      .toContain('MIT OS');
+    expect(ctx.describePendingChange({ changeType: 'loosen_study_profile', domain: null, newValue: { modules: [{ name: 'COMP301' }], projects: [] } }, {}))
+      .toContain('COMP301');
+    expect(ctx.describePendingChange({ changeType: 'enable_auto_judge_youtube', domain: null, newValue: true }, {}))
+      .toContain('automatic YouTube');
+    expect(ctx.describePendingChange({ changeType: 'increase_study_pass_cap', domain: null, newValue: 180 }, {}))
+      .toContain('180 min');
+
+    const exported = ctx.buildExportPayload({
+      blockedDomains: ['youtube.com'],
+      domainLimits: { 'youtube.com': { maxGrants: 0 } },
+      blockedApps: [],
+      studyProfile: { modules: [{ name: 'COMP301' }], projects: [{ name: 'Rust CLI' }] },
+      plannedEvents: [],
+      autoJudgeYouTube: false,
+      studyPassCapMinutes: 120
+    });
+    const imported = ctx.importedListConfig(exported);
+    expect(imported.studyProfile.modules[0].name).toBe('COMP301');
+    expect(imported.autoJudgeYouTube).toBe(false);
+    expect(imported.studyPassCapMinutes).toBe(120);
+  });
+});

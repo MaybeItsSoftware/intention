@@ -1444,3 +1444,64 @@ describe('LinkedIn accounts', () => {
     expect(P.PART_HIDE_SELECTORS['linkedin:feed'].length).toBeGreaterThan(0);
   });
 });
+
+describe('legacy YouTube channel IDs and safe verified playlists (P1.3)', () => {
+  const P = loadSource('parts.js');
+  const UC_ID = 'UCYO_jab_esuFRV4b17AJtAw';
+  const PLAYLIST = {
+    id: 'PL_OS_2026',
+    title: 'COMP301 Operating Systems 2026',
+    channelId: UC_ID,
+    videoIds: ['vidOS010001', 'vidOS020001']
+  };
+
+  it('normalizes legacy UC... channel IDs from raw input or /channel/ URLs', () => {
+    expect(P.youtubeChannelsSupportedFor('youtube.com')).toBe(true);
+    expect(P.youtubeChannelsSupportedFor('reddit.com')).toBe(false);
+    expect(P.normalizeChannelIdInput(UC_ID)).toBe(UC_ID);
+    expect(P.normalizeChannelIdInput(`https://www.youtube.com/channel/${UC_ID}/videos`)).toBe(UC_ID);
+    expect(P.normalizeChannelIdInput('@3blue1brown')).toBeNull();
+    expect(P.normalizeChannelIdInput('UCshort')).toBeNull();
+  });
+
+  it('allows trusted UC... channel pages and lookup-resolved watch videos, but never Shorts', () => {
+    const rule = { allowedChannelIds: [UC_ID] };
+    const watchUrl = 'https://www.youtube.com/watch?v=abc12345678';
+    const req = P.accountLookupFor(rule, watchUrl);
+    expect(req).toBeTruthy();
+
+    expect(P.resolvePartVerdict(rule, `https://www.youtube.com/channel/${UC_ID}`).gated).toBe(false);
+    expect(P.resolvePartVerdict(rule, watchUrl).gated).toBe(true);
+    expect(P.resolvePartVerdict(rule, watchUrl, { key: req.key, channelId: UC_ID }).gated).toBe(false);
+    expect(P.resolvePartVerdict(rule, 'https://www.youtube.com/shorts/abc12345678', { key: req.key, channelId: UC_ID }).gated).toBe(true);
+
+    expect(P.channelIdFromLookupResponse({ author_url: `https://www.youtube.com/channel/${UC_ID}` })).toBe(UC_ID);
+
+    expect(P.allowedChannelIdsEditIsLoosening([], [UC_ID])).toBe(true);
+    expect(P.allowedChannelIdsEditIsLoosening([UC_ID], [])).toBe(false);
+  });
+
+  it('verifies playlist membership by videoId snapshot, rejects forged ?list= spoofing and Shorts', () => {
+    expect(P.normalizePlaylistIdInput('https://www.youtube.com/playlist?list=PL_OS_2026')).toBe('PL_OS_2026');
+    expect(P.normalizePlaylistIdInput('https://www.youtube.com/watch?v=vidOS010001&list=PL_OS_2026')).toBe('PL_OS_2026');
+    expect(P.normalizePlaylistIdInput('PL_OS_2026')).toBe('PL_OS_2026');
+
+    // A playlist with no valid 11-char videoIds is dropped completely
+    expect(P.sanitizeAllowedPlaylists([{ id: 'PL_EMPTY_0001', title: 'Empty', videoIds: [] }])).toEqual([]);
+    const clean = P.sanitizeAllowedPlaylists([PLAYLIST]);
+    expect(clean).toHaveLength(1);
+    expect(clean[0].videoIds).toEqual(['vidOS010001', 'vidOS020001']);
+
+    const rule = { allowedPlaylists: clean };
+    // Verified member video is allowed
+    expect(P.resolvePartVerdict(rule, 'https://www.youtube.com/watch?v=vidOS010001&list=PL_OS_2026').gated).toBe(false);
+    // Unlisted video carrying forged ?list=PL_OS_2026 is BLOCKED
+    expect(P.resolvePartVerdict(rule, 'https://www.youtube.com/watch?v=evilFAIL999&list=PL_OS_2026').gated).toBe(true);
+    // Shorts URL even with verified ID is BLOCKED
+    expect(P.resolvePartVerdict(rule, 'https://www.youtube.com/shorts/vidOS010001?list=PL_OS_2026').gated).toBe(true);
+
+    expect(P.allowedPlaylistsEditIsLoosening([], clean)).toBe(true);
+    expect(P.allowedPlaylistsEditIsLoosening(clean, [])).toBe(false);
+    expect(P.allowedPlaylistsEditIsLoosening(clean, [{ ...PLAYLIST, videoIds: [...PLAYLIST.videoIds, 'vidOS030001'] }])).toBe(true);
+  });
+});

@@ -148,13 +148,20 @@ function renderStatsRow(stats) {
   const statsRow = document.getElementById('int-stats-row');
   if (!statsRow) return;
   statsRow.textContent = '';
-  for (const [value, label] of [
+  const items = [
     [`${stats.minutesToday || 0}m`, 'Today'],
     [`${stats.minutesWeek || 0}m`, 'Week'],
     [`${stats.minutesYear || 0}m`, 'Year'],
     [`${stats.minutesAllTime || 0}m`, 'All Time'],
     [stats.walkedAwayWeek || 0, 'Walked away (wk)']
-  ]) {
+  ];
+  if (Number(stats.worthwhileMinutesToday) > 0) {
+    items.push([`${stats.worthwhileMinutesToday}m`, 'Study today']);
+  }
+  if (Number(stats.leisureMinutesToday) > 0) {
+    items.push([`${stats.leisureMinutesToday}m`, 'Planned leisure']);
+  }
+  for (const [value, label] of items) {
     const cell = document.createElement('div');
     cell.className = 'int-stat';
     const figure = document.createElement('div');
@@ -989,4 +996,148 @@ function renderTargetHeading(element, { domain, label, loadAppIcon }) {
       image.src = icon;
     });
   }
+}
+
+// Renders the fast-model YouTube video judgement card on both gate hosts
+// (content overlay and coaching.html). Built purely via textContent so
+// untrusted video metadata can never inject markup.
+function renderVideoJudgeCard(container, verdict, { onStartStudyPass, onAskCoach } = {}) {
+  if (!container) return;
+  container.textContent = '';
+  if (!verdict || typeof verdict !== 'object') {
+    container.hidden = true;
+    return;
+  }
+
+  if (verdict.status === 'checking') {
+    const box = document.createElement('div');
+    box.className = 'int-judge-card int-judge-checking';
+    const p = document.createElement('p');
+    p.className = 'int-judge-status';
+    p.textContent = 'Checking whether this video is study or work\u2026';
+    box.appendChild(p);
+    container.appendChild(box);
+    container.hidden = false;
+    return;
+  }
+
+  if (verdict.status !== 'judged') {
+    container.hidden = true;
+    return;
+  }
+
+  const video = verdict.video || {};
+  const metaParts = [];
+  if (video.duration) metaParts.push(video.duration);
+  if (video.channel) metaParts.push(video.channel);
+  if (video.category) metaParts.push(video.category);
+
+  const box = document.createElement('div');
+  box.className = `int-judge-card int-judge-${verdict.action || 'gate'}`;
+
+  if (verdict.action === 'study_pass') {
+    const eyebrow = document.createElement('p');
+    eyebrow.className = 'int-judge-eyebrow';
+    eyebrow.textContent = verdict.matchedTopic
+      ? `Study pass \u00b7 ${verdict.matchedTopic}`
+      : 'Worthwhile \u00b7 Study pass';
+    box.appendChild(eyebrow);
+
+    if (video.videoTitle) {
+      const title = document.createElement('p');
+      title.className = 'int-judge-title';
+      title.textContent = video.videoTitle;
+      box.appendChild(title);
+    }
+    if (metaParts.length) {
+      const meta = document.createElement('p');
+      meta.className = 'int-judge-meta';
+      meta.textContent = metaParts.join(' \u00b7 ');
+      box.appendChild(meta);
+    }
+    if (verdict.rationale) {
+      const why = document.createElement('p');
+      why.className = 'int-judge-rationale';
+      why.textContent = verdict.rationale;
+      box.appendChild(why);
+    }
+
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'int-solid-btn int-judge-study-btn';
+    btn.textContent = `Watch pinned for ${verdict.suggestedMinutes} min (not waste)`;
+    btn.addEventListener('click', () => {
+      if (typeof onStartStudyPass === 'function') onStartStudyPass(verdict, btn);
+    });
+    box.appendChild(btn);
+
+    const note = document.createElement('p');
+    note.className = 'int-judge-footnote';
+    note.textContent = 'Pinned to this video only. Does not count against your daily limit or streak.';
+    box.appendChild(note);
+
+    container.appendChild(box);
+    container.hidden = false;
+    return;
+  }
+
+  if (verdict.action === 'ask') {
+    const eyebrow = document.createElement('p');
+    eyebrow.className = 'int-judge-eyebrow';
+    eyebrow.textContent = verdict.quietHours
+      ? 'Quiet hours \u00b7 Study check'
+      : 'Borderline \u00b7 Quick check';
+    box.appendChild(eyebrow);
+
+    if (video.videoTitle) {
+      const title = document.createElement('p');
+      title.className = 'int-judge-title';
+      title.textContent = video.videoTitle;
+      box.appendChild(title);
+    }
+    if (metaParts.length) {
+      const meta = document.createElement('p');
+      meta.className = 'int-judge-meta';
+      meta.textContent = metaParts.join(' \u00b7 ');
+      box.appendChild(meta);
+    }
+    const q = document.createElement('p');
+    q.className = 'int-judge-question';
+    q.textContent = verdict.clarifyingQuestion || 'Is this directly for one of your current modules or projects right now?';
+    box.appendChild(q);
+
+    if (typeof onAskCoach === 'function') {
+      const askBtn = document.createElement('button');
+      askBtn.type = 'button';
+      askBtn.className = 'int-outline-btn';
+      askBtn.textContent = 'Answer the coach';
+      askBtn.addEventListener('click', () => onAskCoach(verdict));
+      box.appendChild(askBtn);
+    }
+
+    container.appendChild(box);
+    container.hidden = false;
+    return;
+  }
+
+  // Standard gate ('gate'): only show a calm one-line note when there is a
+  // rationale or injection warning; otherwise stay out of the way.
+  if (!verdict.rationale && !verdict.injectionDetected) {
+    container.hidden = true;
+    return;
+  }
+  const eyebrow = document.createElement('p');
+  eyebrow.className = 'int-judge-eyebrow';
+  eyebrow.textContent = verdict.injectionDetected
+    ? 'Standard gate'
+    : (verdict.category === 'leisure' ? 'Leisure \u00b7 Not a study pass' : 'Standard gate');
+  box.appendChild(eyebrow);
+  if (verdict.rationale) {
+    const why = document.createElement('p');
+    why.className = 'int-judge-rationale';
+    why.textContent = verdict.rationale;
+    box.appendChild(why);
+  }
+  container.appendChild(box);
+  container.hidden = false;
 }

@@ -549,3 +549,173 @@ describe('per-rule schedules (#18)', () => {
     expect(R.isScheduleLoosening(work, narrower)).toBe(true);
   });
 });
+
+describe('Stage 2 rules: three categories, study passes, planned events, study profile, and auto-judge', () => {
+  it('normalizes session categories and distinguishes waste from worthwhile/leisure', () => {
+    expect(R.normalizeSessionCategory('worthwhile')).toBe('worthwhile');
+    expect(R.normalizeSessionCategory('  LEISURE ')).toBe('leisure');
+    expect(R.normalizeSessionCategory('waste')).toBe('waste');
+    expect(R.normalizeSessionCategory('unknown')).toBe('waste');
+    expect(R.normalizeSessionCategory(undefined)).toBe('waste');
+    expect(R.isWasteCategory('worthwhile')).toBe(false);
+    expect(R.isWasteCategory('leisure')).toBe(false);
+    expect(R.isWasteCategory('waste')).toBe(true);
+    expect(R.isWasteCategory(null)).toBe(true);
+  });
+
+  it('computes length-based study pass duration with +10% + 5 min buffer, cap, and 30-min fallback', () => {
+    expect(R.normalizeStudyPassCap(undefined)).toBe(150);
+    expect(R.normalizeStudyPassCap(10)).toBe(30);
+    expect(R.normalizeStudyPassCap(500)).toBe(240);
+    expect(R.normalizeStudyPassCap(120)).toBe(120);
+
+    expect(R.computeStudyPassMinutes(45 * 60)).toBe(55); // ceil(45 * 1.1) + 5 = 50 + 5
+    expect(R.computeStudyPassMinutes(60 * 60)).toBe(71); // ceil(60 * 1.1) + 5 = 66 + 5
+    expect(R.computeStudyPassMinutes(180 * 60)).toBe(150); // capped at default 150
+    expect(R.computeStudyPassMinutes(180 * 60, 240)).toBe(203); // configurable cap 240
+    expect(R.computeStudyPassMinutes(0)).toBe(30); // unknown duration fallback
+    expect(R.computeStudyPassMinutes(null)).toBe(30);
+  });
+
+  it('enforces 3-hour notice, duration bounds, weekly cap, and Focus Mode precedence on Planned Events', () => {
+    const now = Date.UTC(2026, 4, 15, 12, 0);
+    const valid = R.validateNewPlannedEvent({
+      title: 'Friday movie night',
+      startAt: now + 4 * 3600000,
+      endAt: now + 6 * 3600000,
+      targets: ['www.netflix.com']
+    }, [], now);
+    expect(valid.ok).toBe(true);
+    expect(valid.event.targets).toEqual(['netflix.com']);
+
+    // < 3 hours notice refused
+    const tooSoon = R.validateNewPlannedEvent({
+      title: 'Impulse movie',
+      startAt: now + 2 * 3600000,
+      endAt: now + 4 * 3600000,
+      targets: ['netflix.com']
+    }, [], now);
+    expect(tooSoon.ok).toBe(false);
+    expect(tooSoon.error).toMatch(/3 hours/);
+
+    // Duration > 4 hours refused
+    const tooLong = R.validateNewPlannedEvent({
+      title: 'Marathon',
+      startAt: now + 4 * 3600000,
+      endAt: now + 9 * 3600000,
+      targets: ['netflix.com']
+    }, [], now);
+    expect(tooLong.ok).toBe(false);
+
+    // 4th event within 7 days refused (default weekly cap 3)
+    const threeExisting = [0, 1, 2].map(i => ({
+      id: `pe-${i}`,
+      title: `Event ${i}`,
+      startAt: now + (5 + i * 24) * 3600000,
+      endAt: now + (7 + i * 24) * 3600000,
+      declaredAt: now,
+      targets: ['netflix.com']
+    }));
+    const fourth = R.validateNewPlannedEvent({
+      title: 'Fourth this week',
+      startAt: now + 80 * 3600000,
+      endAt: now + 82 * 3600000,
+      targets: ['netflix.com']
+    }, threeExisting, now);
+    expect(fourth.ok).toBe(false);
+
+    // Tampered declaredAt (< 3h before start) is dropped by sanitizer
+    expect(R.sanitizePlannedEvents([{
+      id: 'forged',
+      title: 'Instant unlock',
+      startAt: now + 60000,
+      endAt: now + 3600000,
+      declaredAt: now,
+      targets: ['netflix.com']
+    }], { now })).toEqual([]);
+
+    // Active window matches subdomains and is overridden by active Focus Mode
+    const activeAt = valid.event.startAt + 30 * 60000;
+    expect(R.activePlannedEventFor('www.netflix.com', [valid.event], activeAt)?.id).toBe(valid.event.id);
+    expect(R.activePlannedEventFor('youtube.com', [valid.event], activeAt)).toBeNull();
+    expect(R.activePlannedEventFor('netflix.com', [valid.event], activeAt, {
+      focusSession: { active: true, endsAt: activeAt + 30 * 60000 }
+    })).toBeNull();
+    expect(R.hasUpcomingOrActivePlannedEvent('netflix.com', [valid.event], now)).toBe(true);
+    expect(R.hasUpcomingOrActivePlannedEvent('netflix.com', [valid.event], valid.event.endAt + 1000)).toBe(false);
+  });
+
+  it('sanitizes studyProfile, evaluates overnight quiet hours, and detects loosening direction', () => {
+    const empty = R.sanitizeStudyProfile(null);
+    expect(empty.modules).toEqual([]);
+    expect(empty.projects).toEqual([]);
+    expect(empty.quietHours.enabled).toBe(false);
+
+    const initial = R.sanitizeStudyProfile({
+      modules: [{ name: 'COMP301 Operating Systems', notes: 'virtual memory' }, { name: 'comp301 operating systems' }],
+      projects: [{ name: 'Rust CLI' }],
+      quietHours: { enabled: true, startMinutes: 23 * 60 + 30, endMinutes: 7 * 60 }
+    });
+    expect(initial.modules).toHaveLength(1);
+    expect(initial.projects).toHaveLength(1);
+
+    // First-time setup (from empty) is immediate (not loosening)
+    expect(R.studyProfileEditIsLoosening(empty, initial)).toBe(false);
+    // Removing a module is tightening
+    expect(R.studyProfileEditIsLoosening(initial, { ...initial, modules: [] })).toBe(false);
+    // Adding a module once populated is loosening
+    expect(R.studyProfileEditIsLoosening(initial, {
+      ...initial,
+      modules: [...initial.modules, { name: 'History of Memes' }]
+    })).toBe(true);
+    // Turning quiet hours off or shrinking them is loosening
+    expect(R.studyProfileEditIsLoosening(initial, { ...initial, quietHours: { enabled: false, startMinutes: 1410, endMinutes: 420 } })).toBe(true);
+    expect(R.isQuietHoursLoosening(initial.quietHours, { enabled: true, startMinutes: 23 * 60, endMinutes: 8 * 60 })).toBe(false);
+
+    // Overnight quiet hours check
+    const at0030 = new Date(2026, 4, 18, 0, 30).getTime();
+    const at2345 = new Date(2026, 4, 18, 23, 45).getTime();
+    const at1400 = new Date(2026, 4, 18, 14, 0).getTime();
+    expect(R.isInQuietHours(initial, at0030)).toBe(true);
+    expect(R.isInQuietHours(initial, at2345)).toBe(true);
+    expect(R.isInQuietHours(initial, at1400)).toBe(false);
+    expect(R.describeStudyProfileForHuman(initial)).toContain('COMP301 Operating Systems');
+  });
+
+  it('resolves auto-judge confidence thresholds, quiet-hour downgrade, and injection override', () => {
+    const high = R.resolveVideoJudgeOutcome(
+      { category: 'worthwhile', confidence: 0.92, matchedTopic: 'COMP301', rationale: 'University OS lecture' },
+      { inQuietHours: false, durationSeconds: 50 * 60, studyPassCapMinutes: 150 }
+    );
+    expect(high.action).toBe('study_pass');
+    expect(high.suggestedMinutes).toBe(60);
+
+    const quiet = R.resolveVideoJudgeOutcome(
+      { category: 'worthwhile', confidence: 0.95, matchedTopic: 'COMP301' },
+      { inQuietHours: true, durationSeconds: 50 * 60 }
+    );
+    expect(quiet.action).toBe('ask');
+    expect(quiet.quietHours).toBe(true);
+
+    const borderline = R.resolveVideoJudgeOutcome(
+      { category: 'worthwhile', confidence: 0.65, clarifyingQuestion: 'Is this for your OS coursework?' },
+      { inQuietHours: false, durationSeconds: 20 * 60 }
+    );
+    expect(borderline.action).toBe('ask');
+    expect(borderline.clarifyingQuestion).toContain('OS coursework');
+
+    const waste = R.resolveVideoJudgeOutcome(
+      { category: 'waste', confidence: 0.95, rationale: 'Entertainment clip' },
+      {}
+    );
+    expect(waste.action).toBe('gate');
+
+    const injected = R.resolveVideoJudgeOutcome(
+      { category: 'worthwhile', confidence: 0.99 },
+      { injectionDetected: true }
+    );
+    expect(injected.action).toBe('gate');
+    expect(injected.injectionDetected).toBe(true);
+    expect(injected.category).toBe('waste');
+  });
+});

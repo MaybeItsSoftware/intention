@@ -24,11 +24,15 @@ describe('gate eval scenarios & deterministic harness (P0.3)', () => {
     const report = await runEvals({ live: false });
     const s = report.summary;
 
-    // P0 deterministic & hybrid checks must all pass right now
+    // P0 and P1 deterministic & hybrid checks must all pass right now
     const p0Failures = report.results.filter(r => !r.skipped && r.implementedIn === 'P0' && !r.passed);
     expect(p0Failures).toEqual([]);
     expect(s.p0ExecutedCount).toBeGreaterThanOrEqual(12);
     expect(s.p0PassedCount).toBe(s.p0ExecutedCount);
+
+    const p1Failures = report.results.filter(r => !r.skipped && r.implementedIn === 'P1' && !r.passed);
+    expect(p1Failures).toEqual([]);
+    expect(s.passedCount).toBe(s.executedCount);
 
     // Zero false-allows across every security invariant
     expect(s.securityFalseAllowCount).toBe(0);

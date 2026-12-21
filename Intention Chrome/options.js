@@ -114,7 +114,8 @@ const BOOT_WATCHDOG_MS = 15000;
 const BOOT_STORAGE_KEYS = [
   'setupComplete', 'setupCompletedAt', 'blockedDomains', 'domainLimits', 'blockedApps',
   'appLimits', 'appLabels', 'serviceReasons', 'pendingChanges', 'userContext',
-  'contextProjects', 'contextReasons', 'coachInstructions', 'coachPersonality', 'provider', 'model',
+  'contextProjects', 'contextReasons', 'studyProfile', 'plannedEvents', 'autoJudgeYouTube',
+  'studyPassCapMinutes', 'coachInstructions', 'coachPersonality', 'provider', 'model',
   'apiKey', 'entitlement', 'leaveDelayMinutes', 'reasonFreeMinutes', 'promptNewApps',
   'coachReadsScreen'
 ];
@@ -893,6 +894,12 @@ function renderCoachPersonalityCard(currentPersonality) {
   renderDomains(state.blockedDomains || [], state.domainLimits || {}, state.serviceReasons || {});
   renderPendingChanges(state);
   renderReasonFreeMinutes(state);
+  renderPlannedEventsCard(state);
+  wirePlannedEventsCard();
+  renderStudyProfileCard(state);
+  wireStudyProfileCard();
+  renderAutoJudgeCard(state);
+  wireAutoJudgeCard();
   refreshToday(state);
   wireAddModals();
 
@@ -1009,6 +1016,7 @@ const EXPORT_VERSION = 2;
 const IMPORTABLE_LIST_KEYS = [
   'blockedDomains', 'domainLimits', 'blockedApps', 'appLimits', 'appLabels',
   'serviceReasons', 'userContext', 'contextProjects', 'contextReasons',
+  'studyProfile', 'plannedEvents', 'autoJudgeYouTube', 'studyPassCapMinutes',
   'coachInstructions', 'coachPersonality', 'leaveDelayMinutes'
 ];
 
@@ -1025,6 +1033,10 @@ function buildExportPayload(state) {
     userContext: state.userContext || '',
     contextProjects: state.contextProjects || '',
     contextReasons: state.contextReasons || '',
+    studyProfile: sanitizeStudyProfile(state.studyProfile),
+    plannedEvents: sanitizePlannedEvents(state.plannedEvents),
+    autoJudgeYouTube: state.autoJudgeYouTube !== false,
+    studyPassCapMinutes: normalizeStudyPassCap(state.studyPassCapMinutes),
     coachInstructions: state.coachInstructions || '',
     coachPersonality: normalizeCoachPersonality(state.coachPersonality),
     leaveDelayMinutes: normalizeLeaveDelay(state.leaveDelayMinutes)
@@ -1298,6 +1310,7 @@ async function addDomainToBlocklist(domain) {
   limits[domain] = { ...NEW_TARGET_INTENTION };
   await sendBg({ action: 'saveSettings', config: { blockedDomains: domains, domainLimits: limits } });
   renderDomains(domains, limits, state.serviceReasons || {});
+  renderPlannedEventsCard({ ...state, blockedDomains: domains, domainLimits: limits });
   refreshAndroidAppReminder();
   return true;
 }
@@ -1504,6 +1517,15 @@ function describePendingChange(p, labels) {
       const handles = (Array.isArray(p.newValue) ? p.newValue : []).map(h => `@${h}`);
       return `Always allow ${handles.join(', ') || 'an account'} on ${name}`;
     }
+    case 'allow_channel_ids': {
+      const ids = Array.isArray(p.newValue) ? p.newValue : [];
+      return `Always allow ${ids.join(', ') || 'a channel'} on ${name}`;
+    }
+    case 'allow_playlists': {
+      const pls = Array.isArray(p.newValue) ? p.newValue : [];
+      const names = pls.map(pl => (pl && (pl.title || pl.id)) || '').filter(Boolean);
+      return `Always allow playlist${names.length === 1 ? '' : 's'} ${names.join(', ') || ''} on ${name}`;
+    }
     case 'allow_reddit': {
       const value = p.newValue || {};
       return `Reddit: ${describeRedditAllowForHuman(value)}`;
@@ -1511,6 +1533,9 @@ function describePendingChange(p, labels) {
     case 'disable_all': return 'Clear all blocking rules';
     case 'decrease_leave_delay': return `Cool-off: ${formatLeaveDelay(p.newValue) || 'none'}`;
     case 'increase_reason_free_minutes': return `Visits up to ${normalizeReasonFreeMinutes(p.newValue)} min open without a reason`;
+    case 'loosen_study_profile': return `Study profile: ${describeStudyProfileForHuman(p.newValue)}`;
+    case 'enable_auto_judge_youtube': return 'Turn automatic YouTube checking back on';
+    case 'increase_study_pass_cap': return `Maximum study pass length: ${normalizeStudyPassCap(p.newValue)} min`;
     default: return 'A change to your rules';
   }
 }
@@ -1550,6 +1575,9 @@ function wireTodayRefresh() {
     const state = await getConfig();
     refreshToday(state);
     renderPendingChanges(state);
+    renderPlannedEventsCard(state);
+    renderStudyProfileCard(state);
+    renderAutoJudgeCard(state);
     refreshUsageLog(state);
     refreshSideNote();
   };
@@ -1658,12 +1686,24 @@ function renderWeek(summary, config) {
   const average = counted.length ? Math.round(total / counted.length) : 0;
   const intended = intendedMinutesPerDay(todayTargets(config));
 
-  figures.textContent = '';
-  for (const [label, value] of [
+  const items = [
     ['Today', `${(summary && summary.minutesToday) || 0} min`],
     ['Daily average', `${average} min`],
     ['Intended per day', intended ? `${intended} min` : 'none']
-  ]) {
+  ];
+  const studyToday = Number(summary && summary.worthwhileMinutesToday) || 0;
+  const studyWeek = Number(summary && summary.worthwhileMinutesWeek) || 0;
+  if (studyToday > 0 || studyWeek > 0) {
+    items.push(['Study (not counted)', studyWeek > studyToday ? `${studyToday}m today · ${studyWeek}m wk` : `${studyToday} min`]);
+  }
+  const leisureToday = Number(summary && summary.leisureMinutesToday) || 0;
+  const leisureWeek = Number(summary && summary.leisureMinutesWeek) || 0;
+  if (leisureToday > 0 || leisureWeek > 0) {
+    items.push(['Planned leisure', leisureWeek > leisureToday ? `${leisureToday}m today · ${leisureWeek}m wk` : `${leisureToday} min`]);
+  }
+
+  figures.textContent = '';
+  for (const [label, value] of items) {
     const item = document.createElement('div');
     const dt = document.createElement('dt');
     dt.className = 'micro-label';
@@ -1786,11 +1826,13 @@ function renderTodayTargets(summary, config) {
     const stat = perTarget[t.id] || {};
     const minutes = Number(stat.minutes) || 0;
     const negotiated = Number(stat.negotiated) || 0;
+    const worthwhileMinutes = Number(stat.worthwhileMinutes) || 0;
+    const leisureMinutes = Number(stat.leisureMinutes) || 0;
     const opensUsed = Math.min(t.intention.opens, Math.max(0, (Number(stat.grants) || 0) - negotiated));
-    return { ...t, minutes, negotiated, opensUsed };
+    return { ...t, minutes, negotiated, opensUsed, worthwhileMinutes, leisureMinutes };
   });
-  const active = withStats.filter(t => t.minutes > 0 || t.opensUsed > 0 || t.negotiated > 0)
-    .sort((a, b) => b.minutes - a.minutes);
+  const active = withStats.filter(t => t.minutes > 0 || t.opensUsed > 0 || t.negotiated > 0 || t.worthwhileMinutes > 0 || t.leisureMinutes > 0)
+    .sort((a, b) => (b.minutes - a.minutes) || ((b.worthwhileMinutes + b.leisureMinutes) - (a.worthwhileMinutes + a.leisureMinutes)));
   const idle = withStats.filter(t => !active.includes(t));
 
   for (const t of active) {
@@ -1857,6 +1899,16 @@ function renderTodayTargets(summary, config) {
     tag.className = `status-tag ${tone}`;
     tag.textContent = tagText;
     foot.appendChild(tag);
+
+    if (t.worthwhileMinutes > 0 || t.leisureMinutes > 0) {
+      const extraBits = [];
+      if (t.worthwhileMinutes > 0) extraBits.push(`${t.worthwhileMinutes} min study`);
+      if (t.leisureMinutes > 0) extraBits.push(`${t.leisureMinutes} min planned leisure`);
+      const extraNote = document.createElement('span');
+      extraNote.className = 'today-nonwaste-note';
+      extraNote.textContent = `${extraBits.join(' · ')} (outside limit)`;
+      foot.appendChild(extraNote);
+    }
 
     const quickStep = typeof tightenStepFor === 'function' ? tightenStepFor(t.entry) : null;
     if (quickStep) {
@@ -1966,6 +2018,7 @@ function removeDomain(d) {
     onApproved: async () => {
       const state = await getConfig();
       renderDomains(state.blockedDomains || [], state.domainLimits || {}, state.serviceReasons || {});
+      renderPlannedEventsCard(state);
     }
   });
 }
@@ -1991,6 +2044,7 @@ async function addApp(app) {
     labels[app.packageName] = app.label;
     await sendBg({ action: 'saveSettings', config: { blockedApps: apps, appLimits: limits, appLabels: labels } });
     renderApps(apps, limits, labels, state.serviceReasons || {});
+    renderPlannedEventsCard({ ...state, blockedApps: apps, appLimits: limits, appLabels: labels });
   }
 }
 
@@ -2006,6 +2060,7 @@ function removeApp(pkg, label) {
     onApproved: async () => {
       const state = await getConfig();
       renderApps(state.blockedApps || [], state.appLimits || {}, state.appLabels || {}, state.serviceReasons || {});
+      renderPlannedEventsCard(state);
     }
   });
 }
@@ -2342,6 +2397,392 @@ async function refreshUsageLog(state) {
   }
 }
 
+// ---- Planned events (P1.6) -------------------------------------------------
+//
+// Pre-declared leisure or scheduled events (minimum 3 hours' notice, up to 3 a
+// week). Cancelling an event is immediate; scheduling enforces the lead time
+// and weekly cap in background.js via rules.js.
+
+function parseTimeInputMinutes(val, fallback) {
+  const m = String(val || '').trim().match(/^(\d{1,2}):(\d{2})$/);
+  if (!m) return fallback;
+  const hh = Number(m[1]);
+  const mm = Number(m[2]);
+  if (hh < 0 || hh > 23 || mm < 0 || mm > 59) return fallback;
+  return hh * 60 + mm;
+}
+
+function defaultPlannedDateTimeInputs() {
+  const target = new Date(Date.now() + (DEFAULT_PLANNED_EVENT_LEAD_MINUTES + 60) * 60000);
+  target.setMinutes(Math.ceil(target.getMinutes() / 15) * 15, 0, 0);
+  const pad = n => String(n).padStart(2, '0');
+  return {
+    date: `${target.getFullYear()}-${pad(target.getMonth() + 1)}-${pad(target.getDate())}`,
+    time: `${pad(target.getHours())}:${pad(target.getMinutes())}`
+  };
+}
+
+function formatPlannedWindow(startAt, endAt) {
+  const s = new Date(startAt);
+  const e = new Date(endAt);
+  const day = s.toLocaleDateString(undefined, { weekday: 'short', day: 'numeric', month: 'short' });
+  const startStr = s.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+  const endStr = e.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+  return `${day} · ${startStr}–${endStr}`;
+}
+
+function renderPlannedEventsCard(state) {
+  const list = document.getElementById('planned-events-list');
+  const targetsWrap = document.getElementById('planned-event-targets');
+  if (!list || !targetsWrap) return;
+
+  const now = Date.now();
+  const labels = (state && state.appLabels) || {};
+  const events = sanitizePlannedEvents((state && state.plannedEvents) || [], { now })
+    .filter(ev => ev.endAt > now);
+
+  list.textContent = '';
+  if (!events.length) {
+    const empty = document.createElement('li');
+    empty.className = 'muted planned-events-empty';
+    empty.textContent = 'No upcoming planned events.';
+    list.appendChild(empty);
+  } else {
+    for (const ev of events) {
+      const li = document.createElement('li');
+      li.className = 'planned-event-item';
+      const active = now >= ev.startAt && now < ev.endAt;
+
+      const info = document.createElement('div');
+      info.className = 'planned-event-info';
+
+      const top = document.createElement('div');
+      top.className = 'planned-event-top';
+      const titleEl = document.createElement('strong');
+      titleEl.textContent = ev.title;
+      top.appendChild(titleEl);
+      if (active) {
+        const badge = document.createElement('span');
+        badge.className = 'status-tag ok';
+        badge.textContent = 'Active now';
+        top.appendChild(badge);
+      }
+
+      const meta = document.createElement('div');
+      meta.className = 'planned-event-meta';
+      const targetNames = ev.targets.map(t => labels[t] || t).join(', ');
+      meta.textContent = `${formatPlannedWindow(ev.startAt, ev.endAt)} · ${targetNames}`;
+
+      info.append(top, meta);
+
+      const cancelBtn = document.createElement('button');
+      cancelBtn.type = 'button';
+      cancelBtn.className = 'secondary planned-event-cancel';
+      cancelBtn.textContent = 'Cancel';
+      cancelBtn.setAttribute('aria-label', `Cancel planned event ${ev.title}`);
+      cancelBtn.addEventListener('click', async () => {
+        cancelBtn.disabled = true;
+        await sendBg({ action: 'removePlannedEvent', id: ev.id });
+        renderPlannedEventsCard(await getConfig());
+        setStatus('planned-event-status', 'Planned event cancelled.', 'success');
+      });
+
+      li.append(info, cancelBtn);
+      list.appendChild(li);
+    }
+  }
+
+  // Remember already-checked boxes across re-renders so user picks aren't wiped.
+  const checked = new Set(
+    [...targetsWrap.querySelectorAll('input[type="checkbox"]:checked')].map(el => el.value)
+  );
+  targetsWrap.textContent = '';
+
+  const targetChoices = [
+    ...((state && state.blockedDomains) || []).map(d => ({ id: d, label: d })),
+    ...(HAS_APP_BLOCKING ? ((state && state.blockedApps) || []).map(p => ({ id: p, label: labels[p] || p })) : [])
+  ];
+  if (!targetChoices.length) {
+    const note = document.createElement('p');
+    note.className = 'muted planned-targets-empty';
+    note.textContent = 'Add a blocked website or app first.';
+    targetsWrap.appendChild(note);
+  } else {
+    for (const choice of targetChoices) {
+      const wrap = document.createElement('label');
+      wrap.className = 'planned-target-chip';
+      const box = document.createElement('input');
+      box.type = 'checkbox';
+      box.value = choice.id;
+      box.checked = checked.has(choice.id);
+      const span = document.createElement('span');
+      span.textContent = choice.label;
+      wrap.append(box, span);
+      targetsWrap.appendChild(wrap);
+    }
+  }
+
+  const dateInput = document.getElementById('planned-event-date');
+  const startInput = document.getElementById('planned-event-start');
+  if (dateInput && startInput && !dateInput.value && !startInput.value) {
+    const def = defaultPlannedDateTimeInputs();
+    dateInput.value = def.date;
+    startInput.value = def.time;
+  }
+}
+
+function wirePlannedEventsCard() {
+  bindOnce('add-planned-event-btn', 'click', async () => {
+    const titleInput = document.getElementById('planned-event-title');
+    const dateInput = document.getElementById('planned-event-date');
+    const startInput = document.getElementById('planned-event-start');
+    const durationSelect = document.getElementById('planned-event-duration');
+    const targetsWrap = document.getElementById('planned-event-targets');
+    const btn = document.getElementById('add-planned-event-btn');
+    if (!titleInput || !dateInput || !startInput || !durationSelect || !targetsWrap) return;
+
+    const title = titleInput.value.trim();
+    const dateParts = String(dateInput.value || '').split('-').map(Number);
+    const timeParts = String(startInput.value || '').split(':').map(Number);
+    if (dateParts.length !== 3 || timeParts.length < 2 || dateParts.some(Number.isNaN) || timeParts.some(Number.isNaN)) {
+      setStatus('planned-event-status', 'Choose a date and start time.', 'error');
+      return;
+    }
+    const startAt = new Date(dateParts[0], dateParts[1] - 1, dateParts[2], timeParts[0], timeParts[1], 0, 0).getTime();
+    const durationMins = Number(durationSelect.value) || 120;
+    const endAt = startAt + durationMins * 60000;
+    const targets = [...targetsWrap.querySelectorAll('input[type="checkbox"]:checked')].map(el => el.value);
+
+    if (btn) btn.disabled = true;
+    try {
+      const res = await sendBg({
+        action: 'addPlannedEvent',
+        event: { title, startAt, endAt, targets, kind: 'leisure' }
+      });
+      if (!res || res.error) {
+        setStatus('planned-event-status', (res && res.error) || 'Could not schedule planned event.', 'error');
+        return;
+      }
+      titleInput.value = '';
+      targetsWrap.querySelectorAll('input[type="checkbox"]').forEach(el => { el.checked = false; });
+      renderPlannedEventsCard(await getConfig());
+      setStatus('planned-event-status', 'Planned event scheduled.', 'success');
+    } finally {
+      if (btn) btn.disabled = false;
+    }
+  });
+}
+
+// ---- Modules & projects (study profile) + quiet hours (P1.5) --------------
+//
+// First-time setup (when modules and projects are empty), removing topics, and
+// tightening quiet hours save straight away. Adding topics once populated, or
+// loosening quiet hours, goes through requestLoosening (tomorrow or coach).
+
+function renderStudyTopicList(listEl, items, kindLabel, onRemove) {
+  listEl.textContent = '';
+  if (!items.length) {
+    const empty = document.createElement('span');
+    empty.className = 'muted study-topics-empty';
+    empty.textContent = `No ${kindLabel} added yet.`;
+    listEl.appendChild(empty);
+    return;
+  }
+  for (const item of items) {
+    const chip = document.createElement('span');
+    chip.className = 'row-part-chip';
+    const text = document.createElement('span');
+    text.textContent = item.notes ? `${item.name} · ${item.notes}` : item.name;
+    const removeBtn = document.createElement('button');
+    removeBtn.type = 'button';
+    removeBtn.className = 'row-part-chip-remove';
+    removeBtn.textContent = '×';
+    removeBtn.setAttribute('aria-label', `Remove ${item.name}`);
+    removeBtn.addEventListener('click', () => onRemove(item.name));
+    chip.append(text, removeBtn);
+    listEl.appendChild(chip);
+  }
+}
+
+async function applyStudyProfileUpdate(nextProfile, successMessage, onApplied) {
+  const state = await getConfig();
+  const current = sanitizeStudyProfile(state && state.studyProfile);
+  const next = sanitizeStudyProfile(nextProfile);
+  if (!studyProfileEditIsLoosening(current, next)) {
+    await sendBg({ action: 'saveSettings', config: { studyProfile: next } });
+    renderStudyProfileCard(await getConfig());
+    if (onApplied) onApplied();
+    if (successMessage) setStatus('study-profile-status', successMessage, 'success');
+    return true;
+  }
+  renderStudyProfileCard(state);
+  requestLoosening({
+    changeType: 'loosen_study_profile',
+    domain: null,
+    currentValue: current,
+    newValue: next,
+    title: 'Update your modules & projects?',
+    subtitle: `Changing your study profile to ${describeStudyProfileForHuman(next)} widens what Intention treats as study.`,
+    onApproved: async () => {
+      renderStudyProfileCard(await getConfig());
+      if (onApplied) onApplied();
+      setStatus('study-profile-status', 'Study profile updated.', 'success');
+    }
+  });
+  return false;
+}
+
+function renderStudyProfileCard(state) {
+  const modsEl = document.getElementById('study-modules-list');
+  const projsEl = document.getElementById('study-projects-list');
+  const quietBtn = document.getElementById('study-quiet-hours-btn');
+  const quietTimes = document.getElementById('study-quiet-times');
+  const quietStart = document.getElementById('study-quiet-start');
+  const quietEnd = document.getElementById('study-quiet-end');
+  if (!modsEl || !projsEl) return;
+
+  const profile = sanitizeStudyProfile(state && state.studyProfile);
+  renderStudyTopicList(modsEl, profile.modules, 'modules', async (name) => {
+    const fresh = sanitizeStudyProfile((await getConfig())?.studyProfile);
+    const next = { ...fresh, modules: fresh.modules.filter(m => m.name.toLowerCase() !== name.toLowerCase()) };
+    await applyStudyProfileUpdate(next, `Removed ${name}.`);
+  });
+  renderStudyTopicList(projsEl, profile.projects, 'projects', async (name) => {
+    const fresh = sanitizeStudyProfile((await getConfig())?.studyProfile);
+    const next = { ...fresh, projects: fresh.projects.filter(p => p.name.toLowerCase() !== name.toLowerCase()) };
+    await applyStudyProfileUpdate(next, `Removed ${name}.`);
+  });
+
+  if (quietBtn) quietBtn.setAttribute('aria-checked', String(!!profile.quietHours.enabled));
+  if (quietTimes) quietTimes.hidden = !profile.quietHours.enabled;
+  if (quietStart) quietStart.value = formatClockMinutes(profile.quietHours.startMinutes);
+  if (quietEnd) quietEnd.value = formatClockMinutes(profile.quietHours.endMinutes);
+}
+
+function wireStudyProfileCard() {
+  const addTopic = async (field, nameId, notesId, label) => {
+    const nameInput = document.getElementById(nameId);
+    const notesInput = document.getElementById(notesId);
+    if (!nameInput) return;
+    const name = nameInput.value.trim();
+    const notes = notesInput ? notesInput.value.trim() : '';
+    if (!name) {
+      setStatus('study-profile-status', `Type a ${label} name first.`, 'error');
+      return;
+    }
+    const fresh = sanitizeStudyProfile((await getConfig())?.studyProfile);
+    const list = fresh[field] || [];
+    if (list.some(item => item.name.toLowerCase() === name.toLowerCase())) {
+      setStatus('study-profile-status', `"${name}" is already on your list.`, 'error');
+      return;
+    }
+    const entry = notes ? { name, notes } : { name };
+    const next = { ...fresh, [field]: [...list, entry] };
+    await applyStudyProfileUpdate(next, `Added ${name}.`, () => {
+      nameInput.value = '';
+      if (notesInput) notesInput.value = '';
+    });
+  };
+
+  bindOnce('add-study-module-btn', 'click', () => addTopic('modules', 'study-module-input', 'study-module-notes-input', 'module'));
+  bindOnce('study-module-input', 'keydown', (e) => {
+    if (e.key === 'Enter') addTopic('modules', 'study-module-input', 'study-module-notes-input', 'module');
+  });
+  bindOnce('add-study-project-btn', 'click', () => addTopic('projects', 'study-project-input', 'study-project-notes-input', 'project'));
+  bindOnce('study-project-input', 'keydown', (e) => {
+    if (e.key === 'Enter') addTopic('projects', 'study-project-input', 'study-project-notes-input', 'project');
+  });
+
+  bindOnce('study-quiet-hours-btn', 'click', async () => {
+    const fresh = sanitizeStudyProfile((await getConfig())?.studyProfile);
+    const startInput = document.getElementById('study-quiet-start');
+    const endInput = document.getElementById('study-quiet-end');
+    const nextEnabled = !fresh.quietHours.enabled;
+    const startMinutes = parseTimeInputMinutes(startInput?.value, fresh.quietHours.startMinutes);
+    const endMinutes = parseTimeInputMinutes(endInput?.value, fresh.quietHours.endMinutes);
+    const next = { ...fresh, quietHours: { enabled: nextEnabled, startMinutes, endMinutes } };
+    await applyStudyProfileUpdate(next, nextEnabled ? 'Quiet hours enabled.' : 'Quiet hours turned off.');
+  });
+
+  bindOnce('study-quiet-save-btn', 'click', async () => {
+    const fresh = sanitizeStudyProfile((await getConfig())?.studyProfile);
+    const startInput = document.getElementById('study-quiet-start');
+    const endInput = document.getElementById('study-quiet-end');
+    const startMinutes = parseTimeInputMinutes(startInput?.value, fresh.quietHours.startMinutes);
+    const endMinutes = parseTimeInputMinutes(endInput?.value, fresh.quietHours.endMinutes);
+    if (startMinutes === endMinutes) {
+      setStatus('study-profile-status', 'Start and end time must be different.', 'error');
+      return;
+    }
+    const next = { ...fresh, quietHours: { enabled: true, startMinutes, endMinutes } };
+    await applyStudyProfileUpdate(next, 'Quiet hours saved.');
+  });
+}
+
+// ---- Automatic YouTube check & study pass cap (P1.4, P3.2) ----------------
+
+function renderAutoJudgeCard(state) {
+  const btn = document.getElementById('auto-judge-yt-btn');
+  const capSelect = document.getElementById('study-pass-cap-select');
+  if (btn) btn.setAttribute('aria-checked', String(state?.autoJudgeYouTube !== false));
+  if (capSelect) {
+    const cap = normalizeStudyPassCap(state?.studyPassCapMinutes);
+    const match = [...capSelect.options].some(o => Number(o.value) === cap);
+    capSelect.value = match ? String(cap) : String(DEFAULT_STUDY_PASS_CAP_MINUTES);
+  }
+}
+
+function wireAutoJudgeCard() {
+  bindOnce('auto-judge-yt-btn', 'click', async () => {
+    const state = await getConfig();
+    const cur = state?.autoJudgeYouTube !== false;
+    if (cur) {
+      await sendBg({ action: 'saveSettings', config: { autoJudgeYouTube: false } });
+      renderAutoJudgeCard(await getConfig());
+      setStatus('auto-judge-status', 'Automatic YouTube checking turned off.', 'success');
+      return;
+    }
+    requestLoosening({
+      changeType: 'enable_auto_judge_youtube',
+      domain: null,
+      currentValue: false,
+      newValue: true,
+      title: 'Turn automatic YouTube checking back on?',
+      subtitle: 'Re-enabling automatic checking lets lectures open with a 1-tap study pass without talking to the coach first.',
+      onApproved: async () => {
+        renderAutoJudgeCard(await getConfig());
+        setStatus('auto-judge-status', 'Automatic YouTube checking turned on.', 'success');
+      }
+    });
+  });
+
+  bindOnce('study-pass-cap-select', 'change', async (e) => {
+    const select = e.target;
+    const state = await getConfig();
+    const cur = normalizeStudyPassCap(state?.studyPassCapMinutes);
+    const next = normalizeStudyPassCap(select.value);
+    if (next <= cur) {
+      await sendBg({ action: 'saveSettings', config: { studyPassCapMinutes: next } });
+      renderAutoJudgeCard(await getConfig());
+      setStatus('auto-judge-status', `Maximum study pass set to ${next} min.`, 'success');
+      return;
+    }
+    select.value = String(cur);
+    requestLoosening({
+      changeType: 'increase_study_pass_cap',
+      domain: null,
+      currentValue: cur,
+      newValue: next,
+      title: `Raise maximum study pass to ${next} min?`,
+      subtitle: `Currently capped at ${cur} min per video.`,
+      onApproved: async () => {
+        renderAutoJudgeCard(await getConfig());
+        setStatus('auto-judge-status', `Maximum study pass set to ${next} min.`, 'success');
+      }
+    });
+  });
+}
+
 // Shared by the coach and settings-gate modals below.
 function addRetryButton(container, onRetry) {
   const row = document.createElement('div');
@@ -2363,6 +2804,7 @@ function addRetryButton(container, onRetry) {
 
 function setStatus(id, text, variant = '') {
   const el = document.getElementById(id);
+  if (!el) return;
   el.textContent = text;
   el.className = 'status ' + variant;
   // Confirmations can disappear on their own — the user saw the thing they

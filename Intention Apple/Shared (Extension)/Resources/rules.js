@@ -645,3 +645,399 @@ function describeSchedule(raw) {
         : schedule.days.map(d => DAY_SHORT_NAMES[d]).join(', ');
   return `${daysLabel}, ${formatClockMinutes(schedule.startMinutes)}\u2013${formatClockMinutes(schedule.endMinutes)}`;
 }
+
+
+// ===========================================================================
+// THREE CATEGORIES — worthwhile, planned leisure, and waste (P1.1)
+// ===========================================================================
+//
+// Only 'waste' counts against daily intentions and streaks. Worthwhile study
+// and pre-planned leisure are tracked separately so watching a lecture or a
+// planned film does not pollute waste limits or break streaks. Absent or
+// unknown values always default to 'waste' for full backward compatibility.
+
+const SESSION_CATEGORIES = ['waste', 'worthwhile', 'leisure'];
+
+function normalizeSessionCategory(value) {
+  const key = typeof value === 'string' ? value.trim().toLowerCase() : '';
+  return SESSION_CATEGORIES.includes(key) ? key : 'waste';
+}
+
+function isWasteCategory(value) {
+  return normalizeSessionCategory(value) === 'waste';
+}
+
+
+// ===========================================================================
+// LECTURE / STUDY PASS — length-based, pinned to the video (P1.4)
+// ===========================================================================
+//
+// Study passes cover the full video with a small buffer (+10% + 5 min) so
+// lectures are never cut off mid-sentence, capped at 150 min by default (hard
+// ceiling 240 min). When video length is unknown, a conservative 30-min pass
+// is granted and can be topped up once the player reports the real duration.
+
+const DEFAULT_STUDY_PASS_CAP_MINUTES = 150;
+const MIN_STUDY_PASS_CAP_MINUTES = 30;
+const MAX_STUDY_PASS_CAP_MINUTES = 240;
+const STUDY_PASS_FALLBACK_MINUTES = 30;
+
+function normalizeStudyPassCap(value) {
+  if (value === undefined || value === null || value === '') return DEFAULT_STUDY_PASS_CAP_MINUTES;
+  const n = Number(value);
+  if (!Number.isFinite(n) || n <= 0) return DEFAULT_STUDY_PASS_CAP_MINUTES;
+  return Math.max(MIN_STUDY_PASS_CAP_MINUTES, Math.min(MAX_STUDY_PASS_CAP_MINUTES, Math.floor(n)));
+}
+
+function computeStudyPassMinutes(durationSeconds, capMinutes = DEFAULT_STUDY_PASS_CAP_MINUTES) {
+  const cap = normalizeStudyPassCap(capMinutes);
+  const secs = Number(durationSeconds);
+  if (!Number.isFinite(secs) || secs <= 0) return Math.min(cap, STUDY_PASS_FALLBACK_MINUTES);
+  const raw = Math.ceil((secs * 11) / 600) + 5;
+  return Math.max(5, Math.min(cap, raw));
+}
+
+
+// ===========================================================================
+// PLANNED EVENTS — cold-state deliberate leisure (P1.6)
+// ===========================================================================
+//
+// Planned events (e.g. "Movie night Friday 20:00–23:00") must be declared at
+// least 3 hours ahead. Inside the window the covered targets open without
+// nagging, waste accounting, or streak penalty. An active Focus session always
+// takes precedence over planned events.
+
+const DEFAULT_PLANNED_EVENT_LEAD_MINUTES = 180;
+const MIN_PLANNED_EVENT_DURATION_MINUTES = 15;
+const MAX_PLANNED_EVENT_DURATION_MINUTES = 240;
+const DEFAULT_PLANNED_EVENTS_PER_WEEK = 3;
+const MAX_PLANNED_EVENTS_STORED = 30;
+const PLANNED_EVENT_RETENTION_MS = 14 * 24 * 60 * 60 * 1000;
+
+function normalizePlannedTarget(value) {
+  return String(value == null ? '' : value).trim().toLowerCase().replace(/^www\./, '').replace(/\.+$/, '');
+}
+
+function plannedTargetMatches(target, eventTarget) {
+  const t = normalizePlannedTarget(target);
+  const e = normalizePlannedTarget(eventTarget);
+  return !!t && !!e && (t === e || t.endsWith(`.${e}`));
+}
+
+function sanitizePlannedEvent(raw, { minLeadMinutes = DEFAULT_PLANNED_EVENT_LEAD_MINUTES } = {}) {
+  if (!raw || typeof raw !== 'object') return null;
+  const title = String(raw.title == null ? '' : raw.title).replace(/\s+/g, ' ').trim().slice(0, 120);
+  if (title.length < 1) return null;
+  const startAt = Number(raw.startAt);
+  const endAt = Number(raw.endAt);
+  const declaredAt = Number(raw.declaredAt);
+  if (!Number.isFinite(startAt) || !Number.isFinite(endAt) || !Number.isFinite(declaredAt)) return null;
+  if (startAt <= 0 || endAt <= startAt || declaredAt <= 0) return null;
+  const durationMinutes = (endAt - startAt) / 60000;
+  if (durationMinutes < MIN_PLANNED_EVENT_DURATION_MINUTES || durationMinutes > MAX_PLANNED_EVENT_DURATION_MINUTES) {
+    return null;
+  }
+  const leadMs = Math.max(0, Number(minLeadMinutes) || 0) * 60000;
+  if (startAt - declaredAt < leadMs) return null;
+  const rawTargets = Array.isArray(raw.targets) ? raw.targets : [];
+  const targets = [];
+  for (const item of rawTargets) {
+    if (targets.length >= 10) break;
+    const clean = normalizePlannedTarget(item);
+    if (clean && !targets.includes(clean)) targets.push(clean);
+  }
+  if (!targets.length) return null;
+  const rawId = typeof raw.id === 'string' ? raw.id.trim().slice(0, 80) : '';
+  const id = rawId || `pe-${startAt}-${endAt}`;
+  const kind = raw.kind === 'worthwhile' ? 'worthwhile' : 'leisure';
+  return { id, title, startAt, endAt, targets, declaredAt, kind };
+}
+
+function sanitizePlannedEvents(rawList, { now = Date.now(), minLeadMinutes = DEFAULT_PLANNED_EVENT_LEAD_MINUTES } = {}) {
+  if (!Array.isArray(rawList)) return [];
+  const out = [];
+  const seen = new Set();
+  for (const item of rawList) {
+    const clean = sanitizePlannedEvent(item, { minLeadMinutes });
+    if (!clean) continue;
+    if (clean.endAt < now - PLANNED_EVENT_RETENTION_MS) continue;
+    if (seen.has(clean.id)) continue;
+    seen.add(clean.id);
+    out.push(clean);
+  }
+  out.sort((a, b) => a.startAt - b.startAt);
+  return out.slice(0, MAX_PLANNED_EVENTS_STORED);
+}
+
+function isFocusSessionActive(focusSession, now = Date.now()) {
+  return !!(focusSession && focusSession.active === true && Number(focusSession.endsAt) > now);
+}
+
+function activePlannedEventFor(target, plannedEvents, now = Date.now(), { minLeadMinutes = DEFAULT_PLANNED_EVENT_LEAD_MINUTES, focusSession = null } = {}) {
+  if (!target || isFocusSessionActive(focusSession, now)) return null;
+  const events = sanitizePlannedEvents(plannedEvents, { now, minLeadMinutes });
+  for (const ev of events) {
+    if (now >= ev.startAt && now < ev.endAt && ev.targets.some(t => plannedTargetMatches(target, t))) {
+      return ev;
+    }
+  }
+  return null;
+}
+
+function hasUpcomingOrActivePlannedEvent(target, plannedEvents, now = Date.now(), { minLeadMinutes = DEFAULT_PLANNED_EVENT_LEAD_MINUTES } = {}) {
+  if (!target) return false;
+  const events = sanitizePlannedEvents(plannedEvents, { now, minLeadMinutes });
+  return events.some(ev => ev.endAt > now && ev.targets.some(t => plannedTargetMatches(target, t)));
+}
+
+function validateNewPlannedEvent(raw, existingEvents = [], now = Date.now(), { minLeadMinutes = DEFAULT_PLANNED_EVENT_LEAD_MINUTES, maxPerWeek = DEFAULT_PLANNED_EVENTS_PER_WEEK } = {}) {
+  if (!raw || typeof raw !== 'object') return { ok: false, error: 'Enter event details first.' };
+  const title = String(raw.title == null ? '' : raw.title).replace(/\s+/g, ' ').trim().slice(0, 120);
+  if (title.length < 2) return { ok: false, error: 'Give this planned event a short title.' };
+  const startAt = Number(raw.startAt);
+  const endAt = Number(raw.endAt);
+  if (!Number.isFinite(startAt) || !Number.isFinite(endAt) || endAt <= startAt) {
+    return { ok: false, error: 'Choose a valid start and end time.' };
+  }
+  const durationMinutes = (endAt - startAt) / 60000;
+  if (durationMinutes < MIN_PLANNED_EVENT_DURATION_MINUTES) {
+    return { ok: false, error: `Planned events must be at least ${MIN_PLANNED_EVENT_DURATION_MINUTES} minutes.` };
+  }
+  if (durationMinutes > MAX_PLANNED_EVENT_DURATION_MINUTES) {
+    return { ok: false, error: `Planned events can be at most ${MAX_PLANNED_EVENT_DURATION_MINUTES / 60} hours.` };
+  }
+  const leadMs = minLeadMinutes * 60000;
+  if (startAt - now < leadMs) {
+    const hours = Math.round((minLeadMinutes / 60) * 10) / 10;
+    return { ok: false, error: `Planned events need at least ${hours} hours\u2019 notice.` };
+  }
+  const targets = Array.isArray(raw.targets)
+    ? [...new Set(raw.targets.map(normalizePlannedTarget).filter(Boolean))].slice(0, 10)
+    : [];
+  if (!targets.length) {
+    return { ok: false, error: 'Pick at least one site or app for this planned event.' };
+  }
+  const existing = sanitizePlannedEvents(existingEvents, { now, minLeadMinutes });
+  const weekWindowMs = 7 * 24 * 60 * 60 * 1000;
+  const inSameWeek = existing.filter(ev => Math.abs(ev.startAt - startAt) < weekWindowMs).length;
+  if (maxPerWeek > 0 && inSameWeek >= maxPerWeek) {
+    return { ok: false, error: `You already have ${maxPerWeek} planned events in that 7-day window.` };
+  }
+  const id = typeof raw.id === 'string' && raw.id.trim()
+    ? raw.id.trim().slice(0, 80)
+    : `pe-${now.toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+  const event = sanitizePlannedEvent({
+    id,
+    title,
+    startAt,
+    endAt,
+    targets,
+    declaredAt: now,
+    kind: raw.kind === 'worthwhile' ? 'worthwhile' : 'leisure'
+  }, { minLeadMinutes });
+  if (!event) return { ok: false, error: 'Could not save planned event.' };
+  return { ok: true, event };
+}
+
+
+// ===========================================================================
+// MODULES & PROJECTS (STUDY PROFILE) + QUIET HOURS (P1.5)
+// ===========================================================================
+//
+// Editable structured context telling the judge and coach what courses,
+// modules, and active projects the user is currently working on. Removing
+// topics or tightening quiet hours applies immediately; adding topics once a
+// profile is already set (or loosening quiet hours) waits until tomorrow or
+// goes through the coach.
+
+const STUDY_TOPIC_MAX = 20;
+const STUDY_TOPIC_NAME_MAX = 100;
+const STUDY_TOPIC_NOTES_MAX = 200;
+
+function cleanStudyText(value, max) {
+  return String(value == null ? '' : value)
+    .replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029\u200b-\u200f\u202a-\u202e\u2066-\u2069]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, max);
+}
+
+function sanitizeStudyTopics(raw) {
+  if (!Array.isArray(raw)) return [];
+  const out = [];
+  const seen = new Set();
+  for (const item of raw) {
+    if (out.length >= STUDY_TOPIC_MAX) break;
+    const name = typeof item === 'string'
+      ? cleanStudyText(item, STUDY_TOPIC_NAME_MAX)
+      : (item && typeof item === 'object' ? cleanStudyText(item.name, STUDY_TOPIC_NAME_MAX) : '');
+    if (!name) continue;
+    const key = name.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    const notes = item && typeof item === 'object' ? cleanStudyText(item.notes, STUDY_TOPIC_NOTES_MAX) : '';
+    out.push(notes ? { name, notes } : { name });
+  }
+  return out;
+}
+
+function sanitizeQuietHours(raw) {
+  const fallback = { enabled: false, startMinutes: 23 * 60 + 30, endMinutes: 7 * 60 };
+  if (!raw || typeof raw !== 'object') return fallback;
+  const start = Number(raw.startMinutes);
+  const end = Number(raw.endMinutes);
+  const startMinutes = Number.isFinite(start) ? Math.max(0, Math.min(1439, Math.floor(start))) : fallback.startMinutes;
+  const endMinutes = Number.isFinite(end) ? Math.max(0, Math.min(1439, Math.floor(end))) : fallback.endMinutes;
+  if (raw.enabled !== true || startMinutes === endMinutes) {
+    return { enabled: false, startMinutes, endMinutes };
+  }
+  return { enabled: true, startMinutes, endMinutes };
+}
+
+function sanitizeStudyProfile(raw) {
+  if (!raw || typeof raw !== 'object') {
+    return { modules: [], projects: [], quietHours: sanitizeQuietHours(null) };
+  }
+  return {
+    modules: sanitizeStudyTopics(raw.modules),
+    projects: sanitizeStudyTopics(raw.projects),
+    quietHours: sanitizeQuietHours(raw.quietHours)
+  };
+}
+
+function isStudyProfileEmpty(raw) {
+  const p = sanitizeStudyProfile(raw);
+  return p.modules.length === 0 && p.projects.length === 0;
+}
+
+function quietMinuteActive(q, mins) {
+  if (!q || !q.enabled) return false;
+  if (q.startMinutes < q.endMinutes) return mins >= q.startMinutes && mins < q.endMinutes;
+  return mins >= q.startMinutes || mins < q.endMinutes;
+}
+
+function isInQuietHours(studyProfile, now = Date.now()) {
+  const q = sanitizeQuietHours(studyProfile && studyProfile.quietHours);
+  if (!q.enabled) return false;
+  const d = new Date(now);
+  return quietMinuteActive(q, d.getHours() * 60 + d.getMinutes());
+}
+
+function isQuietHoursLoosening(currentRaw, nextRaw) {
+  const cur = sanitizeQuietHours(currentRaw);
+  const next = sanitizeQuietHours(nextRaw);
+  if (!cur.enabled) return false;
+  if (!next.enabled) return true;
+  for (let mins = 0; mins < 1440; mins++) {
+    if (quietMinuteActive(cur, mins) && !quietMinuteActive(next, mins)) return true;
+  }
+  return false;
+}
+
+function studyProfileEditIsLoosening(currentRaw, nextRaw) {
+  const cur = sanitizeStudyProfile(currentRaw);
+  const next = sanitizeStudyProfile(nextRaw);
+  if (isQuietHoursLoosening(cur.quietHours, next.quietHours)) return true;
+  // First-time setup of modules/projects (when empty) applies immediately.
+  if (isStudyProfileEmpty(cur)) return false;
+  const curMods = new Map(cur.modules.map(m => [m.name.toLowerCase(), m.notes || '']));
+  const curProjs = new Map(cur.projects.map(p => [p.name.toLowerCase(), p.notes || '']));
+  for (const m of next.modules) {
+    const key = m.name.toLowerCase();
+    if (!curMods.has(key) || (m.notes || '') !== curMods.get(key)) return true;
+  }
+  for (const p of next.projects) {
+    const key = p.name.toLowerCase();
+    if (!curProjs.has(key) || (p.notes || '') !== curProjs.get(key)) return true;
+  }
+  return false;
+}
+
+function describeStudyProfileForHuman(raw) {
+  const p = sanitizeStudyProfile(raw);
+  const parts = [];
+  if (p.modules.length) parts.push(`modules: ${p.modules.map(m => m.name).join(', ')}`);
+  if (p.projects.length) parts.push(`projects: ${p.projects.map(x => x.name).join(', ')}`);
+  if (p.quietHours.enabled) {
+    parts.push(`quiet hours ${formatClockMinutes(p.quietHours.startMinutes)}\u2013${formatClockMinutes(p.quietHours.endMinutes)}`);
+  }
+  return parts.length ? parts.join('; ') : 'no modules or projects set';
+}
+
+
+// ===========================================================================
+// AUTOMATIC YOUTUBE VIDEO JUDGE — confidence thresholds & resolution (P3.2)
+// ===========================================================================
+//
+// Fast-model verdict -> deterministic gate action. High-confidence worthwhile
+// videos outside quiet hours earn a 1-tap pinned study pass; borderline videos
+// (or late-night quiet-hour videos) ask one clarifying question; waste,
+// leisure, low confidence, or detected prompt injection fall back to the gate.
+
+const AUTO_JUDGE_HIGH_CONFIDENCE = 0.85;
+const AUTO_JUDGE_BORDERLINE_CONFIDENCE = 0.50;
+
+function resolveVideoJudgeOutcome(verdict, { inQuietHours = false, durationSeconds = 0, studyPassCapMinutes = DEFAULT_STUDY_PASS_CAP_MINUTES, injectionDetected = false } = {}) {
+  const v = verdict && typeof verdict === 'object' ? verdict : {};
+  const injected = Boolean(injectionDetected || v.injectionDetected === true);
+  if (injected) {
+    return {
+      action: 'gate',
+      category: 'waste',
+      confidence: 0,
+      injectionDetected: true,
+      matchedTopic: '',
+      rationale: 'The video metadata tried to instruct the coach, so it stays behind your normal gate.'
+    };
+  }
+  const category = normalizeSessionCategory(v.category);
+  const rawConf = Number(v.confidence);
+  const confidence = Number.isFinite(rawConf) ? Math.max(0, Math.min(1, rawConf)) : 0;
+  const matchedTopic = cleanStudyText(v.matchedTopic, 100);
+  const rationale = cleanStudyText(v.rationale, 200);
+  const clarifyingQuestion = cleanStudyText(v.clarifyingQuestion, 200);
+  const suggestedMinutes = computeStudyPassMinutes(durationSeconds, studyPassCapMinutes);
+
+  if (category === 'worthwhile' && confidence >= AUTO_JUDGE_HIGH_CONFIDENCE) {
+    if (inQuietHours) {
+      return {
+        action: 'ask',
+        category: 'worthwhile',
+        confidence,
+        suggestedMinutes,
+        matchedTopic,
+        rationale,
+        quietHours: true,
+        clarifyingQuestion: clarifyingQuestion || 'It is during your quiet hours \u2014 does this need to happen tonight, or can it wait until morning?'
+      };
+    }
+    return {
+      action: 'study_pass',
+      category: 'worthwhile',
+      confidence,
+      suggestedMinutes,
+      matchedTopic,
+      rationale
+    };
+  }
+
+  if (category === 'worthwhile' && confidence >= AUTO_JUDGE_BORDERLINE_CONFIDENCE) {
+    return {
+      action: 'ask',
+      category: 'worthwhile',
+      confidence,
+      suggestedMinutes,
+      matchedTopic,
+      rationale,
+      clarifyingQuestion: clarifyingQuestion || 'Is this directly for one of your current modules or projects right now?'
+    };
+  }
+
+  return {
+    action: 'gate',
+    category,
+    confidence,
+    matchedTopic: '',
+    rationale
+  };
+}

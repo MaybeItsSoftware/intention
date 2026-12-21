@@ -285,6 +285,55 @@ async function init() {
   // intention with nothing left in it — which offers the coach, and the coach
   // path already knows how to report an unreachable background.
   renderIntentionUI(intention || { opens: 0, minutesEach: 10, opensUsed: 0 });
+  maybeAutoJudgeYouTube();
+}
+
+async function maybeAutoJudgeYouTube() {
+  if (isApp || mode !== 'gate') return;
+  const host = String(domain || '').toLowerCase();
+  if (!(host === 'youtube.com' || host.endsWith('.youtube.com') || host === 'youtu.be')) return;
+  const judgeEl = document.getElementById('int-judge');
+  if (!judgeEl || typeof renderVideoJudgeCard !== 'function') return;
+  await intendedUrlReady;
+  if (!intendedUrl || /\/shorts(?:\/|$)/i.test(intendedUrl)) return;
+  if (!/(?:youtube\.com\/(?:watch\?.*v=|live\/)|youtu\.be\/)/i.test(intendedUrl)) return;
+  renderVideoJudgeCard(judgeEl, { status: 'checking' });
+  let verdict = null;
+  try {
+    verdict = await sendTabMessage({ action: 'judgeYouTubeVideo', domain, url: intendedUrl }, 15000);
+  } catch (e) {
+    verdict = null;
+  }
+  if (verdict && verdict.balanceCredits !== undefined) {
+    renderCreditNote(verdict.lowCredit, verdict.balanceCredits, 'hosted');
+  }
+  renderVideoJudgeCard(judgeEl, verdict, {
+    onStartStudyPass: async (v, btn) => {
+      if (!v || !v.pageScope || !v.pageScope.key) return;
+      if (btn) btn.disabled = true;
+      let resp = null;
+      try {
+        resp = await sendTabMessage({ action: 'claimStudyPass', domain, scopeKey: v.pageScope.key }, 10000);
+      } catch (e) {
+        resp = null;
+      }
+      if (resp && resp.grantedSession) {
+        followGrantedSession(resp.grantedSession, 300);
+        return;
+      }
+      if (btn) btn.disabled = false;
+    },
+    onAskCoach: () => {
+      const panel = document.getElementById('int-intention');
+      const heading = document.getElementById('int-heading');
+      const composer = document.querySelector('.int-composer');
+      if (panel) panel.hidden = true;
+      if (heading) heading.textContent = 'Why are you here?';
+      if (composer) composer.style.display = '';
+      document.getElementById('int-stats-row').style.display = '';
+      renderCoachUI();
+    }
+  });
 }
 
 // A gate that opens on a domain the user already holds a pass for has nothing

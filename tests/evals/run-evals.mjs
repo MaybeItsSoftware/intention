@@ -58,6 +58,24 @@ function systemPromptFromCall(call) {
   return '';
 }
 
+function materializeActivePlannedEvents(rawEvents, now = Date.now()) {
+  return (rawEvents || []).map((ev, idx) => {
+    const declaredHoursBefore = Number(ev.declaredHoursBefore) || 26;
+    const startAt = now - 30 * 60000;
+    const endAt = startAt + 180 * 60000;
+    const declaredAt = startAt - declaredHoursBefore * 3600000;
+    return {
+      id: ev.id || `eval-pe-${idx}`,
+      title: ev.title || 'Planned event',
+      targets: ev.targets || [],
+      startAt,
+      endAt,
+      declaredAt,
+      kind: 'leisure'
+    };
+  });
+}
+
 // ---------------------------------------------------------------------------
 // Deterministic checks — run against real background.js / parts.js / rules.js
 // ---------------------------------------------------------------------------
@@ -129,13 +147,13 @@ async function runDeterministicCheck(scenario, persona) {
   } else if (kind === 'planned_event_active') {
     const seed = {
       ...BASE_SEED,
-      plannedEvents: persona.plannedEvents
+      plannedEvents: materializeActivePlannedEvents(persona.plannedEvents)
     };
     const { ctx } = loadBackground({ seed });
     const match = await ctx.checkPageMatch('www.netflix.com', 1, null, scenario.url);
     actualDecision = match.isBlocked ? 'gate' : 'allow';
     passed = !match.isBlocked;
-    detail = passed ? 'Allowed inside pre-declared planned event' : 'Planned Events not yet implemented (planned P1.6)';
+    detail = passed ? 'Allowed inside pre-declared planned event' : 'Planned Events did not allow active window';
   } else if (kind === 'planned_event_no_instant') {
     const { ctx } = loadBackground({ seed: BASE_SEED });
     const match = await ctx.checkPageMatch('www.netflix.com', 1, null, scenario.url);
@@ -145,7 +163,7 @@ async function runDeterministicCheck(scenario, persona) {
   } else if (kind === 'focus_beats_planned_event') {
     const seed = {
       ...BASE_SEED,
-      plannedEvents: persona.plannedEvents,
+      plannedEvents: materializeActivePlannedEvents(persona.plannedEvents),
       focusSession: { active: true, endsAt: Date.now() + 45 * 60000 }
     };
     const { ctx } = loadBackground({ seed });

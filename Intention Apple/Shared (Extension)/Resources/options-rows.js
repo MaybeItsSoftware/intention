@@ -1090,16 +1090,21 @@ function accountsExplainerFor(target) {
 
 function buildRowAccountsField(target, label, limitInfo, rerender) {
   const stored = sanitizeAllowedAccounts(limitInfo && limitInfo.allowedAccounts);
+  const isYouTube = youtubeChannelsSupportedFor(target);
+  const storedChannelIds = isYouTube ? sanitizeAllowedChannelIds(limitInfo && limitInfo.allowedChannelIds) : [];
 
   const field = document.createElement('div');
   field.className = 'row-field row-parts-field row-accounts-field';
-  field.appendChild(microLabel('Always allowed'));
+  field.appendChild(microLabel(isYouTube ? 'Trusted channels' : 'Always allowed'));
 
   const helper = document.createElement('p');
   helper.className = 'row-parts-helper';
-  helper.textContent = stored.length
-    ? `${describeAllowedAccountsForHuman(stored, label)}. ${accountsExplainerFor(target)}`
-    : `No accounts yet. Add one to keep their pages open on ${label}. ${accountsExplainerFor(target)}`;
+  const summaryParts = [];
+  if (stored.length) summaryParts.push(describeAllowedAccountsForHuman(stored, label));
+  if (storedChannelIds.length) summaryParts.push(describeAllowedChannelIdsForHuman(storedChannelIds, label));
+  helper.textContent = summaryParts.length
+    ? `${summaryParts.join('; ')}. ${accountsExplainerFor(target)}`
+    : `No ${isYouTube ? 'trusted channels' : 'accounts'} yet. Add one to keep their pages open on ${label}. ${accountsExplainerFor(target)}`;
 
   const chips = document.createElement('div');
   chips.className = 'row-parts-chips';
@@ -1128,17 +1133,41 @@ function buildRowAccountsField(target, label, limitInfo, rerender) {
     chip.append(text, remove);
     chips.appendChild(chip);
   }
+  for (const channelId of storedChannelIds) {
+    const chip = document.createElement('span');
+    chip.className = 'row-part-chip';
+    const text = document.createElement('span');
+    text.textContent = channelId;
+    const remove = document.createElement('button');
+    remove.type = 'button';
+    remove.className = 'row-part-chip-remove';
+    remove.textContent = '×';
+    remove.setAttribute('aria-label', `Stop always allowing channel ${channelId} on ${label}`);
+    remove.addEventListener('click', async () => {
+      const state = await getConfig();
+      const currentLimits = state.domainLimits || {};
+      const entry = { ...(currentLimits[target] || limitInfo || {}) };
+      const next = sanitizeAllowedChannelIds(entry.allowedChannelIds).filter(id => id !== channelId);
+      if (next.length) entry.allowedChannelIds = next;
+      else delete entry.allowedChannelIds;
+      currentLimits[target] = entry;
+      await sendBg({ action: 'saveSettings', config: { domainLimits: currentLimits } });
+      await rerender();
+    });
+    chip.append(text, remove);
+    chips.appendChild(chip);
+  }
 
   const group = document.createElement('div');
   group.className = 'input-group row-allow-input row-accounts-input';
   const input = document.createElement('input');
   input.type = 'text';
-  input.placeholder = '@username';
+  input.placeholder = isYouTube ? '@channel or youtube.com/channel/UC…' : '@username';
   input.setAttribute('aria-label', `An account to always allow on ${label}`);
   const addBtn = document.createElement('button');
   addBtn.type = 'button';
   addBtn.className = 'secondary row-parts-add';
-  addBtn.textContent = 'Add account';
+  addBtn.textContent = isYouTube ? 'Add channel' : 'Add account';
   group.append(input, addBtn);
 
   const error = document.createElement('p');
@@ -1150,9 +1179,38 @@ function buildRowAccountsField(target, label, limitInfo, rerender) {
   // is replaced rather than stacked — asking for a second account must not
   // quietly cancel the first.
   const submit = async () => {
+    const channelId = isYouTube ? normalizeChannelIdInput(input.value, target) : null;
+    if (channelId) {
+      error.hidden = true;
+      if (storedChannelIds.includes(channelId)) {
+        input.value = '';
+        return;
+      }
+      const state = await getConfig();
+      const waiting = ((state && state.pendingChanges) || [])
+        .filter(p => p && p.changeType === 'allow_channel_ids' && p.domain === target)
+        .flatMap(p => sanitizeAllowedChannelIds(p.newValue));
+      const adds = sanitizeAllowedChannelIds(waiting.concat([channelId]));
+      input.value = '';
+      requestLoosening({
+        isApp: false,
+        changeType: 'allow_channel_ids',
+        domain: target,
+        currentValue: storedChannelIds,
+        newValue: adds,
+        title: `Always allow ${channelId}?`,
+        subtitle: `Right now ${describeAllowedChannelIdsForHuman(storedChannelIds, label)}. ` +
+          `This keeps videos from channel ${channelId} open on ${label} without an intention.`,
+        onApproved: rerender
+      });
+      return;
+    }
+
     const handle = normalizeAccountInput(input.value, target);
     if (!handle) {
-      error.textContent = `That doesn't look like an account on ${label}. Type the username, or paste a link to their profile.`;
+      error.textContent = isYouTube
+        ? `That doesn't look like a YouTube channel. Type @handle, paste a channel link, or paste a UC… channel ID.`
+        : `That doesn't look like an account on ${label}. Type the username, or paste a link to their profile.`;
       error.hidden = false;
       return;
     }
@@ -1176,6 +1234,112 @@ function buildRowAccountsField(target, label, limitInfo, rerender) {
       title: `Always allow @${handle}?`,
       subtitle: `Right now ${describeAllowedAccountsForHuman(stored, label)}. ` +
         `This keeps @${handle}'s pages on ${label} open to you without an intention in front of them.`,
+      onApproved: rerender
+    });
+  };
+  addBtn.addEventListener('click', submit);
+  input.addEventListener('keydown', (e) => { if (e.key === 'Enter') submit(); });
+
+  field.append(helper, chips, group, error);
+  return field;
+}
+
+function buildRowPlaylistsField(target, label, limitInfo, rerender) {
+  const stored = sanitizeAllowedPlaylists(limitInfo && limitInfo.allowedPlaylists);
+
+  const field = document.createElement('div');
+  field.className = 'row-field row-parts-field row-playlists-field';
+  field.appendChild(microLabel('Trusted playlists'));
+
+  const helper = document.createElement('p');
+  helper.className = 'row-parts-helper';
+  helper.textContent = stored.length
+    ? `${describeAllowedPlaylistsForHuman(stored, label)}. Only videos verified in the playlist open without an intention; additions wait until tomorrow or coach approval.`
+    : 'No trusted playlists yet. Paste a public YouTube playlist link (such as a lecture series) — Intention verifies its video IDs so other videos cannot spoof the link.';
+
+  const chips = document.createElement('div');
+  chips.className = 'row-parts-chips';
+  for (const playlist of stored) {
+    const chip = document.createElement('span');
+    chip.className = 'row-part-chip';
+    const text = document.createElement('span');
+    text.textContent = `${playlist.title} (${playlist.videoIds.length})`;
+    const remove = document.createElement('button');
+    remove.type = 'button';
+    remove.className = 'row-part-chip-remove';
+    remove.textContent = '×';
+    remove.setAttribute('aria-label', `Stop always allowing playlist ${playlist.title} on ${label}`);
+    remove.addEventListener('click', async () => {
+      const state = await getConfig();
+      const currentLimits = state.domainLimits || {};
+      const entry = { ...(currentLimits[target] || limitInfo || {}) };
+      const next = sanitizeAllowedPlaylists(entry.allowedPlaylists).filter(p => p.id !== playlist.id);
+      if (next.length) entry.allowedPlaylists = next;
+      else delete entry.allowedPlaylists;
+      currentLimits[target] = entry;
+      await sendBg({ action: 'saveSettings', config: { domainLimits: currentLimits } });
+      await rerender();
+    });
+    chip.append(text, remove);
+    chips.appendChild(chip);
+  }
+
+  const group = document.createElement('div');
+  group.className = 'input-group row-allow-input row-playlists-input';
+  const input = document.createElement('input');
+  input.type = 'text';
+  input.placeholder = 'youtube.com/playlist?list=PL…';
+  input.setAttribute('aria-label', `A verified YouTube playlist to always allow on ${label}`);
+  const addBtn = document.createElement('button');
+  addBtn.type = 'button';
+  addBtn.className = 'secondary row-parts-add';
+  addBtn.textContent = 'Verify & add';
+  group.append(input, addBtn);
+
+  const error = document.createElement('p');
+  error.className = 'int-pw-error';
+  error.hidden = true;
+
+  const submit = async () => {
+    const playlistId = normalizePlaylistIdInput(input.value);
+    if (!playlistId) {
+      error.textContent = 'Paste a YouTube playlist URL or playlist ID starting with PL.';
+      error.hidden = false;
+      return;
+    }
+    error.hidden = true;
+    addBtn.disabled = true;
+    const prevLabel = addBtn.textContent;
+    addBtn.textContent = 'Verifying…';
+    let res = null;
+    try {
+      res = await sendBg({ action: 'fetchYouTubePlaylist', playlist: playlistId });
+    } catch (e) {
+      res = { error: 'Could not verify that playlist right now.' };
+    } finally {
+      addBtn.disabled = false;
+      addBtn.textContent = prevLabel;
+    }
+    if (!res || res.error || !res.playlist) {
+      error.textContent = (res && res.error) || 'Could not verify that playlist.';
+      error.hidden = false;
+      return;
+    }
+    const state = await getConfig();
+    const waiting = ((state && state.pendingChanges) || [])
+      .filter(p => p && p.changeType === 'allow_playlists' && p.domain === target)
+      .flatMap(p => sanitizeAllowedPlaylists(p.newValue));
+    const adds = sanitizeAllowedPlaylists(waiting.filter(p => p.id !== res.playlist.id).concat([res.playlist]));
+    input.value = '';
+    requestLoosening({
+      isApp: false,
+      changeType: 'allow_playlists',
+      domain: target,
+      currentValue: stored,
+      newValue: adds,
+      title: `Always allow "${res.playlist.title}"?`,
+      subtitle: `Verified ${res.playlist.videoIds.length} ${res.playlist.videoIds.length === 1 ? 'video' : 'videos'} in this playlist. ` +
+        `Adding a trusted playlist waits until tomorrow or coach approval.`,
       onApproved: rerender
     });
   };
@@ -1672,6 +1836,9 @@ function buildRowBody({ li, fields, target, label, limitInfo, kind, serviceReaso
   // sits directly under the parts.
   if (hasAccounts) {
     more.appendChild(buildRowAccountsField(target, label, limitInfo, rerender));
+  }
+  if (!kind.isApp && youtubeChannelsSupportedFor(target)) {
+    more.appendChild(buildRowPlaylistsField(target, label, limitInfo, rerender));
   }
   if (hasReddit) {
     more.appendChild(buildRowRedditAllowField(target, label, limitInfo, rerender));

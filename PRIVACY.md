@@ -1,6 +1,6 @@
 # Privacy Policy — Intention
 
-_Last updated: 2026-12-04_
+_Last updated: 2026-12-21_
 
 _Published at <https://maybeitssoftware.co.uk/intention/privacy> — that URL is what the App Store and Google Play listings point at, so this file is the source of it and any change here is a change to the published policy._
 
@@ -30,10 +30,10 @@ Like almost any web server, the backend also writes an access log of the request
 
 On your device only — `chrome.storage.local` (or the equivalent Firefox/Safari API) for the browser extensions, Android `SharedPreferences` for the Android app, and `UserDefaults`/App Group storage for the iOS app:
 
-- Your blocklist of domains and/or apps (Android/iOS), and their per-item limits.
+- Your blocklist of domains and/or apps (Android/iOS), their per-item limits, trusted channels (handles and legacy YouTube `UC...` channel IDs), and verified YouTube playlist snapshots (the playlist title and verified video IDs captured when you added it).
 - Your coaching-credit status (product and the entitlement token above, plus a locally cached copy of your remaining balance), or — if you use the advanced override — your LLM provider choice and the API key you enter.
-- Your "about you" context (the profile the coach uses), and its edit history.
-- Daily/weekly/all-time usage statistics per blocked domain or app (minutes spent, grants given, reasons given).
+- Your "about you" context (the profile the coach uses), its edit history, and your structured "Modules & projects" study profile (courses, projects, and optional quiet hours), along with your Planned Events (title, time window, and target sites or apps) and automatic YouTube check preferences.
+- Daily/weekly/all-time usage statistics per blocked domain or app (minutes spent — separated into distraction time, purposeful study time, and planned leisure time — grants given, reasons given). Only distraction time counts against your daily limits and streak.
 - Your conversations with the coach at each blocked site or app, one per site per day, kept for 30 days and then deleted automatically. You can read them back, and delete them all at any time, under Settings → Coach → Conversations. (The conversations you have about loosening a setting, and with the coach about your "about you" context, are not kept: each is deleted when you close it.)
 - A visit count for the sites on the extension's built-in suggestion list, used only to put the ones you actually open at the top of that list. It is limited to that fixed list of well-known distracting sites — a site you visit that isn't on it is never counted or written down — and it is not sent anywhere, including to the native app on Apple platforms.
 - If you set a cool-off in front of removing Intention (Settings → Blocking → Leaving Intention), the length you chose, the date you finished setup, and — only while one is outstanding — the fact that you have asked to remove Intention and when the wait ends. On Apple platforms the cool-off length is shared with the native app through the App Group described below, because the settings screen you change it on lives there; the request and the fifteen-minute quiet period after any leaving conversation are per-device and are not shared or synced anywhere.
@@ -61,10 +61,12 @@ When you open a blocked site or app and talk to your coach, Intention sends an H
 
 - Your chat messages to the coach.
 - Your earlier conversations with the coach from the past 30 days, so it can remember them: that site's or app's first, then other sites and apps, newest first. They are sent in a shortened form with a fixed size limit (about 4,000 characters, roughly 1,000 tokens of AI-provider input): the most recent couple of days as the last few messages, older days as just the words you typed, and the oldest left out once the limit is reached. They are sent with every message you send to the coach, and are read from your device each time — not kept anywhere else.
-- Your saved "about you" context.
+- Your saved "about you" context and your structured "Modules & projects" study profile.
 - Usage stats needed for the coach's judgment: which domain or app you're on (by name, e.g. "Instagram" or "example.com"), minutes spent today/this week/all-time on it, and today's grant count.
 - The reasons you gave for earlier visits to that same site or app, so the coach can notice when one keeps coming back: today's and the past week's day by day, and the three months before that grouped by repeats (how many times, first and last date, how those visits ended). Reasons for other sites and apps are not included.
-- A short description of the specific thing you were opening, so the coach can talk about it rather than about "a website": the address, the page title, and where one exists a one-line summary — for a video, its title and channel; for a thread, its title and forum; for a search, what you typed. Each field is truncated (the address to 500 characters, titles to 200, summaries to 400).
+- A short description of the specific thing you were opening, so the coach can talk about it rather than about "a website": the address, the page title, and where one exists a summary — for a YouTube video, its title, channel, channel ID, length, category, playlist title, live status, chapters, and a truncated excerpt of its description; for a thread, its title and forum; for a search, what you typed. Each field is truncated (the address to 500 characters, titles to 200, descriptions/summaries to 400–500).
+
+**Automatic YouTube checking (on by default, switchable off under Settings → Coach → Automatic YouTube check):** when you open a blocked YouTube video (never Shorts or home feeds) and have AI access configured, Intention automatically sends that video's metadata (the fields listed above) together with your saved modules, projects, and "about you" context to a fast model so lectures and study material can open with a 1-tap study pass. That request goes to Intention's backend (`POST /v1/classify`) and its LLM provider on the coaching-credit path, or directly to your chosen provider on the Custom API key path. It does not send your conversation history, usage history, or cookies. Switching it off under Settings → Coach stops these automatic checks immediately; when you are offline or have no credit/key active, no automatic check is sent and the normal gate applies.
 
 Where that request goes depends on which path you're on:
 
@@ -73,9 +75,9 @@ Where that request goes depends on which path you're on:
 
 Either way, handling by the LLM provider is governed by that provider's privacy policy.
 
-To fill in that description of what you were opening, your device may also make one request **to the site itself** — YouTube's, TikTok's or Reddit's public preview endpoint, or, for anything else, a plain cookie-less fetch of the page's `<head>` to read its title. It carries no cookies, so it always sees the logged-out version of the page, and it goes to that site, not to Intention. The result is cached only for the current browsing session and is never written to disk.
+To fill in that description of what you were opening, your device may also make a request **to the site itself** — YouTube's, TikTok's or Reddit's public preview endpoint, or, for YouTube watch pages and other pages, a plain cookie-less fetch of the public page to read its title and public metadata (for YouTube: duration, category, channel ID, chapters, and description excerpt). When you add a verified YouTube playlist in Settings, your device makes one cookie-less fetch to YouTube for that playlist's page to snapshot its video IDs. These requests carry no cookies, so they always see the logged-out version of the page, and they go directly to that site, never to Intention. Page metadata is cached only in memory for the current browsing session and is never written to disk; only playlists you explicitly save are stored locally.
 
-If you have told Intention to always allow particular YouTube channels, opening a YouTube video on a blocked YouTube also sends that video's address to YouTube's same public preview endpoint, so Intention can tell whose video it is before deciding whether to stop you. It goes only to YouTube, carries no cookies, happens only when you have such a list, and the answer (the channel's handle) is kept in memory only, never on disk.
+If you have told Intention to always allow particular YouTube channels (by `@handle` or legacy `UC...` channel ID), opening a YouTube video on a blocked YouTube sends that video's address to YouTube's public preview endpoint (and, when a legacy channel ID rule is present and the preview does not include it, a cookie-less fetch of the public watch page), so Intention can tell whose video it is before deciding whether to stop you. It goes only to YouTube, carries no cookies, happens only when you have such a list, and the answer is kept in memory only, never on disk.
 
 The store's own purchase receipt is also sent to Intention's backend each time you buy coaching credit, so it can be verified with Apple or Google. Apple and Google receive your payment details; Intention never does.
 
@@ -126,7 +128,7 @@ For app-store data-safety disclosures (Firefox Add-ons, Google Play, Apple App S
 - **App activity** (Android/iOS) — which blocked app you opened and time-on-app, read from your local usage stats and included in coach requests.
 - **On-screen text** (Android, only with "Let the coach read what's on screen" turned on) — the title and visible text of the blocked app or page as the coach opened, as described under "App-detection permissions". The title of what was on screen when a pass began is also kept with that pass on your device, so the check-in can compare it with what is on screen when the time runs out.
 - **Personal communications** — your chat messages with the coach, together with a shortened form of your conversations from the past 30 days, are transmitted to the LLM provider you configured (via Intention's backend on the coaching-credit path, which does not store them), and a message you choose to report is transmitted to Intention.
-- **Website content** — details of the page you were opening (its address, page title, and where one exists a one-line summary such as a video's title and channel, a thread's title and forum, or a search's text) are included in coach requests, as described under "What is sent, and where".
+- **Website content** — details of the page you were opening (its address, page title, and where one exists a summary such as a YouTube video's title, channel, channel ID, length, category, chapters, and truncated description, a thread's title and forum, or a search's text) are included in coach requests and, when Automatic YouTube checking is enabled, in automatic YouTube video classification requests, as described under "What is sent, and where".
 
 On the coaching-credit path these are sent to Intention's backend and on to its LLM provider; on the Custom API key path they are sent only to the provider you chose, using your own key, and never to the developer. The list of apps installed on your Android device (used only for the block-list picker, see above) is not included in any of these categories because it is never transmitted anywhere.
 

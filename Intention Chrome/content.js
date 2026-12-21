@@ -827,6 +827,67 @@ const OVERLAY_CSS = `/* The gate and status badge's own tokens, declared on thei
   height: 100%;
   object-fit: contain;
 }
+
+#intention-root .int-judge {
+  margin-bottom: 18px;
+}
+
+#intention-root .int-judge[hidden] {
+  display: none;
+}
+
+#intention-root .int-judge-card {
+  padding: 14px 16px;
+  border: 1px solid var(--border-input);
+  border-radius: var(--radius-card);
+  background: var(--raised);
+}
+
+#intention-root .int-judge-study_pass {
+  border-color: var(--primary);
+}
+
+#intention-root .int-judge-eyebrow {
+  margin: 0 0 6px;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--text-muted);
+}
+
+#intention-root .int-judge-title {
+  margin: 0 0 4px;
+  font-size: 16px;
+  font-weight: 700;
+  color: var(--ink);
+  line-height: 1.35;
+}
+
+#intention-root .int-judge-meta,
+#intention-root .int-judge-status {
+  margin: 0 0 8px;
+  font-size: 13px;
+  color: var(--text-muted);
+}
+
+#intention-root .int-judge-status {
+  margin-bottom: 0;
+}
+
+#intention-root .int-judge-rationale,
+#intention-root .int-judge-question {
+  margin: 0 0 12px;
+  font-size: 14px;
+  line-height: 1.5;
+  color: var(--ink);
+}
+
+#intention-root .int-judge-footnote {
+  margin: 8px 0 0;
+  font-size: 12px;
+  color: var(--text-muted);
+}
 `;
 
 function injectOverlayStyle() {
@@ -866,6 +927,8 @@ let matchedIntention = null;
 // is a coach behind it. Null means "not asked yet", which is treated as "there
 // may well be one" — the offer is withdrawn only on a route we know is locked.
 let matchedAccessRoute = null;
+let matchedAutoJudgeYouTube = true;
+let plannedEventEndTimer = null;
 // Which part of the site this address turned out to be, when the user has told
 // Intention to block only some of it ('instagram:reels', 'reddit:sub:rust').
 // Null on every target with no part rule, which is most of them. The gate's
@@ -1142,6 +1205,15 @@ function applyCheckResult(response) {
   // <all_urls>, and before setup there is no blocklist for anything to match.
   // The storage fallback below has always had it this way round.
   if (!response.isBlocked) {
+    if (response.plannedEvent && Number(response.plannedEvent.endAt) > Date.now()) {
+      if (plannedEventEndTimer) clearTimeout(plannedEventEndTimer);
+      const waitMs = Math.min(24 * 60 * 60 * 1000, Math.max(1000, Number(response.plannedEvent.endAt) - Date.now() + 500));
+      plannedEventEndTimer = setTimeout(() => {
+        plannedEventEndTimer = null;
+        handled = false;
+        runCheck();
+      }, waitMs);
+    }
     // ...but the host may still be ON the blocklist, with a part rule that
     // leaves this particular address open ("only Reels" — and this is not
     // Reels). Nothing is rendered and nothing is blocked, yet this page is one
@@ -1175,6 +1247,7 @@ function applyCheckResult(response) {
   matchedDomain = response.matchedDomain;
   matchedIntention = response.intention || null;
   matchedAccessRoute = response.accessRoute || null;
+  matchedAutoJudgeYouTube = response.autoJudgeYouTube !== false;
   // Set before any of the branches below render: the gate's subtitle reads it.
   matchedPartId = response.partId || null;
   // ...and the rule that decided it, which the badge below arms the watcher
@@ -1230,6 +1303,8 @@ function readGateStorage() {
         // named in THIS list, or resolveIntention sees `undefined` and the
         // fail-safe decides on nothing.
         "domainLimits",
+        "plannedEvents",
+        "focusSession",
       ],
       (items) => {
         if (chrome.runtime.lastError) {
@@ -1302,6 +1377,7 @@ async function checkFromStorage(host) {
   // point of this whole path is reaching that verdict with the worker dead.
   const partEntry = limitEntryFor(matched, stored);
   if (!isScheduleActive(partEntry, Date.now())) return;
+  if (typeof activePlannedEventFor === "function" && activePlannedEventFor(matched, stored.plannedEvents, Date.now(), { focusSession: stored.focusSession })) return;
   // Opens used today live in dailyStats, which this path deliberately does
   // not read (it is a year of history). The gate asks the background for the
   // live count when it renders; until then it paints the intention alone.
@@ -2284,6 +2360,7 @@ function renderIntentionGateUI({ mode, domain }) {
         <div class="int-dots" aria-hidden="true"></div>
         <p class="int-lede"></p>
       </div>
+      <div class="int-judge" id="int-judge" hidden></div>
       <div class="int-messages" id="int-messages"></div>
       <div class="int-actions" id="int-gate-actions"></div>
       <p class="int-note" hidden></p>
@@ -2298,6 +2375,7 @@ function renderIntentionGateUI({ mode, domain }) {
   const countEl = root.querySelector(".int-count");
   const dotsEl = root.querySelector(".int-dots");
   const ledeEl = root.querySelector(".int-lede");
+  const judgeEl = root.querySelector("#int-judge");
   const messagesEl = root.querySelector("#int-messages");
   const actionsEl = root.querySelector("#int-gate-actions");
   const noteEl = root.querySelector(".int-note");
@@ -2485,6 +2563,58 @@ function renderIntentionGateUI({ mode, domain }) {
     });
   } catch (e) {}
 
+  // Automatic YouTube video check (P3.2): runs in the background when enabled,
+  // while leaving the normal gate buttons live immediately. Falls back cleanly
+  // to today's gate whenever offline, locked, disabled, or not a video.
+  if (
+    mode === "gate" &&
+    matchedAutoJudgeYouTube &&
+    typeof renderVideoJudgeCard === "function" &&
+    typeof hostOnDomain === "function" &&
+    hostOnDomain(domain, "youtube.com") &&
+    typeof extractYouTubeVideoId === "function" &&
+    extractYouTubeVideoId(window.location.href) &&
+    !/\/shorts(?:\/|$)/i.test(window.location.pathname)
+  ) {
+    renderVideoJudgeCard(judgeEl, { status: "checking" });
+    try {
+      chrome.runtime.sendMessage(
+        {
+          action: "judgeYouTubeVideo",
+          domain,
+          url: window.location.href,
+          pageContext: capturedPageCtx || capturePageContext() || undefined
+        },
+        (verdict) => {
+          if (chrome.runtime.lastError || !document.body.contains(root)) {
+            renderVideoJudgeCard(judgeEl, null);
+            return;
+          }
+          renderVideoJudgeCard(judgeEl, verdict, {
+            onStartStudyPass: (v, btn) => {
+              if (!v || !v.pageScope || !v.pageScope.key) return;
+              if (btn) btn.disabled = true;
+              chrome.runtime.sendMessage(
+                { action: "claimStudyPass", domain, scopeKey: v.pageScope.key },
+                (resp) => {
+                  if (chrome.runtime.lastError || !resp || !resp.grantedSession) {
+                    if (btn) btn.disabled = false;
+                    addMessage(messagesEl, "assistant", "Couldn't open that study pass. Please try again.");
+                    return;
+                  }
+                  window.location.reload();
+                }
+              );
+            },
+            onAskCoach: () => renderChatUI({ mode, domain })
+          });
+        }
+      );
+    } catch (e) {
+      renderVideoJudgeCard(judgeEl, null);
+    }
+  }
+
   // The streak, quietly, and only while there is an open to take: next to a
   // spent intention it would read as pressure rather than as a fact.
   try {
@@ -2530,9 +2660,11 @@ function renderStatusBadge(session) {
   if (scope) {
     const scopeEl = document.createElement("span");
     scopeEl.id = "intention-badge-scope";
-    scopeEl.textContent = session.scope.kind === "account" && session.scope.label
-      ? `Only ${session.scope.label}`
-      : "This page only";
+    scopeEl.textContent = session.category === "worthwhile" || session.source === "study"
+      ? "Study pass · This page only"
+      : session.scope.kind === "account" && session.scope.label
+        ? `Only ${session.scope.label}`
+        : "This page only";
     badge.appendChild(scopeEl);
   }
 
@@ -2599,6 +2731,15 @@ function renderStatusBadge(session) {
     return overrunSec > 0 ? Math.ceil(overrunSec / 60) : 0;
   }
 
+  function videoTotalDurationSeconds() {
+    let best = 0;
+    for (const media of document.querySelectorAll("video")) {
+      const dur = Number(media.duration);
+      if (Number.isFinite(dur) && dur > 0) best = Math.max(best, dur);
+    }
+    return best ? Math.floor(best) : 0;
+  }
+
   function paintExtendRow() {
     extendRow.textContent = "";
     if (!offer || !offer.available) {
@@ -2621,6 +2762,14 @@ function renderStatusBadge(session) {
       extendRow.appendChild(el);
     };
     const max = Number(offer.maxMinutes) || 0;
+    if (offer.mode === "study") {
+      if (max >= 1) chip(`Finish this video (+${max} min)`, max);
+      const note = document.createElement("span");
+      note.id = "intention-badge-extend-note";
+      note.textContent = "Matches full video length (does not use your waste limit).";
+      extendRow.appendChild(note);
+      return;
+    }
     const video = videoOverrunMinutes();
     if (video >= 1 && video <= max) chip(`Finish this video (+${video} min)`, video);
     const steps = offer.mode === "opens" ? [max] : [2, 5, 10].filter((m) => m <= max);
@@ -2636,7 +2785,10 @@ function renderStatusBadge(session) {
 
   function refreshOffer(open) {
     try {
-      chrome.runtime.sendMessage({ action: "getExtension", domain: session.domain }, (resp) => {
+      const videoDurationSeconds = videoTotalDurationSeconds();
+      const msg = { action: "getExtension", domain: session.domain };
+      if (videoDurationSeconds > 0) msg.videoDurationSeconds = videoDurationSeconds;
+      chrome.runtime.sendMessage(msg, (resp) => {
         if (chrome.runtime.lastError || !resp) return;
         offer = resp;
         const can = !!resp.available;
@@ -2652,8 +2804,11 @@ function renderStatusBadge(session) {
     if (extending) return;
     extending = true;
     for (const b of extendRow.querySelectorAll("button")) b.disabled = true;
+    const videoDurationSeconds = videoTotalDurationSeconds();
+    const msg = { action: "extendSession", domain: session.domain, minutes };
+    if (videoDurationSeconds > 0) msg.videoDurationSeconds = videoDurationSeconds;
     chrome.runtime.sendMessage(
-      { action: "extendSession", domain: session.domain, minutes },
+      msg,
       (resp) => {
         extending = false;
         if (chrome.runtime.lastError || !resp || !resp.extendedSession) {

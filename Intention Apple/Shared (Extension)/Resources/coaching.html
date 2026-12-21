@@ -600,6 +600,57 @@
       font-family: inherit;
     }
     .int-usage-grant:hover { color: var(--ink); }
+    .int-judge {
+      margin-bottom: 18px;
+    }
+    .int-judge[hidden] {
+      display: none;
+    }
+    .int-judge-card {
+      padding: 14px 16px;
+      border: 1px solid var(--border-input);
+      border-radius: var(--radius-card);
+      background: var(--raised);
+    }
+    .int-judge-study_pass {
+      border-color: var(--primary);
+    }
+    .int-judge-eyebrow {
+      margin: 0 0 6px;
+      font-size: 10px;
+      font-weight: 700;
+      letter-spacing: 0.14em;
+      text-transform: uppercase;
+      color: var(--text-muted);
+    }
+    .int-judge-title {
+      margin: 0 0 4px;
+      font-size: 16px;
+      font-weight: 700;
+      color: var(--ink);
+      line-height: 1.35;
+    }
+    .int-judge-meta,
+    .int-judge-status {
+      margin: 0 0 8px;
+      font-size: 13px;
+      color: var(--text-muted);
+    }
+    .int-judge-status {
+      margin-bottom: 0;
+    }
+    .int-judge-rationale,
+    .int-judge-question {
+      margin: 0 0 12px;
+      font-size: 14px;
+      line-height: 1.5;
+      color: var(--ink);
+    }
+    .int-judge-footnote {
+      margin: 8px 0 0;
+      font-size: 12px;
+      color: var(--text-muted);
+    }
     @keyframes int-fade-in {
       from { opacity: 0; transform: translateY(5px); }
       to { opacity: 1; transform: translateY(0); }
@@ -616,6 +667,7 @@
       <p class="int-intention-count" id="int-intention-count"></p>
       <div class="int-dots" id="int-intention-dots" aria-hidden="true"></div>
       <p class="int-intention-lede" id="int-intention-lede"></p>
+      <div class="int-judge" id="int-judge" hidden></div>
       <div class="int-intention-actions" id="int-intention-actions"></div>
       <div class="int-usage" id="int-usage" hidden></div>
     </div>
