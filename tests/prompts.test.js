@@ -195,11 +195,16 @@ describe('buildGateSystemPrompt', () => {
 
   it('includes injected usage numbers and reasons', () => {
     const out = P.buildGateSystemPrompt(base);
-    expect(out).toContain('Passes on twitter.com today: 1 (their intention allows 3)');
+    expect(out).toContain('Coach-negotiated passes on twitter.com today: 1 (beyond their 3 daily free opens)');
     expect(out).toContain('Minutes on twitter.com today: 12');
     expect(out).toContain('Minutes across all blocked sites today: 40');
     expect(out).toContain('Minutes across all blocked sites this week: 200');
     expect(out).toContain('"check DMs"; "reply to a friend"');
+  });
+
+  it('does not contain the conflicting grant 3+ prohibition in default instructions', () => {
+    expect(P.DEFAULT_COACH_INSTRUCTIONS).not.toContain('grant 3+ should essentially never happen');
+    expect(P.DEFAULT_COACH_INSTRUCTIONS).toContain('coach-negotiated passes');
   });
 
   it('surfaces reasons via the {{reasons_today}} placeholder', () => {
@@ -328,6 +333,51 @@ describe('buildSettingsGateSystemPrompt varies by changeType', () => {
       ...base, changeType: 'edit_site_purpose', currentValue: 'a', newValue: 'b'
     });
     expect(out).toContain('REWRITE what they told you they need reddit.com for');
+  });
+
+  it('loosen_longer_allowance and loosen_app_longer_allowance describe from/to in words', () => {
+    const site = P.buildSettingsGateSystemPrompt({
+      ...base,
+      changeType: 'loosen_longer_allowance',
+      currentValue: 'none',
+      newValue: '90 min once every 7 days with midpoint check-in'
+    });
+    expect(site).toContain('LONGER ALLOWANCE');
+    expect(site).toContain('none');
+    expect(site).toContain('90 min once every 7 days with midpoint check-in');
+    expect(site).not.toContain('[object Object]');
+
+    const app = P.buildSettingsGateSystemPrompt({
+      ...base,
+      changeType: 'loosen_app_longer_allowance',
+      currentValue: null,
+      newValue: { minutes: 120, cadence: 'everyDays', everyDays: 7, midpointCheckin: true }
+    });
+    expect(app).toContain('120 min once every 7 days');
+    expect(app).not.toContain('[object Object]');
+  });
+
+  it('loosen_schedule and loosen_app_schedule describe from/to blocking hours in words', () => {
+    const site = P.buildSettingsGateSystemPrompt({
+      ...base,
+      changeType: 'loosen_schedule',
+      currentValue: 'Always on',
+      newValue: 'Weekdays, 09:00–17:00'
+    });
+    expect(site).toContain('BLOCKING SCHEDULE');
+    expect(site).toContain('Always on');
+    expect(site).toContain('Weekdays, 09:00–17:00');
+    expect(site).not.toContain('[object Object]');
+
+    const app = P.buildSettingsGateSystemPrompt({
+      ...base,
+      changeType: 'loosen_app_schedule',
+      currentValue: null,
+      newValue: { days: [1, 2, 3, 4, 5], startMinutes: 540, endMinutes: 1020 }
+    });
+    expect(app).toContain('Always on');
+    expect(app).toContain('Weekdays, 09:00–17:00');
+    expect(app).not.toContain('[object Object]');
   });
 
   it('caps a rewrite at the same length the sanitiser stores', () => {

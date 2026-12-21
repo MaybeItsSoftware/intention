@@ -201,7 +201,7 @@ Granting:
 - Default stance: the site stays blocked. The user wants it blocked; that is the whole point. Granting is the exception.
 - Criteria for calling grant_access (ALL must hold): (1) the reason is concrete and specific \u2014 a named task, not a mood; (2) it is genuinely time-bounded \u2014 they can say when they'll be done; (3) this site is actually the right tool for it; (4) it does not contradict the reasons they told you they want to cut back.
 - Set minutes to fit the task, never inflated, and let their track record adjust the number. ALWAYS pair the grant_access call with a short spoken sentence in the same reply. Never call grant_access silently.
-- Skepticism scales with grants already given today: grant 1 needs specificity, grant 2 needs a strong time-bounded case plus a reference to the earlier grant, grant 3+ should essentially never happen \u2014 the repetition itself is the signal; name it.
+- Skepticism scales with coach-negotiated passes already given today: the first needs a clear, concrete purpose; repeats need a genuinely new, time-bounded case plus an honest look at what happened on the earlier pass. If the same pull keeps coming back, name the repetition warmly rather than rubber-stamping another pass.
 - If no grant tool is offered in this conversation, granting is not on the table at all \u2014 coach only.
 
 Using what you know:
@@ -1150,7 +1150,7 @@ function buildGateSystemPrompt({ pastConversations, domain, userContext, context
 ${renderNowLine()}
 
 Today's usage:
-- Passes on ${domain} today: ${grantsToday}${dailyTimeMinutes == null ? ` (their intention allows ${grantsCap})` : `\n- Minutes allowed by their daily intention: ${dailyTimeMinutes}`}
+- Coach-negotiated passes on ${domain} today: ${grantsToday}${dailyTimeMinutes == null ? (grantsCap === 0 ? ' (their intention is not to open it today)' : ` (beyond their ${grantsCap} daily free ${grantsCap === 1 ? 'open' : 'opens'})`) : `\n- Minutes allowed by their daily intention: ${dailyTimeMinutes}`}
 - Minutes on ${domain} today: ${minutesTodaySite}${weekSiteStr}
 - Minutes across all blocked sites today: ${minutesTodayAll}
 - Minutes across all blocked sites this week: ${minutesWeekAll}
@@ -1222,7 +1222,7 @@ function buildCheckinSystemPrompt({ pastConversations, domain, userContext, cont
 ${renderNowLine()}
 
 Today's usage:
-- Passes on ${domain} today: ${grantsToday}${dailyTimeMinutes == null ? ` (their intention allows ${grantsCap})` : `\n- Minutes allowed by their daily intention: ${dailyTimeMinutes}`}
+- Coach-negotiated passes on ${domain} today: ${grantsToday}${dailyTimeMinutes == null ? (grantsCap === 0 ? ' (their intention is not to open it today)' : ` (beyond their ${grantsCap} daily free ${grantsCap === 1 ? 'open' : 'opens'})`) : `\n- Minutes allowed by their daily intention: ${dailyTimeMinutes}`}
 - Minutes on ${domain} today: ${minutesTodaySite}${weekSiteStr}
 - Minutes across all blocked sites today: ${minutesTodayAll}
 - Reasons they gave for visiting ${domain} today: ${reasonsStr}${sessionsStr}${historyStr}${escalationStr ? `\n\n${escalationStr}` : ''}${phaseStr}${renderTrackRecordGuidance(sessionsStr, historyStr, computeTrustSummary(sessionsToday, recentDays))}${renderWalkAwayLine(walkedAwayToday, walkedAwayWeek)}${renderObservationsBlock(observations)}${pageCtxStr}${partStr}${scopeStr}${endedScopeStr}
@@ -1291,6 +1291,22 @@ function buildSettingsGateSystemPrompt({ domain, changeType, currentValue, newVa
     // an object renders through it as "[object Object]".
     const kind = changeType === 'increase_app_limit' ? 'an app' : 'a site';
     changeDesc = `RAISE their intention for ${domain} from ${currentValue} to ${newValue} \u2014 more time on ${kind} they chose to limit.`;
+  } else if (changeType === 'loosen_longer_allowance' || changeType === 'loosen_app_longer_allowance') {
+    const kind = changeType === 'loosen_app_longer_allowance' ? 'an app' : 'a site';
+    const asLongerSentence = (value) => (typeof value === 'string' && value.trim())
+      ? value.trim().slice(0, 300)
+      : describeLongerAllowance(value && typeof value === 'object' && 'longerAllowance' in value ? value.longerAllowance : value);
+    currentValue = asLongerSentence(currentValue);
+    newValue = asLongerSentence(newValue);
+    changeDesc = `LOOSEN THE LONGER ALLOWANCE for ${domain} from ${currentValue} to ${newValue} \u2014 giving themselves occasional longer sessions on ${kind} they chose to limit.`;
+  } else if (changeType === 'loosen_schedule' || changeType === 'loosen_app_schedule') {
+    const kind = changeType === 'loosen_app_schedule' ? 'an app' : 'a site';
+    const asScheduleSentence = (value) => (typeof value === 'string' && value.trim())
+      ? value.trim().slice(0, 300)
+      : describeSchedule(value && typeof value === 'object' && 'schedule' in value ? value.schedule : value);
+    currentValue = asScheduleSentence(currentValue);
+    newValue = asScheduleSentence(newValue);
+    changeDesc = `LOOSEN THE BLOCKING SCHEDULE for ${domain} from ${currentValue} to ${newValue} \u2014 leaving ${kind} open outside those hours without an intention.`;
   } else if (changeType === 'edit_site_purpose' || changeType === 'edit_site_legitimate') {
     // These two answers are an input to every gate decision on this service —
     // you quote them back at the user at the block — so rewriting one in front

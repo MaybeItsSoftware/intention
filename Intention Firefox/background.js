@@ -1559,6 +1559,9 @@ async function handleMessage(message, sender) {
     case 'saveSettings':
       if (senderTrust(sender) === 'content') return { error: 'Not allowed from a web page' };
       return saveSettings(message.config);
+    case 'importBlocklist':
+      if (senderTrust(sender) === 'content') return { error: 'Not allowed from a web page' };
+      return importBlocklist(message.config);
     case 'getAccess': return getAccess(sender);
     // The entitlement writers likewise. The stored object carries the bearer
     // token that spends the coaching balance, and a page able to write it could
@@ -2516,9 +2519,12 @@ function holdPartRuleDirection(next, stored) {
 // twenty junk ids would be compared as something else entirely.
 async function limitsForWrite(key, limits) {
   const cleaned = sanitizeLimitsPartRules(limits);
-  const stored = (await getStorage([key]))[key];
+  const listKey = key === 'appLimits' ? 'blockedApps' : 'blockedDomains';
+  const storedAll = await getStorage([key, listKey]);
+  const stored = storedAll[key];
+  const existingTargets = new Set(Array.isArray(storedAll[listKey]) ? storedAll[listKey] : []);
   return holdRedditAllowDirection(holdAllowedAccountsDirection(
-    holdIntentionDirection(holdPartRuleDirection(cleaned, stored), stored), stored), stored);
+    holdIntentionDirection(holdPartRuleDirection(cleaned, stored), stored, existingTargets), stored), stored);
 }
 
 // The allowlist's direction guard. Taking an account off the list is a
@@ -2668,33 +2674,76 @@ async function resolvePageVerdict(entry, url) {
 //
 // Targets with no stored entry are left alone. Adding something to block is
 // never a loosening, whatever intention it arrives with.
-function holdIntentionDirection(next, stored) {
+function holdIntentionDirection(next, stored, existingTargets = null) {
   if (!next || typeof next !== 'object') return next;
   const before = (stored && typeof stored === 'object') ? stored : {};
   const out = {};
   for (const [target, entry] of Object.entries(next)) {
-    // The iOS apps target has a rule before anything is stored for it (see
-    // limitEntryFor), so its first write is an edit, not an addition.
-    const prior = before[target] || (target === IOS_APPS_TARGET ? NEW_TARGET_INTENTION : undefined);
-    if (!entry || typeof entry !== 'object' || !prior || !isLoosening(prior, entry)) {
+    if (!entry || typeof entry !== 'object') {
       out[target] = entry;
       continue;
     }
-    const was = resolveIntention(prior);
-    const want = resolveIntention(entry);
-    if (was.mode === 'dailyTime' || want.mode === 'dailyTime') {
-      out[target] = { ...entry,
-        intentionMode: prior.intentionMode || 'opens',
-        dailyTimeMinutes: prior.dailyTimeMinutes,
-        maxGrants: prior.maxGrants,
-        passMinutes: prior.passMinutes };
+    const held = { ...entry };
+    if ('longerAllowance' in held) {
+      const cleanLonger = sanitizeLongerAllowance(held.longerAllowance);
+      if (cleanLonger) held.longerAllowance = cleanLonger;
+      else delete held.longerAllowance;
+    }
+    if ('schedule' in held) {
+      const cleanSchedule = sanitizeSchedule(held.schedule);
+      if (cleanSchedule) held.schedule = cleanSchedule;
+      else delete held.schedule;
+    }
+    // The iOS apps target has a rule before anything is stored for it (see
+    // limitEntryFor), so its first write is an edit, not an addition. Same for
+    // any target already on the blocklist without an explicit limits entry.
+    const prior = before[target]
+      || (target === IOS_APPS_TARGET ? NEW_TARGET_INTENTION
+        : (existingTargets && existingTargets.has(target) ? INTENTION_DEFAULTS : undefined));
+    if (!prior) {
+      out[target] = held;
       continue;
     }
-    out[target] = {
-      ...entry,
-      maxGrants: Math.min(was.opens, want.opens),
-      passMinutes: Math.min(was.minutesEach, want.minutesEach)
-    };
+    // Guard each dimension independently so tightening one (e.g. lowering daily
+    // minutes) while loosening another (e.g. shrinking schedule hours) still
+    // keeps the tightening and holds only the loosening.
+    if (isBaseIntentionLoosening(prior, held)) {
+      const was = resolveIntention(prior);
+      const want = resolveIntention(held);
+      if (was.mode === 'dailyTime' || want.mode === 'dailyTime') {
+        held.intentionMode = prior.intentionMode || 'opens';
+        if (prior.dailyTimeMinutes !== undefined) held.dailyTimeMinutes = prior.dailyTimeMinutes;
+        else delete held.dailyTimeMinutes;
+        if (prior.maxGrants !== undefined) held.maxGrants = prior.maxGrants;
+        else delete held.maxGrants;
+        if (prior.passMinutes !== undefined) held.passMinutes = prior.passMinutes;
+        else delete held.passMinutes;
+      } else {
+        held.maxGrants = Math.min(was.opens, want.opens);
+        held.passMinutes = Math.min(was.minutesEach, want.minutesEach);
+      }
+    }
+    if (isLongerAllowanceLoosening(prior.longerAllowance, held.longerAllowance)) {
+      const keptLonger = sanitizeLongerAllowance(prior.longerAllowance);
+      if (keptLonger) held.longerAllowance = keptLonger;
+      else delete held.longerAllowance;
+    }
+    if (isScheduleLoosening(prior.schedule, held.schedule)) {
+      const keptSchedule = sanitizeSchedule(prior.schedule);
+      if (keptSchedule) held.schedule = keptSchedule;
+      else delete held.schedule;
+    }
+    out[target] = held;
+  }
+  // If a whole-map write omits an existing target whose stored rule is tighter
+  // than the default (e.g. maxGrants: 0), keep the stored entry so omitting a
+  // key cannot silently reset a strict target back to INTENTION_DEFAULTS.
+  for (const [target, prior] of Object.entries(before)) {
+    if (Object.prototype.hasOwnProperty.call(out, target)) continue;
+    if (existingTargets && !existingTargets.has(target) && target !== IOS_APPS_TARGET) continue;
+    if (prior && typeof prior === 'object' && isLoosening(prior, INTENTION_DEFAULTS)) {
+      out[target] = prior;
+    }
   }
   return out;
 }
@@ -2722,6 +2771,24 @@ function holdIntentionDirection(next, stored) {
 // the next field somebody decides to "just leave out" will be trusted to the
 // same rule. Making the code do what the comment already claims is cheaper
 // than keeping the two apart.
+// Once setup is complete, whole-list writes through saveSettings/saveSetup may
+// add new targets to block (a tightening) but may never drop an already-blocked
+// target. Removals only go through applySettingChange (tomorrow or via coach).
+function holdBlockedListDirection(next, stored) {
+  if (!Array.isArray(next)) return next;
+  const existing = Array.isArray(stored) ? stored : [];
+  const out = [...existing];
+  const seen = new Set(existing);
+  for (const item of next) {
+    if (typeof item !== 'string') continue;
+    const clean = item.trim();
+    if (!clean || seen.has(clean)) continue;
+    seen.add(clean);
+    out.push(clean);
+  }
+  return out;
+}
+
 async function saveSetup(config) {
   const {
     provider, apiKey, model, userContext, contextProjects, contextReasons,
@@ -2735,6 +2802,8 @@ async function saveSetup(config) {
   // which is what the wizard writes anyway — it has never offered a part rule.
   // On a re-run it is the guard that stops finishing setup a second time from
   // being the way to widen a rule the coach refused an hour ago.
+  const { setupComplete: alreadyComplete = false, blockedDomains: storedDomains = [], blockedApps: storedApps = [] } =
+    await getStorage(['setupComplete', 'blockedDomains', 'blockedApps']);
   const cleanDomainLimits = await limitsForWrite('domainLimits', domainLimits || {});
   const cleanAppLimits = await limitsForWrite('appLimits', appLimits || {});
 
@@ -2750,8 +2819,8 @@ async function saveSetup(config) {
   put('userContext', userContext || '');
   put('contextProjects', contextProjects || '');
   put('contextReasons', contextReasons || '');
-  put('blockedDomains', blockedDomains || []);
-  put('blockedApps', blockedApps || []);
+  put('blockedDomains', alreadyComplete ? holdBlockedListDirection(blockedDomains || [], storedDomains) : (blockedDomains || []));
+  put('blockedApps', alreadyComplete ? holdBlockedListDirection(blockedApps || [], storedApps) : (blockedApps || []));
   put('appLabels', appLabels || {});
   put('serviceReasons', sanitizeServiceReasons(serviceReasons));
   // The two limits maps take the same rule as everything else, and they have to
@@ -2788,6 +2857,21 @@ async function saveSettings(partial) {
   // that ends up in a system prompt.
   if (partial && partial.serviceReasons) {
     partial = { ...partial, serviceReasons: sanitizeServiceReasons(partial.serviceReasons) };
+  }
+  // Once setup is complete, saveSettings may add new sites/apps to block, but
+  // never remove existing ones: removals wait until tomorrow or go through the
+  // coach via applySettingChange.
+  if (partial && ('blockedDomains' in partial || 'blockedApps' in partial)) {
+    const storedLists = await getStorage(['setupComplete', 'blockedDomains', 'blockedApps']);
+    if (storedLists.setupComplete) {
+      partial = { ...partial };
+      if (Array.isArray(partial.blockedDomains)) {
+        partial.blockedDomains = holdBlockedListDirection(partial.blockedDomains, storedLists.blockedDomains);
+      }
+      if (Array.isArray(partial.blockedApps)) {
+        partial.blockedApps = holdBlockedListDirection(partial.blockedApps, storedLists.blockedApps);
+      }
+    }
   }
   // The two keys that carry part rules: cleaned, and then held to the
   // direction they are allowed to move in (limitsForWrite). See
@@ -2848,6 +2932,260 @@ async function saveSettings(partial) {
     await syncBlockingRules();
   }
   return { ok: true };
+}
+
+function cleanImportedStringList(raw) {
+  if (!Array.isArray(raw)) return [];
+  const out = [];
+  const seen = new Set();
+  for (const item of raw) {
+    if (typeof item !== 'string') continue;
+    const clean = item.trim();
+    if (!clean || seen.has(clean)) continue;
+    seen.add(clean);
+    out.push(clean);
+  }
+  return out;
+}
+
+function sanitizeImportedLimitsEntry(raw, isApp) {
+  if (!raw || typeof raw !== 'object') return null;
+  const entry = {};
+  if (raw.intentionMode === 'dailyTime') {
+    entry.intentionMode = 'dailyTime';
+    entry.dailyTimeMinutes = resolveIntention(raw).dailyMinutes;
+  } else {
+    const resolved = resolveIntention(raw);
+    entry.maxGrants = resolved.opens;
+    entry.passMinutes = resolved.minutesEach;
+    if (raw.intentionMode === 'opens') entry.intentionMode = 'opens';
+  }
+  const part = sanitizePartRule(raw);
+  if (hasPartRule(part)) {
+    entry.scope = part.scope;
+    entry.parts = part.parts;
+  }
+  const longer = sanitizeLongerAllowance(raw.longerAllowance);
+  if (longer) entry.longerAllowance = longer;
+  const sched = sanitizeSchedule(raw.schedule);
+  if (sched) entry.schedule = sched;
+  if (!isApp) {
+    const accounts = sanitizeAllowedAccounts(raw.allowedAccounts);
+    if (accounts.length) entry.allowedAccounts = accounts;
+    const subs = sanitizeAllowedSubreddits(raw.allowedSubreddits);
+    if (subs.length) entry.allowedSubreddits = subs;
+    const posts = sanitizeAllowedRedditPosts(raw.allowedRedditPosts);
+    if (posts.length) entry.allowedRedditPosts = posts;
+  }
+  return entry;
+}
+
+function baseIntentionPayload(entry) {
+  const resolved = resolveIntention(entry);
+  if (resolved.mode === 'dailyTime') {
+    return { intentionMode: 'dailyTime', dailyTimeMinutes: resolved.dailyMinutes };
+  }
+  return { intentionMode: 'opens', maxGrants: resolved.opens, passMinutes: resolved.minutesEach };
+}
+
+// Restoring an exported list backup obeys the same one-way rule as every other
+// edit once setup is complete: tightenings (newly blocked sites/apps, lower
+// limits, tighter schedules/parts, longer cool-off) apply immediately, while
+// every removal or loosening is queued for tomorrow in pendingChanges. Before
+// setupComplete is true (fresh install restore), the backup applies at once.
+async function importBlocklist(config) {
+  if (!config || typeof config !== 'object') {
+    return { error: 'Invalid backup configuration.' };
+  }
+  if (!Array.isArray(config.blockedDomains) || !Array.isArray(config.blockedApps)) {
+    return { error: 'Backup must include blockedDomains and blockedApps lists.' };
+  }
+  if ((config.domainLimits !== undefined && (typeof config.domainLimits !== 'object' || config.domainLimits === null)) ||
+      (config.appLimits !== undefined && (typeof config.appLimits !== 'object' || config.appLimits === null))) {
+    return { error: 'Backup limits must be objects.' };
+  }
+
+  const importedDomains = cleanImportedStringList(config.blockedDomains);
+  const importedApps = cleanImportedStringList(config.blockedApps);
+  const importedDomainLimits = config.domainLimits || {};
+  const importedAppLimits = config.appLimits || {};
+
+  const stored = await getStorage([
+    'setupComplete', 'blockedDomains', 'domainLimits', 'blockedApps', 'appLimits',
+    'appLabels', 'serviceReasons', 'leaveDelayMinutes', 'reasonFreeMinutes'
+  ]);
+
+  if (!stored.setupComplete) {
+    const cleanDomainLimits = {};
+    for (const [target, raw] of Object.entries(importedDomainLimits)) {
+      const clean = sanitizeImportedLimitsEntry(raw, false);
+      if (clean) cleanDomainLimits[target] = clean;
+    }
+    const cleanAppLimits = {};
+    for (const [target, raw] of Object.entries(importedAppLimits)) {
+      const clean = sanitizeImportedLimitsEntry(raw, true);
+      if (clean) cleanAppLimits[target] = clean;
+    }
+    const write = {
+      blockedDomains: importedDomains,
+      domainLimits: cleanDomainLimits,
+      blockedApps: importedApps,
+      appLimits: cleanAppLimits
+    };
+    if (config.appLabels && typeof config.appLabels === 'object') write.appLabels = config.appLabels;
+    if (config.serviceReasons && typeof config.serviceReasons === 'object') {
+      write.serviceReasons = sanitizeServiceReasons(config.serviceReasons);
+    }
+    for (const textKey of ['userContext', 'contextProjects', 'contextReasons', 'coachInstructions']) {
+      if (Object.prototype.hasOwnProperty.call(config, textKey)) {
+        write[textKey] = typeof config[textKey] === 'string' ? config[textKey] : '';
+      }
+    }
+    if ('coachPersonality' in config) write.coachPersonality = normalizeCoachPersonality(config.coachPersonality);
+    if ('leaveDelayMinutes' in config) write.leaveDelayMinutes = normalizeLeaveDelay(config.leaveDelayMinutes);
+    if ('reasonFreeMinutes' in config) write.reasonFreeMinutes = normalizeReasonFreeMinutes(config.reasonFreeMinutes);
+    await setStorage(write);
+    await syncBlockingRules();
+    return { ok: true, immediate: true, deferredCount: 0 };
+  }
+
+  const storedDomains = Array.isArray(stored.blockedDomains) ? stored.blockedDomains : [];
+  const storedApps = Array.isArray(stored.blockedApps) ? stored.blockedApps : [];
+  const storedDomainLimits = stored.domainLimits || {};
+  const storedAppLimits = stored.appLimits || {};
+  const importedDomainSet = new Set(importedDomains);
+  const importedAppSet = new Set(importedApps);
+
+  const deferred = [];
+
+  for (const d of storedDomains) {
+    if (!importedDomainSet.has(d)) deferred.push({ changeType: 'remove', domain: d, newValue: null });
+  }
+  for (const pkg of storedApps) {
+    if (!importedAppSet.has(pkg)) deferred.push({ changeType: 'remove_app', domain: pkg, newValue: null });
+  }
+
+  const collectLimits = (isApp, storedList, importedList, storedMap, importedMap) => {
+    const storedSet = new Set(storedList);
+    const nextMap = { ...storedMap };
+    const targets = [...importedList];
+    if (isApp && importedMap[IOS_APPS_TARGET] && !targets.includes(IOS_APPS_TARGET)) {
+      targets.push(IOS_APPS_TARGET);
+    }
+    for (const target of targets) {
+      const cleanCandidate = sanitizeImportedLimitsEntry(importedMap[target], isApp);
+      const isExisting = storedSet.has(target) || (isApp && target === IOS_APPS_TARGET);
+      if (!isExisting) {
+        if (cleanCandidate) nextMap[target] = cleanCandidate;
+        continue;
+      }
+      const prior = storedMap[target] || (target === IOS_APPS_TARGET ? NEW_TARGET_INTENTION : INTENTION_DEFAULTS);
+      const candidate = cleanCandidate || { ...INTENTION_DEFAULTS };
+      nextMap[target] = candidate;
+
+      if (isBaseIntentionLoosening(prior, candidate)) {
+        deferred.push({
+          changeType: isApp ? 'increase_app_limit' : 'increase_limit',
+          domain: target,
+          newValue: baseIntentionPayload(candidate)
+        });
+      }
+      const nextLonger = sanitizeLongerAllowance(candidate.longerAllowance);
+      if (isLongerAllowanceLoosening(prior.longerAllowance, nextLonger)) {
+        deferred.push({
+          changeType: isApp ? 'loosen_app_longer_allowance' : 'loosen_longer_allowance',
+          domain: target,
+          newValue: nextLonger
+        });
+      }
+      const nextSched = sanitizeSchedule(candidate.schedule);
+      if (isScheduleLoosening(prior.schedule, nextSched)) {
+        deferred.push({
+          changeType: isApp ? 'loosen_app_schedule' : 'loosen_schedule',
+          domain: target,
+          newValue: nextSched
+        });
+      }
+      const nextPart = sanitizePartRule(candidate);
+      if (partEditIsLoosening(prior, nextPart)) {
+        deferred.push({
+          changeType: isApp ? 'narrow_app_block_scope' : 'narrow_block_scope',
+          domain: target,
+          newValue: { scope: nextPart.scope, parts: nextPart.parts }
+        });
+      }
+      if (!isApp && accountsSupportedFor(target)) {
+        const wasAcc = sanitizeAllowedAccounts(prior.allowedAccounts);
+        const wantAcc = sanitizeAllowedAccounts(candidate.allowedAccounts);
+        if (allowedAccountsEditIsLoosening(wasAcc, wantAcc)) {
+          const adds = wantAcc.filter(h => !wasAcc.includes(h));
+          if (adds.length) deferred.push({ changeType: 'allow_accounts', domain: target, newValue: adds });
+        }
+      }
+      if (!isApp && redditSupportedFor(target)) {
+        const wasSubs = sanitizeAllowedSubreddits(prior.allowedSubreddits);
+        const wasPosts = sanitizeAllowedRedditPosts(prior.allowedRedditPosts);
+        const wantSubs = sanitizeAllowedSubreddits(candidate.allowedSubreddits);
+        const wantPosts = sanitizeAllowedRedditPosts(candidate.allowedRedditPosts);
+        if (redditAllowEditIsLoosening(
+          { subreddits: wasSubs, posts: wasPosts }, { subreddits: wantSubs, posts: wantPosts }
+        )) {
+          const addSubs = wantSubs.filter(x => !wasSubs.includes(x));
+          const addPosts = wantPosts.filter(x => !wasPosts.includes(x));
+          if (addSubs.length || addPosts.length) {
+            deferred.push({ changeType: 'allow_reddit', domain: target, newValue: { subreddits: addSubs, posts: addPosts } });
+          }
+        }
+      }
+    }
+    return nextMap;
+  };
+
+  const nextDomainLimits = collectLimits(false, storedDomains, importedDomains, storedDomainLimits, importedDomainLimits);
+  const nextAppLimits = collectLimits(true, storedApps, importedApps, storedAppLimits, importedAppLimits);
+
+  const patch = {
+    blockedDomains: importedDomains,
+    domainLimits: nextDomainLimits,
+    blockedApps: importedApps,
+    appLimits: nextAppLimits
+  };
+  if (config.appLabels && typeof config.appLabels === 'object') {
+    patch.appLabels = { ...(stored.appLabels || {}), ...config.appLabels };
+  }
+  if (config.serviceReasons && typeof config.serviceReasons === 'object') {
+    patch.serviceReasons = { ...(stored.serviceReasons || {}), ...sanitizeServiceReasons(config.serviceReasons) };
+  }
+  for (const textKey of ['userContext', 'contextProjects', 'contextReasons', 'coachInstructions']) {
+    if (Object.prototype.hasOwnProperty.call(config, textKey)) {
+      patch[textKey] = typeof config[textKey] === 'string' ? config[textKey] : '';
+    }
+  }
+  if ('coachPersonality' in config) patch.coachPersonality = normalizeCoachPersonality(config.coachPersonality);
+  if ('leaveDelayMinutes' in config) {
+    const curDelay = normalizeLeaveDelay(stored.leaveDelayMinutes);
+    const nextDelay = normalizeLeaveDelay(config.leaveDelayMinutes);
+    patch.leaveDelayMinutes = nextDelay;
+    if (nextDelay < curDelay) {
+      deferred.push({ changeType: 'decrease_leave_delay', domain: null, newValue: nextDelay });
+    }
+  }
+  if ('reasonFreeMinutes' in config) {
+    const curFree = normalizeReasonFreeMinutes(stored.reasonFreeMinutes);
+    const nextFree = normalizeReasonFreeMinutes(config.reasonFreeMinutes);
+    patch.reasonFreeMinutes = nextFree;
+    if (nextFree > curFree) {
+      deferred.push({ changeType: 'increase_reason_free_minutes', domain: null, newValue: nextFree });
+    }
+  }
+
+  // Apply tightenings immediately first so dropSupersededRaises cannot erase
+  // the new deferred loosenings queued right below.
+  await saveSettings(patch);
+  for (const item of deferred) {
+    await scheduleSettingChange(item);
+  }
+  return { ok: true, immediate: deferred.length === 0, deferredCount: deferred.length };
 }
 
 // A newly installed app that is the same service as a blocked site — the
@@ -3005,7 +3343,10 @@ async function applyHostedBalance(access, llmResponse) {
 // has to come from appLabels, and the app context block replaces the page one.
 // The reason-box edits are deliberately absent — they exist on site rows and
 // app rows alike, so the options page tells us which with `isApp` instead.
-const APP_CHANGE_TYPES = ['remove_app', 'increase_app_limit', 'narrow_app_block_scope'];
+const APP_CHANGE_TYPES = [
+  'remove_app', 'increase_app_limit', 'narrow_app_block_scope',
+  'loosen_app_longer_allowance', 'loosen_app_schedule'
+];
 
 // Settings-gate change types with no target at all: they are about the whole
 // install rather than one site or app. `domain` is null for every one of them,
@@ -3254,7 +3595,7 @@ async function handleChat({ tabId, mode, domain, isApp, appLabel, userMessage, c
       siteReason,
       coachInstructions,
       coachPersonality,
-      grantsToday: stats.grantsToday,
+      grantsToday: stats.negotiatedToday || 0,
       grantsCap: limits.opens,
       minutesEach: limits.minutesEach,
       dailyTimeMinutes: limits.mode === 'dailyTime' ? limits.dailyMinutes : null,
@@ -3302,7 +3643,7 @@ async function handleChat({ tabId, mode, domain, isApp, appLabel, userMessage, c
       // the ended session rather than recomputed, because by check-in time the
       // tab may be somewhere else entirely.
       endedScope: session.scope || null,
-      grantsToday: stats.grantsToday,
+      grantsToday: stats.negotiatedToday || 0,
       grantsCap: limits.opens,
       minutesEach: limits.minutesEach,
       dailyTimeMinutes: limits.mode === 'dailyTime' ? limits.dailyMinutes : null,
@@ -3334,6 +3675,8 @@ async function handleChat({ tabId, mode, domain, isApp, appLabel, userMessage, c
     // object, and must not be handed prose.
     const isScopeChange = SCOPE_CHANGE_TYPES.includes(changeType);
     const isIntentionChange = changeType === 'increase_limit' || changeType === 'increase_app_limit';
+    const isLongerAllowanceChange = changeType === 'loosen_longer_allowance' || changeType === 'loosen_app_longer_allowance';
+    const isScheduleChange = changeType === 'loosen_schedule' || changeType === 'loosen_app_schedule';
     // An allowlist's values are lists of handles, and the new one carries only
     // the additions — so the coach reads the list as it would stand after.
     const isAccountChange = changeType === 'allow_accounts';
@@ -3364,23 +3707,29 @@ async function handleChat({ tabId, mode, domain, isApp, appLabel, userMessage, c
         daysActive: startedAt ? Math.max(0, Math.floor((Date.now() - startedAt) / 86400000)) : 0
       };
     }
+    const unwrapLonger = (v) => (v && typeof v === 'object' && 'longerAllowance' in v ? v.longerAllowance : v);
+    const unwrapSchedule = (v) => (v && typeof v === 'object' && 'schedule' in v ? v.schedule : v);
     systemPrompt = buildSettingsGateSystemPrompt({
       domain: displayName,
       changeType,
       currentValue: isScopeChange ? describeScopeForHuman(currentValue, displayName)
         : isIntentionChange ? describeIntentionForHuman(currentValue)
-          : isAccountChange ? describeAllowedAccountsForHuman(currentValue, displayName)
-            : isRedditChange ? describeRedditAllowForHuman(currentValue) : currentValue,
+          : isLongerAllowanceChange ? describeLongerAllowance(unwrapLonger(currentValue))
+            : isScheduleChange ? describeSchedule(unwrapSchedule(currentValue))
+              : isAccountChange ? describeAllowedAccountsForHuman(currentValue, displayName)
+                : isRedditChange ? describeRedditAllowForHuman(currentValue) : currentValue,
       newValue: isScopeChange ? describeScopeForHuman(newValue, displayName)
         : isIntentionChange ? describeIntentionForHuman(newValue)
-          : isAccountChange ? describeAllowedAccountsForHuman(
-            sanitizeAllowedAccounts(currentValue).concat(sanitizeAllowedAccounts(newValue)), displayName)
-            : isRedditChange ? describeRedditAllowForHuman({
-              subreddits: sanitizeAllowedSubreddits((currentValue && currentValue.subreddits) || [])
-                .concat(sanitizeAllowedSubreddits(newValue && newValue.subreddits)),
-              posts: sanitizeAllowedRedditPosts((currentValue && currentValue.posts) || [])
-                .concat(sanitizeAllowedRedditPosts(newValue && newValue.posts))
-            }) : newValue,
+          : isLongerAllowanceChange ? describeLongerAllowance(unwrapLonger(newValue))
+            : isScheduleChange ? describeSchedule(unwrapSchedule(newValue))
+              : isAccountChange ? describeAllowedAccountsForHuman(
+                sanitizeAllowedAccounts(currentValue).concat(sanitizeAllowedAccounts(newValue)), displayName)
+                : isRedditChange ? describeRedditAllowForHuman({
+                  subreddits: sanitizeAllowedSubreddits((currentValue && currentValue.subreddits) || [])
+                    .concat(sanitizeAllowedSubreddits(newValue && newValue.subreddits)),
+                  posts: sanitizeAllowedRedditPosts((currentValue && currentValue.posts) || [])
+                    .concat(sanitizeAllowedRedditPosts(newValue && newValue.posts))
+                }) : newValue,
       userContext,
       contextProjects,
       contextReasons,
@@ -3606,6 +3955,8 @@ async function handleChat({ tabId, mode, domain, isApp, appLabel, userMessage, c
     } else if (settingApproved) {
       if (changeType === 'remove' || changeType === 'remove_app') acceptanceFallback = `Alright, I'm convinced. I've removed ${displayName} from your blocklist.`;
       else if (changeType === 'increase_limit' || changeType === 'increase_app_limit') acceptanceFallback = `Okay, you've made your case. Your new intention for ${displayName} starts now.`;
+      else if (changeType === 'loosen_longer_allowance' || changeType === 'loosen_app_longer_allowance') acceptanceFallback = `Okay, you've made your case. Your new longer allowance for ${displayName} starts now.`;
+      else if (changeType === 'loosen_schedule' || changeType === 'loosen_app_schedule') acceptanceFallback = `Okay, you've made your case. Your new blocking schedule for ${displayName} starts now.`;
       else if (changeType === 'edit_site_purpose' || changeType === 'edit_site_legitimate') acceptanceFallback = `Okay, that's a fair correction. I've saved your new wording for ${displayName}.`;
       // Named rather than left to the generic line below, because "I've made
       // that change" after a conversation about which SECTIONS stay blocked
@@ -3863,6 +4214,37 @@ async function applySettingChange({ domain, changeType, newValue }) {
     limits[domain] = withIntention(limits[domain], newValue);
     await setStorage({ appLimits: limits });
     return { changeType, domain, appLimits: limits, intention: resolveIntention(limits[domain]) };
+  }
+
+  if (changeType === 'loosen_longer_allowance' || changeType === 'loosen_app_longer_allowance') {
+    const isApp = changeType === 'loosen_app_longer_allowance';
+    const key = isApp ? 'appLimits' : 'domainLimits';
+    const raw = (newValue && typeof newValue === 'object' && 'longerAllowance' in newValue)
+      ? newValue.longerAllowance : newValue;
+    const clean = sanitizeLongerAllowance(raw);
+    if (!clean) return null;
+    const limits = { ...(isApp ? appLimits : domainLimits) };
+    const entry = { ...(limits[domain] || { ...INTENTION_DEFAULTS }) };
+    entry.longerAllowance = clean;
+    limits[domain] = entry;
+    await setStorage({ [key]: limits });
+    return { changeType, domain, [key]: limits, longerAllowance: clean };
+  }
+
+  if (changeType === 'loosen_schedule' || changeType === 'loosen_app_schedule') {
+    const isApp = changeType === 'loosen_app_schedule';
+    const key = isApp ? 'appLimits' : 'domainLimits';
+    const raw = (newValue && typeof newValue === 'object' && 'schedule' in newValue)
+      ? newValue.schedule : newValue;
+    const clean = sanitizeSchedule(raw);
+    if (!clean) return null;
+    const limits = { ...(isApp ? appLimits : domainLimits) };
+    const entry = { ...(limits[domain] || { ...INTENTION_DEFAULTS }) };
+    entry.schedule = clean;
+    limits[domain] = entry;
+    await setStorage({ [key]: limits });
+    if (!isApp) await syncBlockingRules();
+    return { changeType, domain, [key]: limits, schedule: clean };
   }
 
   // Rewriting one of the two things the user told the coach this service is
@@ -4317,6 +4699,8 @@ const IMMEDIATE_CHANGE_TYPES = ['edit_site_purpose', 'edit_site_legitimate', 'un
 
 const DEFERRED_CHANGE_TYPES = [
   'remove', 'remove_app', 'increase_limit', 'increase_app_limit',
+  'loosen_longer_allowance', 'loosen_app_longer_allowance',
+  'loosen_schedule', 'loosen_app_schedule',
   'narrow_block_scope', 'narrow_app_block_scope', 'allow_accounts', 'allow_reddit', 'disable_all', 'decrease_leave_delay',
   'increase_reason_free_minutes'
 ];
@@ -4394,46 +4778,74 @@ async function applyDuePendingChanges(now = Date.now()) {
 async function dropSupersededRaises(partial) {
   const stored = await getStorage(['domainLimits', 'appLimits', 'pendingChanges']);
   if (!Array.isArray(stored.pendingChanges) || !stored.pendingChanges.length) return;
-  const changed = (key) => {
+  const changedBy = (key, predicate) => {
     const next = partial[key];
     if (!next) return new Set();
     const before = stored[key] || {};
-    return new Set(Object.keys(next).filter(t => {
-      const a = resolveIntention(before[t]);
-      const b = resolveIntention(next[t]);
-      return a.mode !== b.mode || a.dailyMinutes !== b.dailyMinutes ||
-        a.opens !== b.opens || a.minutesEach !== b.minutesEach;
-    }));
+    return new Set(Object.keys(next).filter(t => predicate(before[t], next[t])));
   };
-  const sites = changed('domainLimits');
-  const apps = changed('appLimits');
-  if (!sites.size && !apps.size) return;
+  const baseChanged = (aEntry, bEntry) => {
+    const a = resolveIntention(aEntry);
+    const b = resolveIntention(bEntry);
+    return a.mode !== b.mode || a.dailyMinutes !== b.dailyMinutes ||
+      a.opens !== b.opens || a.minutesEach !== b.minutesEach;
+  };
+  const longerChanged = (aEntry, bEntry) =>
+    JSON.stringify(sanitizeLongerAllowance(aEntry && aEntry.longerAllowance)) !==
+    JSON.stringify(sanitizeLongerAllowance(bEntry && bEntry.longerAllowance));
+  const scheduleChanged = (aEntry, bEntry) =>
+    JSON.stringify(sanitizeSchedule(aEntry && aEntry.schedule)) !==
+    JSON.stringify(sanitizeSchedule(bEntry && bEntry.schedule));
+
+  const sitesBase = changedBy('domainLimits', baseChanged);
+  const appsBase = changedBy('appLimits', baseChanged);
+  const sitesLonger = changedBy('domainLimits', longerChanged);
+  const appsLonger = changedBy('appLimits', longerChanged);
+  const sitesSchedule = changedBy('domainLimits', scheduleChanged);
+  const appsSchedule = changedBy('appLimits', scheduleChanged);
+  if (!sitesBase.size && !appsBase.size && !sitesLonger.size && !appsLonger.size && !sitesSchedule.size && !appsSchedule.size) return;
   await mutateStorage('pendingChanges', (current) => (Array.isArray(current) ? current : []).filter(p => !(
-    p && ((p.changeType === 'increase_limit' && sites.has(p.domain)) ||
-          (p.changeType === 'increase_app_limit' && apps.has(p.domain)))
+    p && ((p.changeType === 'increase_limit' && sitesBase.has(p.domain)) ||
+          (p.changeType === 'increase_app_limit' && appsBase.has(p.domain)) ||
+          (p.changeType === 'loosen_longer_allowance' && sitesLonger.has(p.domain)) ||
+          (p.changeType === 'loosen_app_longer_allowance' && appsLonger.has(p.domain)) ||
+          (p.changeType === 'loosen_schedule' && sitesSchedule.has(p.domain)) ||
+          (p.changeType === 'loosen_app_schedule' && appsSchedule.has(p.domain)))
   )), []);
 }
 
 // A limits entry with a new intention written onto it, keeping everything
-// else the entry carries (its part rule, above all). `value` is an intention
-// object from the settings sheet; anything unreadable leaves that field as it
-// was rather than resetting it to a default.
+// else the entry carries (its part rule, longerAllowance and schedule).
+// `value` is an intention object from the settings sheet; anything unreadable
+// leaves that field as it was rather than resetting it to a default.
 function withIntention(entry, value) {
   const base = entry ? { ...entry } : { ...INTENTION_DEFAULTS };
   const v = (value && typeof value === 'object') ? value : {};
+  const hasBaseFields = v.intentionMode !== undefined || v.dailyTimeMinutes !== undefined ||
+    v.maxGrants !== undefined || v.passMinutes !== undefined;
   if (v.intentionMode === 'dailyTime') {
     const next = resolveIntention({ intentionMode: 'dailyTime', dailyTimeMinutes: v.dailyTimeMinutes });
     base.intentionMode = 'dailyTime';
     base.dailyTimeMinutes = next.dailyMinutes;
-    return base;
+  } else if (hasBaseFields || !entry) {
+    const next = resolveIntention({
+      maxGrants: v.maxGrants !== undefined ? v.maxGrants : base.maxGrants,
+      passMinutes: v.passMinutes !== undefined ? v.passMinutes : base.passMinutes
+    });
+    base.maxGrants = next.opens;
+    base.passMinutes = next.minutesEach;
+    if (base.intentionMode === 'dailyTime' || v.intentionMode === 'opens') base.intentionMode = 'opens';
   }
-  const next = resolveIntention({
-    maxGrants: v.maxGrants !== undefined ? v.maxGrants : base.maxGrants,
-    passMinutes: v.passMinutes !== undefined ? v.passMinutes : base.passMinutes
-  });
-  base.maxGrants = next.opens;
-  base.passMinutes = next.minutesEach;
-  if (base.intentionMode === 'dailyTime' || v.intentionMode === 'opens') base.intentionMode = 'opens';
+  if ('longerAllowance' in v) {
+    const cleanLonger = sanitizeLongerAllowance(v.longerAllowance);
+    if (cleanLonger) base.longerAllowance = cleanLonger;
+    else delete base.longerAllowance;
+  }
+  if ('schedule' in v) {
+    const cleanSchedule = sanitizeSchedule(v.schedule);
+    if (cleanSchedule) base.schedule = cleanSchedule;
+    else delete base.schedule;
+  }
   return base;
 }
 

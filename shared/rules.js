@@ -91,6 +91,17 @@ function resolveIntention(entry) {
   return { opens, minutesEach };
 }
 
+// Whether moving a target's base daily intention (ignoring longerAllowance and
+// schedule) gives the user more time.
+function isBaseIntentionLoosening(current, next) {
+  const a = resolveIntention(current);
+  const b = resolveIntention(next);
+  if (a.mode === 'dailyTime' && b.mode === 'dailyTime') return b.dailyMinutes > a.dailyMinutes;
+  if (a.mode === 'dailyTime') return b.opens * b.minutesEach > a.dailyMinutes;
+  if (b.mode === 'dailyTime') return b.dailyMinutes >= a.opens * a.minutesEach;
+  return b.opens > a.opens || b.minutesEach > a.minutesEach;
+}
+
 // Whether moving a target from one intention to another gives the user more
 // time. More opens or longer opens is a loosening; everything else — fewer,
 // shorter, or the same — is not. Both sides go through resolveIntention, so a
@@ -99,14 +110,7 @@ function resolveIntention(entry) {
 // Loosening is never refused, only deferred: it takes effect the next day
 // unless the coach agrees to it now. Tightening applies the moment it is saved.
 function isLoosening(current, next) {
-  const a = resolveIntention(current);
-  const b = resolveIntention(next);
-  let baseLoosens;
-  if (a.mode === 'dailyTime' && b.mode === 'dailyTime') baseLoosens = b.dailyMinutes > a.dailyMinutes;
-  else if (a.mode === 'dailyTime') baseLoosens = b.opens * b.minutesEach > a.dailyMinutes;
-  else if (b.mode === 'dailyTime') baseLoosens = b.dailyMinutes >= a.opens * a.minutesEach;
-  else baseLoosens = b.opens > a.opens || b.minutesEach > a.minutesEach;
-  if (baseLoosens) return true;
+  if (isBaseIntentionLoosening(current, next)) return true;
   if ((current && current.longerAllowance) || (next && next.longerAllowance)) {
     if (isLongerAllowanceLoosening(current && current.longerAllowance, next && next.longerAllowance)) {
       return true;

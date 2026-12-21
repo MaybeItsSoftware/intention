@@ -1163,3 +1163,67 @@ describe('Reddit allowances on the website row', () => {
     expect(findAll(field, 'int-pw-error').every(e => e.hidden === false)).toBe(true);
   });
 });
+
+describe('longerAllowance and schedule row controls use dedicated change types (P0.1)', () => {
+  it('requests loosen_longer_allowance / loosen_app_longer_allowance with the allowance values', async () => {
+    config.domainLimits['youtube.com'] = { intentionMode: 'dailyTime', dailyTimeMinutes: 30 };
+    const siteField = ctx.buildRowLongerAllowanceField(
+      'youtube.com', 'YouTube', config.domainLimits['youtube.com'], ctx.ROW_KINDS.domain, noop
+    );
+    const saveBtn = findAll(siteField, 'secondary').find(b => b.textContent === 'Save longer allowance');
+    await fire(saveBtn, 'click');
+    expect(saved).toEqual([]);
+    expect(gates).toHaveLength(1);
+    expect(gates[0]).toMatchObject({
+      changeType: 'loosen_longer_allowance',
+      domain: 'youtube.com',
+      currentValue: null,
+      newValue: { minutes: 90, cadence: 'everyDays', everyDays: 7, midpointCheckin: true }
+    });
+
+    config.appLimits['com.google.android.youtube'] = { intentionMode: 'dailyTime', dailyTimeMinutes: 30 };
+    const appField = ctx.buildRowLongerAllowanceField(
+      'com.google.android.youtube', 'YouTube', config.appLimits['com.google.android.youtube'], ctx.ROW_KINDS.app, noop
+    );
+    const appSaveBtn = findAll(appField, 'secondary').find(b => b.textContent === 'Save longer allowance');
+    await fire(appSaveBtn, 'click');
+    expect(gates).toHaveLength(2);
+    expect(gates[1]).toMatchObject({
+      changeType: 'loosen_app_longer_allowance',
+      domain: 'com.google.android.youtube',
+      currentValue: null,
+      newValue: { minutes: 90, cadence: 'everyDays', everyDays: 7, midpointCheckin: true }
+    });
+  });
+
+  it('requests loosen_schedule / loosen_app_schedule with the schedule values', async () => {
+    config.domainLimits['youtube.com'] = { intentionMode: 'dailyTime', dailyTimeMinutes: 30 };
+    const siteField = ctx.buildRowScheduleField(
+      'youtube.com', 'YouTube', config.domainLimits['youtube.com'], ctx.ROW_KINDS.domain, noop
+    );
+    const saveBtn = findAll(siteField, 'secondary').find(b => b.textContent === 'Save schedule');
+    await fire(saveBtn, 'click');
+    expect(saved).toEqual([]);
+    expect(gates).toHaveLength(1);
+    expect(gates[0]).toMatchObject({
+      changeType: 'loosen_schedule',
+      domain: 'youtube.com',
+      currentValue: null,
+      newValue: { days: [1, 2, 3, 4, 5], startMinutes: 540, endMinutes: 1020 }
+    });
+
+    config.appLimits['com.google.android.youtube'] = { intentionMode: 'dailyTime', dailyTimeMinutes: 30 };
+    const appField = ctx.buildRowScheduleField(
+      'com.google.android.youtube', 'YouTube', config.appLimits['com.google.android.youtube'], ctx.ROW_KINDS.app, noop
+    );
+    const appSaveBtn = findAll(appField, 'secondary').find(b => b.textContent === 'Save schedule');
+    await fire(appSaveBtn, 'click');
+    expect(gates).toHaveLength(2);
+    expect(gates[1]).toMatchObject({
+      changeType: 'loosen_app_schedule',
+      domain: 'com.google.android.youtube',
+      currentValue: null,
+      newValue: { days: [1, 2, 3, 4, 5], startMinutes: 540, endMinutes: 1020 }
+    });
+  });
+});

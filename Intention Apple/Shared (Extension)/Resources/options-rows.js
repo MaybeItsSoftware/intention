@@ -278,6 +278,8 @@ const ROW_KINDS = {
     persistKey: 'domainLimits',
     increaseLimit: 'increase_limit',
     narrowScope: 'narrow_block_scope',
+    loosenLongerAllowance: 'loosen_longer_allowance',
+    loosenSchedule: 'loosen_schedule',
     // Both lists offer section rules, and the two of them mean it differently.
     // A site row is answered from the address bar, which every platform has;
     // an app row is answered by reading the app's own screen, which only
@@ -294,6 +296,8 @@ const ROW_KINDS = {
     persistKey: 'appLimits',
     increaseLimit: 'increase_app_limit',
     narrowScope: 'narrow_app_block_scope',
+    loosenLongerAllowance: 'loosen_app_longer_allowance',
+    loosenSchedule: 'loosen_app_schedule',
     hasParts: true,
     isApp: true
   }
@@ -1349,10 +1353,10 @@ function buildRowLongerAllowanceField(target, label, limitInfo, kind, rerender) 
     requestLoosening({
       isApp: kind.isApp,
       appLabel: kind.isApp ? label : undefined,
-      changeType: kind.increaseLimit,
+      changeType: kind.loosenLongerAllowance,
       domain: target,
-      currentValue: before,
-      newValue: nextEntry,
+      currentValue: sanitizeLongerAllowance(before.longerAllowance),
+      newValue: cleanNext,
       title: `Longer allowance on ${label}?`,
       subtitle: `From ${describeLongerAllowance(before.longerAllowance)} to ${describeLongerAllowance(cleanNext)}.`,
       onApproved: rerender
@@ -1521,10 +1525,10 @@ function buildRowScheduleField(target, label, limitInfo, kind, rerender) {
     requestLoosening({
       isApp: kind.isApp,
       appLabel: kind.isApp ? label : undefined,
-      changeType: kind.increaseLimit,
+      changeType: kind.loosenSchedule,
       domain: target,
-      currentValue: before,
-      newValue: nextEntry,
+      currentValue: sanitizeSchedule(before.schedule),
+      newValue: cleanNext,
       title: `Limit blocking hours on ${label}?`,
       subtitle: `From ${describeSchedule(before.schedule)} to ${describeSchedule(cleanNext)}.`,
       onApproved: rerender

@@ -4496,7 +4496,7 @@ describe('part rules in the worker', () => {
           seed: { ...CONFIGURED, setupComplete: true, blockedDomains: ['instagram.com'] }
         });
         await ctx.handleMessage({ action: 'saveSettings', config: { blockedDomains: ['reddit.com'] } }, sender);
-        expect(chrome.storage._store.blockedDomains).toEqual(['reddit.com']);
+        expect(chrome.storage._store.blockedDomains).toEqual(['instagram.com', 'reddit.com']);
       }
     });
   });
@@ -6038,5 +6038,430 @@ describe('open_page', () => {
     const { ctx } = loadBackground({ seed, fetch: call({ link: 'https://evil.example/x' }) });
     const res = await ctx.handleChat({ tabId: 4, mode: 'gate', domain: 'x.com', userMessage: 'https://evil.example/x' });
     expect(res.grantedSession).toBe(null);
+  });
+});
+
+describe('longerAllowance and schedule loosenings (P0.1)', () => {
+  const WORK_SCHEDULE = { days: [1, 2, 3, 4, 5], startMinutes: 9 * 60, endMinutes: 17 * 60 };
+  const TIGHTER_SCHEDULE = { days: [1, 2, 3, 4, 5], startMinutes: 8 * 60, endMinutes: 18 * 60 };
+  const LOOSER_SCHEDULE = { days: [1, 2, 3, 4, 5], startMinutes: 10 * 60, endMinutes: 16 * 60 };
+  const LONGER_90 = { minutes: 90, cadence: 'everyDays', everyDays: 7, midpointCheckin: true };
+  const LONGER_120 = { minutes: 120, cadence: 'everyDays', everyDays: 7, midpointCheckin: true };
+  const LONGER_60 = { minutes: 60, cadence: 'everyDays', everyDays: 7, midpointCheckin: true };
+
+  it('withIntention preserves and applies longerAllowance and schedule in both opens and dailyTime modes', () => {
+    const { ctx } = loadBackground();
+    const opensUpdated = ctx.withIntention(
+      { maxGrants: 2, passMinutes: 10 },
+      { maxGrants: 2, passMinutes: 10, longerAllowance: LONGER_90, schedule: WORK_SCHEDULE }
+    );
+    expect(opensUpdated.longerAllowance).toEqual(LONGER_90);
+    expect(opensUpdated.schedule).toEqual(WORK_SCHEDULE);
+
+    const dailyUpdated = ctx.withIntention(
+      { intentionMode: 'dailyTime', dailyTimeMinutes: 30 },
+      { intentionMode: 'dailyTime', dailyTimeMinutes: 30, longerAllowance: LONGER_90, schedule: WORK_SCHEDULE }
+    );
+    expect(dailyUpdated.intentionMode).toBe('dailyTime');
+    expect(dailyUpdated.dailyTimeMinutes).toBe(30);
+    expect(dailyUpdated.longerAllowance).toEqual(LONGER_90);
+    expect(dailyUpdated.schedule).toEqual(WORK_SCHEDULE);
+  });
+
+  it('applies approved or due longerAllowance and schedule loosenings for sites and apps', async () => {
+    const { ctx, chrome } = loadBackground({
+      seed: {
+        ...CONFIGURED,
+        setupComplete: true,
+        blockedDomains: ['youtube.com'],
+        blockedApps: ['com.google.android.youtube'],
+        domainLimits: { 'youtube.com': { intentionMode: 'dailyTime', dailyTimeMinutes: 30 } },
+        appLimits: { 'com.google.android.youtube': { maxGrants: 2, passMinutes: 10 } }
+      }
+    });
+    const dnr = statefulDnr(chrome);
+    await ctx.syncBlockingRules();
+    expect(dnr.redirectedDomains()).toEqual(['||youtube.com^']);
+
+    // Queued via requestSettingChange and applied next day
+    const q1 = await ctx.handleMessage(
+      { action: 'applySettingChange', changeType: 'loosen_longer_allowance', domain: 'youtube.com', newValue: LONGER_90 },
+      EXT_PAGE
+    );
+    expect(q1.scheduled).toBe(true);
+    const q2 = await ctx.handleMessage(
+      { action: 'applySettingChange', changeType: 'loosen_schedule', domain: 'youtube.com', newValue: WORK_SCHEDULE },
+      EXT_PAGE
+    );
+    expect(q2.scheduled).toBe(true);
+    const q3 = await ctx.handleMessage(
+      { action: 'applySettingChange', changeType: 'loosen_app_longer_allowance', domain: 'com.google.android.youtube', newValue: LONGER_90 },
+      EXT_PAGE
+    );
+    expect(q3.scheduled).toBe(true);
+    const q4 = await ctx.handleMessage(
+      { action: 'applySettingChange', changeType: 'loosen_app_schedule', domain: 'com.google.android.youtube', newValue: WORK_SCHEDULE },
+      EXT_PAGE
+    );
+    expect(q4.scheduled).toBe(true);
+
+    // Not applied before effectiveAt
+    expect(chrome.storage._store.domainLimits['youtube.com'].longerAllowance).toBeUndefined();
+    expect(chrome.storage._store.domainLimits['youtube.com'].schedule).toBeUndefined();
+
+    // Advance past next day and apply
+    for (const p of chrome.storage._store.pendingChanges) p.effectiveAt = Date.now() - 1000;
+    await ctx.applyDuePendingChanges();
+
+    expect(chrome.storage._store.domainLimits['youtube.com']).toMatchObject({
+      intentionMode: 'dailyTime',
+      dailyTimeMinutes: 30,
+      longerAllowance: LONGER_90,
+      schedule: WORK_SCHEDULE
+    });
+    expect(chrome.storage._store.appLimits['com.google.android.youtube']).toMatchObject({
+      maxGrants: 2,
+      passMinutes: 10,
+      longerAllowance: LONGER_90,
+      schedule: WORK_SCHEDULE
+    });
+    // Scheduled domain drops out of DNR redirect rules so outside-schedule hours stay open.
+    expect(dnr.redirectedDomains()).toEqual([]);
+  });
+
+  it('also preserves longerAllowance and schedule on legacy increase_limit pending entries', async () => {
+    const { ctx, chrome } = loadBackground({
+      seed: {
+        ...CONFIGURED,
+        setupComplete: true,
+        blockedDomains: ['youtube.com'],
+        domainLimits: { 'youtube.com': { intentionMode: 'dailyTime', dailyTimeMinutes: 30 } },
+        pendingChanges: [{
+          changeType: 'increase_limit',
+          domain: 'youtube.com',
+          newValue: { intentionMode: 'dailyTime', dailyTimeMinutes: 30, longerAllowance: LONGER_90, schedule: WORK_SCHEDULE },
+          requestedAt: 1,
+          effectiveAt: Date.now() - 1000
+        }]
+      }
+    });
+    await ctx.applyDuePendingChanges();
+    expect(chrome.storage._store.domainLimits['youtube.com'].longerAllowance).toEqual(LONGER_90);
+    expect(chrome.storage._store.domainLimits['youtube.com'].schedule).toEqual(WORK_SCHEDULE);
+  });
+
+  it('saveSettings refuses to loosen longerAllowance or schedule while still keeping tightenings', async () => {
+    const { ctx, chrome } = loadBackground({
+      seed: {
+        ...CONFIGURED,
+        setupComplete: true,
+        blockedDomains: ['youtube.com'],
+        domainLimits: {
+          'youtube.com': {
+            intentionMode: 'dailyTime',
+            dailyTimeMinutes: 30,
+            longerAllowance: LONGER_90,
+            schedule: WORK_SCHEDULE
+          }
+        }
+      }
+    });
+
+    // Attempt to loosen longerAllowance & schedule while tightening dailyTimeMinutes from 30 -> 20
+    await ctx.saveSettings({
+      domainLimits: {
+        'youtube.com': {
+          intentionMode: 'dailyTime',
+          dailyTimeMinutes: 20,
+          longerAllowance: LONGER_120,
+          schedule: LOOSER_SCHEDULE
+        }
+      }
+    });
+    expect(chrome.storage._store.domainLimits['youtube.com']).toMatchObject({
+      intentionMode: 'dailyTime',
+      dailyTimeMinutes: 20,
+      longerAllowance: LONGER_90,
+      schedule: WORK_SCHEDULE
+    });
+
+    // Attempt to add longerAllowance / schedule onto an always-on site without them
+    await ctx.saveSettings({
+      blockedDomains: ['youtube.com', 'reddit.com'],
+      domainLimits: {
+        ...chrome.storage._store.domainLimits,
+        'reddit.com': { maxGrants: 3, passMinutes: 10 }
+      }
+    });
+    await ctx.saveSettings({
+      domainLimits: {
+        ...chrome.storage._store.domainLimits,
+        'reddit.com': { maxGrants: 3, passMinutes: 10, longerAllowance: LONGER_90, schedule: WORK_SCHEDULE }
+      }
+    });
+    expect(chrome.storage._store.domainLimits['reddit.com'].longerAllowance).toBeUndefined();
+    expect(chrome.storage._store.domainLimits['reddit.com'].schedule).toBeUndefined();
+
+    // Tightening longerAllowance (90 -> 60) and schedule (wider blocked hours) saves immediately
+    await ctx.saveSettings({
+      domainLimits: {
+        ...chrome.storage._store.domainLimits,
+        'youtube.com': {
+          intentionMode: 'dailyTime',
+          dailyTimeMinutes: 20,
+          longerAllowance: LONGER_60,
+          schedule: TIGHTER_SCHEDULE
+        }
+      }
+    });
+    expect(chrome.storage._store.domainLimits['youtube.com'].longerAllowance).toEqual(LONGER_60);
+    expect(chrome.storage._store.domainLimits['youtube.com'].schedule).toEqual(TIGHTER_SCHEDULE);
+  });
+
+  it('settings_gate coach sees the actual schedule and longerAllowance descriptions', async () => {
+    const fetch = makeMockFetch({ content: [{ type: 'text', text: 'Let us talk.' }] });
+    const { ctx } = loadBackground({
+      seed: { ...CONFIGURED, setupComplete: true, blockedDomains: ['youtube.com'] },
+      fetch
+    });
+    await ctx.handleChat({
+      mode: 'settings_gate',
+      domain: 'youtube.com',
+      changeType: 'loosen_longer_allowance',
+      currentValue: null,
+      newValue: LONGER_90,
+      userMessage: 'I want an occasional movie night'
+    });
+    const longerPrompt = systemPromptOf(fetch);
+    expect(longerPrompt).toContain('90 min once every 7 days');
+    expect(longerPrompt).not.toContain('[object Object]');
+
+    await ctx.handleChat({
+      mode: 'settings_gate',
+      domain: 'youtube.com',
+      changeType: 'loosen_schedule',
+      currentValue: null,
+      newValue: WORK_SCHEDULE,
+      userMessage: 'Only block during work hours'
+    });
+    const schedPrompt = systemPromptOf(fetch);
+    expect(schedPrompt).toContain('Always on');
+    expect(schedPrompt).toContain('Weekdays, 09:00–17:00');
+    expect(schedPrompt).not.toContain('[object Object]');
+  });
+
+  it('a later tightening of longerAllowance or schedule supersedes the queued loosening', async () => {
+    const { ctx, chrome } = loadBackground({
+      seed: {
+        ...CONFIGURED,
+        setupComplete: true,
+        blockedDomains: ['youtube.com'],
+        domainLimits: {
+          'youtube.com': {
+            intentionMode: 'dailyTime',
+            dailyTimeMinutes: 30,
+            longerAllowance: LONGER_90,
+            schedule: WORK_SCHEDULE
+          }
+        }
+      }
+    });
+    await ctx.handleMessage(
+      { action: 'applySettingChange', changeType: 'loosen_longer_allowance', domain: 'youtube.com', newValue: LONGER_120 },
+      EXT_PAGE
+    );
+    await ctx.handleMessage(
+      { action: 'applySettingChange', changeType: 'loosen_schedule', domain: 'youtube.com', newValue: LOOSER_SCHEDULE },
+      EXT_PAGE
+    );
+    expect(chrome.storage._store.pendingChanges).toHaveLength(2);
+    await ctx.saveSettings({
+      domainLimits: {
+        'youtube.com': {
+          intentionMode: 'dailyTime',
+          dailyTimeMinutes: 30,
+          longerAllowance: LONGER_60,
+          schedule: TIGHTER_SCHEDULE
+        }
+      }
+    });
+    expect(chrome.storage._store.pendingChanges).toEqual([]);
+  });
+});
+
+describe('backup import and saveSettings block-removal guards (P0.2)', () => {
+  const SEED = {
+    ...CONFIGURED,
+    setupComplete: true,
+    blockedDomains: ['youtube.com', 'instagram.com'],
+    blockedApps: ['com.google.android.youtube'],
+    appLabels: { 'com.google.android.youtube': 'YouTube' },
+    domainLimits: {
+      'youtube.com': { intentionMode: 'dailyTime', dailyTimeMinutes: 20 },
+      'instagram.com': { maxGrants: 1, passMinutes: 5 }
+    },
+    appLimits: {
+      'com.google.android.youtube': { maxGrants: 2, passMinutes: 10 }
+    },
+    leaveDelayMinutes: 1440
+  };
+
+  it('saveSettings refuses to remove blocked domains or apps once setup is complete', async () => {
+    const { ctx, chrome } = loadBackground({ seed: SEED });
+    await ctx.saveSettings({ blockedDomains: ['reddit.com'], blockedApps: [] });
+    expect(chrome.storage._store.blockedDomains).toEqual(['youtube.com', 'instagram.com', 'reddit.com']);
+    expect(chrome.storage._store.blockedApps).toEqual(['com.google.android.youtube']);
+  });
+
+  it('importBlocklist applies tightenings immediately and queues removals and loosenings for tomorrow', async () => {
+    const { ctx, chrome } = loadBackground({ seed: SEED });
+    const res = await ctx.handleMessage({
+      action: 'importBlocklist',
+      config: {
+        blockedDomains: ['youtube.com', 'reddit.com'], // removes instagram.com, adds reddit.com
+        blockedApps: [], // removes com.google.android.youtube
+        domainLimits: {
+          'youtube.com': {
+            intentionMode: 'dailyTime',
+            dailyTimeMinutes: 60, // loosening (20 -> 60)
+            longerAllowance: { minutes: 90, cadence: 'everyDays', everyDays: 7, midpointCheckin: true }, // loosening
+            schedule: { days: [1, 2, 3, 4, 5], startMinutes: 540, endMinutes: 1020 }, // loosening
+            allowedAccounts: ['3blue1brown'] // loosening
+          },
+          'reddit.com': { maxGrants: 1, passMinutes: 5 } // new blocked site (tightening)
+        },
+        appLimits: {},
+        appLabels: {},
+        leaveDelayMinutes: 60 // loosening (1440 -> 60)
+      }
+    }, EXT_PAGE);
+
+    expect(res.ok).toBe(true);
+    expect(res.deferredCount).toBeGreaterThanOrEqual(7);
+    // Removed targets stay blocked today, newly added target is blocked immediately
+    expect(chrome.storage._store.blockedDomains).toEqual(['youtube.com', 'instagram.com', 'reddit.com']);
+    expect(chrome.storage._store.blockedApps).toEqual(['com.google.android.youtube']);
+    expect(chrome.storage._store.domainLimits['reddit.com']).toEqual({ maxGrants: 1, passMinutes: 5 });
+    // Loosened limits & leaveDelay stay strict today
+    expect(chrome.storage._store.domainLimits['youtube.com']).toEqual({
+      intentionMode: 'dailyTime',
+      dailyTimeMinutes: 20
+    });
+    expect(chrome.storage._store.leaveDelayMinutes).toBe(1440);
+
+    // Every removal and loosening is queued in pendingChanges
+    const pendingTypes = chrome.storage._store.pendingChanges.map(p => `${p.changeType}:${p.domain}`);
+    expect(pendingTypes).toEqual(expect.arrayContaining([
+      'remove:instagram.com',
+      'remove_app:com.google.android.youtube',
+      'increase_limit:youtube.com',
+      'loosen_longer_allowance:youtube.com',
+      'loosen_schedule:youtube.com',
+      'allow_accounts:youtube.com',
+      'decrease_leave_delay:null'
+    ]));
+
+    // Once due, all queued changes apply cleanly
+    for (const p of chrome.storage._store.pendingChanges) p.effectiveAt = Date.now() - 1000;
+    await ctx.applyDuePendingChanges();
+    expect(chrome.storage._store.blockedDomains).toEqual(['youtube.com', 'reddit.com']);
+    expect(chrome.storage._store.blockedApps).toEqual([]);
+    expect(chrome.storage._store.domainLimits['youtube.com']).toMatchObject({
+      intentionMode: 'dailyTime',
+      dailyTimeMinutes: 60,
+      longerAllowance: { minutes: 90, cadence: 'everyDays', everyDays: 7, midpointCheckin: true },
+      schedule: { days: [1, 2, 3, 4, 5], startMinutes: 540, endMinutes: 1020 },
+      allowedAccounts: ['3blue1brown']
+    });
+    expect(chrome.storage._store.leaveDelayMinutes).toBe(60);
+  });
+
+  it('importBlocklist allows full instant restore before setupComplete is true', async () => {
+    const { ctx, chrome } = loadBackground({
+      seed: { ...CONFIGURED, setupComplete: false, blockedDomains: ['old.com'] }
+    });
+    const res = await ctx.handleMessage({
+      action: 'importBlocklist',
+      config: {
+        blockedDomains: ['youtube.com'],
+        blockedApps: [],
+        domainLimits: { 'youtube.com': { intentionMode: 'dailyTime', dailyTimeMinutes: 45 } },
+        appLimits: {},
+        leaveDelayMinutes: 60
+      }
+    }, EXT_PAGE);
+    expect(res.ok).toBe(true);
+    expect(res.deferredCount).toBe(0);
+    expect(chrome.storage._store.blockedDomains).toEqual(['youtube.com']);
+    expect(chrome.storage._store.domainLimits['youtube.com']).toEqual({ intentionMode: 'dailyTime', dailyTimeMinutes: 45 });
+    expect(chrome.storage._store.pendingChanges || []).toEqual([]);
+  });
+
+  it('importBlocklist refuses a content script sender', async () => {
+    const { ctx, chrome } = loadBackground({ seed: SEED });
+    const res = await ctx.handleMessage(
+      { action: 'importBlocklist', config: { blockedDomains: [], blockedApps: [] } },
+      tab(4, 'youtube.com')
+    );
+    expect(res.error).toBeTruthy();
+    expect(chrome.storage._store.blockedDomains).toEqual(['youtube.com', 'instagram.com']);
+  });
+});
+
+describe('coach prompt receives coach-negotiated passes, not all passes (P0.2)', () => {
+  it('passes negotiatedToday (0) on the first coach chat after 3 free opens, and 1 at check-in after 1 coach pass', async () => {
+    const fetch = makeMockFetch({
+      content: [
+        { type: 'text', text: 'Five minutes for that announcement.' },
+        { type: 'tool_use', id: 't1', name: 'grant_access', input: { minutes: 5, reason: 'check announcement' } }
+      ]
+    });
+    const { ctx } = loadBackground({
+      seed: {
+        ...CONFIGURED,
+        setupComplete: true,
+        blockedDomains: ['youtube.com'],
+        domainLimits: { 'youtube.com': { maxGrants: 3, passMinutes: 10 } }
+      },
+      fetch
+    });
+
+    // Spend all 3 free intended opens first
+    for (let i = 1; i <= 3; i++) {
+      const open = await ctx.handleMessage(
+        { action: 'intentionGrant', domain: 'youtube.com', reason: `Check lecture notes ${i}`, minutes: 5 },
+        tab(10 + i, 'youtube.com')
+      );
+      expect(open.grantedSession).toBeTruthy();
+      await ctx.handleMessage({ action: 'endSession', domain: 'youtube.com' }, tab(10 + i, 'youtube.com'));
+    }
+
+    const beforeStats = await ctx.getStatsForDomain('youtube.com');
+    expect(beforeStats.grantsToday).toBe(3);
+    expect(beforeStats.negotiatedToday).toBe(0);
+
+    // First coach gate chat after spending free opens: prompt must see 0 coach passes, not 3
+    await ctx.handleMessage(
+      { action: 'chat', mode: 'gate', domain: 'youtube.com', userMessage: 'Need to check a quick demo' },
+      tab(20, 'youtube.com')
+    );
+    const gatePrompt = systemPromptOf(fetch);
+    expect(gatePrompt).toContain('Coach-negotiated passes on youtube.com today: 0');
+    expect(gatePrompt).not.toContain('Passes on youtube.com today: 3');
+    expect(gatePrompt).not.toContain('grant 3+ should essentially never happen');
+
+    // That coach chat granted 1 negotiated pass -> stats.grantsToday === 4, stats.negotiatedToday === 1
+    const afterStats = await ctx.getStatsForDomain('youtube.com');
+    expect(afterStats.grantsToday).toBe(4);
+    expect(afterStats.negotiatedToday).toBe(1);
+
+    // Check-in after that 1 negotiated pass must see 1 coach-negotiated pass, not 4
+    await ctx.handleMessage(
+      { action: 'chat', mode: 'checkin', domain: 'youtube.com', userMessage: 'Almost done' },
+      tab(20, 'youtube.com')
+    );
+    const checkinPrompt = systemPromptOf(fetch);
+    expect(checkinPrompt).toContain('Coach-negotiated passes on youtube.com today: 1');
+    expect(checkinPrompt).not.toContain('Passes on youtube.com today: 4');
   });
 });

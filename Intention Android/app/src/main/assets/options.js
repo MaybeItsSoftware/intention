@@ -1056,11 +1056,14 @@ async function importBlocklistFile(event) {
   if (!file) return;
   try {
     const config = importedListConfig(JSON.parse(await file.text()));
-    if (!window.confirm('Restore this list and replace the blocking rules and coach context currently on this device? API keys, credit and activity history stay untouched.')) return;
-    const result = await sendBg({ action: 'saveSettings', config });
+    if (!window.confirm('Restore this list? Tighter rules apply now; any removals or looser limits wait until tomorrow. API keys, credit and activity history stay untouched.')) return;
+    const result = await sendBg({ action: 'importBlocklist', config });
     if (result?.error) throw new Error(result.error);
     await renderCurrentView();
-    setStatus('backup-status', 'List restored. API keys, credit and history were left on this device.', 'success');
+    const message = result?.deferredCount > 0
+      ? 'Tighter rules restored now. Removals and looser limits are queued for tomorrow.'
+      : 'List restored. API keys, credit and history were left on this device.';
+    setStatus('backup-status', message, 'success');
   } catch (e) {
     setStatus('backup-status', String(e.message || e), 'error');
   } finally {
@@ -1491,6 +1494,10 @@ function describePendingChange(p, labels) {
     case 'remove_app': return `Stop blocking ${name}`;
     case 'increase_limit':
     case 'increase_app_limit': return `${name}: ${describeIntention(resolveIntention(p.newValue))}`;
+    case 'loosen_longer_allowance':
+    case 'loosen_app_longer_allowance': return `${name}: longer allowance (${describeLongerAllowance(p.newValue)})`;
+    case 'loosen_schedule':
+    case 'loosen_app_schedule': return `${name}: schedule (${describeSchedule(p.newValue)})`;
     case 'narrow_block_scope':
     case 'narrow_app_block_scope': return `Block less of ${name}`;
     case 'allow_accounts': {
