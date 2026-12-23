@@ -3332,7 +3332,143 @@ button.history-more:hover { background: none; color: var(--ink); }
   flex: 1 1 220px;
 }
 
+.schedule-windows-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.schedule-window-item {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+  border: 1px solid var(--border-muted);
+  border-radius: 8px;
+  background: var(--paper);
+}
+
+.schedule-window-remove {
+  margin-left: auto;
+}
+
+.focus-presets {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 12px;
+}
+
+.focus-form {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.focus-kind-row,
+.focus-mode-row,
+.focus-running-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+}
+
+.focus-fields {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.focus-fields[hidden],
+.focus-allowlist-wrap[hidden],
+.focus-early-exit[hidden],
+.focus-stats[hidden] {
+  display: none;
+}
+
+.focus-field-label {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 96px;
+}
+
+.focus-field-label input[type="number"] {
+  width: 96px;
+}
+
+.focus-allowlist-hint {
+  margin: 4px 0 0;
+  font-size: 12.5px;
+}
+
+.focus-start-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+
+.focus-start-row input {
+  flex: 1 1 200px;
+}
+
+.focus-phase-line {
+  margin: 0 0 4px;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--text-muted);
+}
+
+.focus-countdown {
+  margin: 0 0 6px;
+  font-size: 32px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.15;
+  color: var(--ink);
+}
+
+.focus-early-exit {
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border-muted);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.focus-stats {
+  margin-top: 14px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border-muted);
+}
+
+.focus-stats-summary {
+  margin: 0 0 6px;
+  font-size: 13px;
+  color: var(--text-muted);
+}
+
+.focus-history-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.focus-history-item {
+  font-size: 12.5px;
+  color: var(--text-muted);
+}
+
 @media (min-width: 820px) {
+  .settings-main #focus-card,
   .settings-main #study-profile-card,
   .settings-main #auto-judge-card,
   .settings-main #planned-events-card {

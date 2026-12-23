@@ -2128,5 +2128,12 @@ describe('Stage 2 prompts: studyProfile, richer YouTube metadata, injection guar
       currentValue: 120,
       newValue: 180
     })).toContain('180');
+
+    expect(P.buildSettingsGateSystemPrompt({
+      ...base,
+      changeType: 'loosen_hide_ui',
+      currentValue: 'hiding Watch sidebar and Shorts on youtube.com',
+      newValue: 'hiding Shorts on youtube.com'
+    })).toContain('STOP HIDING DISTRACTIONS');
   });
 });

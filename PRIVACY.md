@@ -30,7 +30,8 @@ Like almost any web server, the backend also writes an access log of the request
 
 On your device only — `chrome.storage.local` (or the equivalent Firefox/Safari API) for the browser extensions, Android `SharedPreferences` for the Android app, and `UserDefaults`/App Group storage for the iOS app:
 
-- Your blocklist of domains and/or apps (Android/iOS), their per-item limits, trusted channels (handles and legacy YouTube `UC...` channel IDs), and verified YouTube playlist snapshots (the playlist title and verified video IDs captured when you added it).
+- Your blocklist of domains and/or apps (Android/iOS), their per-item limits, per-weekday blocking schedules, in-page distraction-hiding toggles, trusted channels (handles and legacy YouTube `UC...` channel IDs), and verified YouTube playlist snapshots (the playlist title and verified video IDs captured when you added it).
+- Your Focus Mode / Pomodoro presets, active focus timer state, and local focus session history (completed sessions and early-exit reasons).
 - Your coaching-credit status (product and the entitlement token above, plus a locally cached copy of your remaining balance), or — if you use the advanced override — your LLM provider choice and the API key you enter.
 - Your "about you" context (the profile the coach uses), its edit history, and your structured "Modules & projects" study profile (courses, projects, and optional quiet hours), along with your Planned Events (title, time window, and target sites or apps) and automatic YouTube check preferences.
 - Daily/weekly/all-time usage statistics per blocked domain or app (minutes spent — separated into distraction time, purposeful study time, and planned leisure time — grants given, reasons given). Only distraction time counts against your daily limits and streak.

@@ -6,7 +6,7 @@
 // shape has no test coverage anywhere else — there's no way to run the Android
 // or iOS hosts from here.
 
-import { describe, it, expect, vi } from 'vitest';
+import { describe, it, expect, vi, afterEach } from 'vitest';
 import vm from 'node:vm';
 import { loadBackground, makeMockFetch, evaluateScripts, filesForContext } from './load.js';
 
@@ -6906,5 +6906,353 @@ describe('Stage 2 background: study passes, UC channel IDs, verified playlists, 
     expect(pendingTypes).toContain('enable_auto_judge_youtube');
     expect(pendingTypes).toContain('increase_study_pass_cap');
     expect(pendingTypes).toContain('loosen_study_profile');
+  });
+});
+
+describe('Stage 3 P2.1: hideUi persistence, loosening guard, import deferral and checkPageMatch', () => {
+  const WATCH_URL = 'https://www.youtube.com/watch?v=vidOS010001';
+
+  it('returns effective hideUi on active passes, study passes, and trusted channels', async () => {
+    const fetch = makeMockFetch((url) => {
+      if (String(url).includes('youtube.com/oembed')) {
+        return { json: { title: 'Linear Algebra', author_name: '3Blue1Brown', author_url: 'https://www.youtube.com/@3blue1brown' } };
+      }
+      return { status: 404, json: {} };
+    });
+
+    const { ctx } = loadBackground({
+      seed: {
+        ...CONFIGURED,
+        setupComplete: true,
+        blockedDomains: ['youtube.com'],
+        domainLimits: {
+          'youtube.com': {
+            maxGrants: 1,
+            allowedAccounts: ['3blue1brown'],
+            hideUi: ['youtube:sidebar', 'youtube:shorts']
+          }
+        }
+      },
+      fetch
+    });
+
+    // Trusted YouTube channel automatically gets full YOUTUBE_STUDY_HIDE_UI
+    const trusted = await ctx.checkPageMatch('www.youtube.com', 1, null, WATCH_URL);
+    expect(trusted.isBlocked).toBe(false);
+    expect(trusted.trustedAllowed).toBe(true);
+    expect(trusted.hideUi).toEqual(expect.arrayContaining([
+      'youtube:home_feed', 'youtube:sidebar', 'youtube:end_screens',
+      'youtube:comments', 'youtube:shorts', 'youtube:autoplay'
+    ]));
+
+    // Active regular pass gets configured hideUi
+    const { ctx: passCtx } = loadBackground({
+      seed: {
+        ...CONFIGURED,
+        setupComplete: true,
+        blockedDomains: ['youtube.com'],
+        domainLimits: {
+          'youtube.com': {
+            maxGrants: 2,
+            hideUi: ['youtube:sidebar', 'youtube:autoplay']
+          }
+        },
+        activeSessions: {
+          'target:youtube.com': {
+            domain: 'youtube.com',
+            startTime: Date.now() - 1000,
+            intervalMinutes: 10,
+            category: 'waste'
+          }
+        }
+      },
+      fetch
+    });
+    const onPass = await passCtx.checkPageMatch('www.youtube.com', 2, null, WATCH_URL);
+    expect(onPass.isBlocked).toBe(true);
+    expect(onPass.session).toBeTruthy();
+    expect(onPass.hideUi).toEqual(['youtube:sidebar', 'youtube:autoplay']);
+  });
+
+  it('allows tightening hideUi immediately, holds back turning off rules, defers on import, and applies via applySettingChange', async () => {
+    const { ctx, chrome } = loadBackground({
+      seed: {
+        ...CONFIGURED,
+        setupComplete: true,
+        blockedDomains: ['youtube.com'],
+        domainLimits: {
+          'youtube.com': { maxGrants: 2, hideUi: ['youtube:sidebar'] }
+        }
+      }
+    });
+
+    // Tightening (adding youtube:shorts + youtube:autoplay) saves immediately
+    await ctx.handleMessage({
+      action: 'saveSettings',
+      config: {
+        domainLimits: {
+          'youtube.com': { maxGrants: 2, hideUi: ['youtube:sidebar', 'youtube:shorts', 'youtube:autoplay'] }
+        }
+      }
+    }, EXT_PAGE);
+    expect(chrome.storage._store.domainLimits['youtube.com'].hideUi)
+      .toEqual(['youtube:sidebar', 'youtube:shorts', 'youtube:autoplay']);
+
+    // Loosening (trying to turn off youtube:sidebar via saveSettings) is held back while new tightening (youtube:comments) lands
+    await ctx.handleMessage({
+      action: 'saveSettings',
+      config: {
+        domainLimits: {
+          'youtube.com': { maxGrants: 2, hideUi: ['youtube:shorts', 'youtube:autoplay', 'youtube:comments'] }
+        }
+      }
+    }, EXT_PAGE);
+    expect(chrome.storage._store.domainLimits['youtube.com'].hideUi)
+      .toEqual(expect.arrayContaining(['youtube:sidebar', 'youtube:shorts', 'youtube:autoplay', 'youtube:comments']));
+
+    // Backup import trying to remove hideUi queues loosen_hide_ui for tomorrow instead of applying immediately
+    const imp = await ctx.handleMessage({
+      action: 'importBlocklist',
+      config: {
+        blockedDomains: ['youtube.com'],
+        blockedApps: [],
+        domainLimits: { 'youtube.com': { maxGrants: 2, hideUi: ['youtube:shorts'] } }
+      }
+    }, EXT_PAGE);
+    expect(imp.ok).toBe(true);
+    expect(imp.deferredCount).toBeGreaterThanOrEqual(1);
+    expect(chrome.storage._store.domainLimits['youtube.com'].hideUi).toContain('youtube:sidebar');
+    const pending = (chrome.storage._store.pendingChanges || []).find(p => p.changeType === 'loosen_hide_ui');
+    expect(pending).toBeTruthy();
+    expect(pending.newValue).toEqual(['youtube:shorts']);
+
+    // Applying the approved / due setting change updates hideUi
+    await ctx.applySettingChange({ changeType: 'loosen_hide_ui', domain: 'youtube.com', newValue: ['youtube:shorts'] });
+    expect(chrome.storage._store.domainLimits['youtube.com'].hideUi).toEqual(['youtube:shorts']);
+  });
+});
+
+describe('Stage 3 P2.2: Focus Mode, Pomodoro alarm transitions, zero-credit short-circuit, and honest early exit', () => {
+  afterEach(() => { vi.useRealTimers(); });
+
+  it('short-circuits checkPageMatch, grants, and gate chat with zero LLM calls during focus, while leaving uninstall untouched', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date(2026, 4, 18, 20, 15, 0));
+    const now = Date.now();
+    const fetch = makeMockFetch({ content: [{ type: 'text', text: 'Should never be called for gate during focus.' }] });
+    const { ctx, chrome } = loadBackground({
+      seed: {
+        ...CONFIGURED,
+        setupComplete: true,
+        blockedDomains: ['youtube.com', 'netflix.com'],
+        domainLimits: {
+          'youtube.com': { maxGrants: 3, passMinutes: 10 },
+          'netflix.com': { maxGrants: 3, passMinutes: 10 }
+        },
+        plannedEvents: [{
+          id: 'pe-movie',
+          title: 'Movie night',
+          startAt: now - 15 * 60000,
+          endAt: now + 120 * 60000,
+          declaredAt: now - 24 * 3600000,
+          targets: ['netflix.com'],
+          kind: 'leisure'
+        }],
+        activeSessions: {
+          'target:youtube.com': {
+            domain: 'youtube.com',
+            startTime: now - 60000,
+            intervalMinutes: 10
+          }
+        }
+      },
+      fetch
+    });
+
+    const started = await ctx.handleMessage({
+      action: 'startFocusSession',
+      config: { kind: 'timer', mode: 'allowlist', durationMinutes: 45, allowedDomains: ['docs.python.org'], label: 'Deep work' }
+    }, EXT_PAGE);
+    expect(started.ok).toBe(true);
+    expect(started.focusSession.active).toBe(true);
+    expect(chrome.alarms._created.some(a => a.name === 'focus-phase')).toBe(true);
+
+    // Focus wins over Planned Event (E20), active pass, and blocks arbitrary non-allowlisted hosts
+    const netflix = await ctx.checkPageMatch('www.netflix.com', 1, null, 'https://www.netflix.com/watch/801');
+    expect(netflix.isBlocked).toBe(true);
+    expect(netflix.focusBlocked).toBe(true);
+    expect(netflix.accessRoute).toBeNull();
+
+    const yt = await ctx.checkPageMatch('www.youtube.com', 2, null, 'https://www.youtube.com/watch?v=abc12345678');
+    expect(yt.isBlocked).toBe(true);
+    expect(yt.focusBlocked).toBe(true);
+
+    const hn = await ctx.checkPageMatch('news.ycombinator.com', 3, null, 'https://news.ycombinator.com/');
+    expect(hn.isBlocked).toBe(true);
+    expect(hn.focusBlocked).toBe(true);
+
+    const allowed = await ctx.checkPageMatch('docs.python.org', 4, null, 'https://docs.python.org/3/');
+    expect(allowed.isBlocked).toBe(false);
+
+    // Free open grant, gate chat, and getBlockInfo all respect Focus with 0 LLM calls
+    const grantRes = await ctx.handleMessage({ action: 'intentionGrant', domain: 'youtube.com', minutes: 5, reason: 'quick look' }, { tab: { id: 2 }, url: 'https://www.youtube.com/' });
+    expect(grantRes.denied).toBe('focus_active');
+
+    const chatRes = await ctx.handleMessage({ action: 'chat', mode: 'gate', domain: 'youtube.com', userMessage: 'Please open' }, { tab: { id: 2 }, url: 'https://www.youtube.com/' });
+    expect(chatRes.focusActive).toBe(true);
+    expect(fetch.calls).toHaveLength(0);
+
+    const blockInfo = await ctx.handleMessage({ action: 'getBlockInfo', domain: 'netflix.com' }, EXT_PAGE);
+    expect(blockInfo.focusBlocked).toBe(true);
+    expect(blockInfo.focusSession.label).toBe('Deep work');
+
+    // saveSettings cannot silently drop an active focus session
+    await ctx.handleMessage({ action: 'saveSettings', config: { focusSession: null } }, EXT_PAGE);
+    expect(chrome.storage._store.focusSession).toBeTruthy();
+
+    // docs/LEAVING.md: uninstall conversation is NEVER blocked by Focus Mode
+    const leaveRes = await ctx.handleMessage({
+      action: 'chat',
+      mode: 'settings_gate',
+      changeType: 'uninstall',
+      domain: null,
+      userMessage: 'I want to remove Intention'
+    }, EXT_PAGE);
+    expect(leaveRes.focusActive).toBeUndefined();
+    expect(fetch.calls).toHaveLength(1);
+  });
+
+  it('enforces honest 10s pause + reason on early exit and advances Pomodoro rounds via focus-phase alarm', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date(2026, 4, 18, 9, 0, 0));
+    const { ctx, chrome, listeners } = loadBackground({
+      seed: {
+        ...CONFIGURED,
+        setupComplete: true,
+        blockedDomains: ['youtube.com'],
+        domainLimits: { 'youtube.com': { maxGrants: 2, passMinutes: 10 } }
+      }
+    });
+
+    await ctx.handleMessage({
+      action: 'startFocusSession',
+      config: { kind: 'pomodoro', mode: 'blocklist', workMinutes: 25, breakMinutes: 5, rounds: 2, label: 'Revision' }
+    }, EXT_PAGE);
+
+    // Early exit without reason or before 10s pause is rejected
+    const noReason = await ctx.handleMessage({ action: 'stopFocusSession', reason: 'hi' }, EXT_PAGE);
+    expect(noReason.error).toMatch(/reason/i);
+    const req = await ctx.handleMessage({ action: 'requestFocusEarlyExit' }, EXT_PAGE);
+    expect(req.waitSeconds).toBe(10);
+    const tooSoon = await ctx.handleMessage({ action: 'stopFocusSession', reason: 'Urgent call' }, EXT_PAGE);
+    expect(tooSoon.error).toMatch(/Pause/i);
+
+    // Advance 10s -> honest early exit succeeds and logs ended_early in focusHistory
+    vi.advanceTimersByTime(10 * 1000);
+    const stopped = await ctx.handleMessage({ action: 'stopFocusSession', reason: 'Urgent call' }, EXT_PAGE);
+    expect(stopped.ok).toBe(true);
+    expect(stopped.focusSession).toBeNull();
+    expect(stopped.focusHistory[0]).toMatchObject({
+      label: 'Revision',
+      outcome: 'ended_early',
+      earlyExitReason: 'Urgent call'
+    });
+
+    // Now test full Pomodoro cycle through work -> break -> skipFocusBreak -> completion
+    await ctx.handleMessage({
+      action: 'startFocusSession',
+      config: { kind: 'pomodoro', mode: 'blocklist', workMinutes: 25, breakMinutes: 5, rounds: 2, label: 'Full Pomo' }
+    }, EXT_PAGE);
+
+    // Advance 25m -> fire focus-phase alarm -> enters break (unblocked by focus)
+    vi.advanceTimersByTime(25 * 60000);
+    await listeners.alarm({ name: 'focus-phase' });
+    expect(chrome.storage._store.focusSession.phase).toBe('break');
+    const duringBreak = await ctx.checkPageMatch('www.youtube.com', 10, null, 'https://www.youtube.com/');
+    expect(duringBreak.focusBlocked).toBeUndefined();
+
+    // Skip break -> immediately enters round 2 work
+    const skipped = await ctx.handleMessage({ action: 'skipFocusBreak' }, EXT_PAGE);
+    expect(skipped.ok).toBe(true);
+    expect(skipped.focusSession.phase).toBe('work');
+    expect(skipped.focusSession.currentRound).toBe(2);
+
+    // Finish round 2 -> alarm completes session and records 50 completed minutes
+    vi.advanceTimersByTime(25 * 60000);
+    await listeners.alarm({ name: 'focus-phase' });
+    expect(chrome.storage._store.focusSession).toBeNull();
+    const state = await ctx.handleMessage({ action: 'getFocusState' }, EXT_PAGE);
+    expect(state.focusHistory[0]).toMatchObject({
+      label: 'Full Pomo',
+      outcome: 'completed',
+      completedMinutes: 50,
+      roundsCompleted: 2
+    });
+    expect(state.focusStats.todayMinutes).toBeGreaterThanOrEqual(50);
+  });
+});
+
+describe('Stage 3 P1.7: multi-window per-weekday schedules in checkPageMatch, saveSettings, import and applySettingChange', () => {
+  afterEach(() => { vi.useRealTimers(); });
+
+  it('enforces split weekday and weekend windows, returns scheduleNextActiveAt, and guards loosening', async () => {
+    vi.useFakeTimers();
+    const splitWeek = {
+      windows: [
+        { days: [1, 2, 3, 4, 5], startMinutes: 9 * 60, endMinutes: 12 * 60 + 30 },
+        { days: [1, 2, 3, 4, 5], startMinutes: 14 * 60, endMinutes: 18 * 60 },
+        { days: [0, 6], startMinutes: 10 * 60, endMinutes: 14 * 60 }
+      ]
+    };
+
+    const { ctx, chrome } = loadBackground({
+      seed: {
+        ...CONFIGURED,
+        setupComplete: true,
+        blockedDomains: ['youtube.com'],
+        domainLimits: { 'youtube.com': { maxGrants: 0, schedule: splitWeek } }
+      }
+    });
+
+    // Monday 10:00 -> blocked
+    vi.setSystemTime(new Date(2026, 4, 18, 10, 0, 0));
+    expect((await ctx.checkPageMatch('www.youtube.com', 1, null, 'https://www.youtube.com/')).isBlocked).toBe(true);
+
+    // Monday 13:00 (lunch gap) -> open, with scheduleNextActiveAt pointing to 14:00
+    vi.setSystemTime(new Date(2026, 4, 18, 13, 0, 0));
+    const lunch = await ctx.checkPageMatch('www.youtube.com', 1, null, 'https://www.youtube.com/');
+    expect(lunch.isBlocked).toBe(false);
+    expect(lunch.scheduleInactive).toBe(true);
+    expect(lunch.scheduleNextActiveAt).toBe(new Date(2026, 4, 18, 14, 0, 0).getTime());
+
+    // Saturday 11:00 -> blocked (weekend window)
+    vi.setSystemTime(new Date(2026, 4, 16, 11, 0, 0));
+    expect((await ctx.checkPageMatch('www.youtube.com', 1, null, 'https://www.youtube.com/')).isBlocked).toBe(true);
+
+    // Saturday 15:00 -> open
+    vi.setSystemTime(new Date(2026, 4, 16, 15, 0, 0));
+    expect((await ctx.checkPageMatch('www.youtube.com', 1, null, 'https://www.youtube.com/')).isBlocked).toBe(false);
+
+    // Loosening (dropping weekend window via saveSettings) is held back
+    const weekdaysOnly = { windows: splitWeek.windows.slice(0, 2) };
+    await ctx.handleMessage({
+      action: 'saveSettings',
+      config: { domainLimits: { 'youtube.com': { maxGrants: 0, schedule: weekdaysOnly } } }
+    }, EXT_PAGE);
+    expect(chrome.storage._store.domainLimits['youtube.com'].schedule.windows).toHaveLength(3);
+
+    // Tightening (adding an evening block on weekdays) saves immediately
+    const tighter = {
+      windows: [...splitWeek.windows, { days: [1, 2, 3, 4, 5], startMinutes: 20 * 60, endMinutes: 22 * 60 }]
+    };
+    await ctx.handleMessage({
+      action: 'saveSettings',
+      config: { domainLimits: { 'youtube.com': { maxGrants: 0, schedule: tighter } } }
+    }, EXT_PAGE);
+    expect(chrome.storage._store.domainLimits['youtube.com'].schedule.windows).toHaveLength(4);
+
+    // Approved loosening via applySettingChange persists multi-window schedule cleanly
+    await ctx.applySettingChange({ changeType: 'loosen_schedule', domain: 'youtube.com', newValue: weekdaysOnly });
+    expect(chrome.storage._store.domainLimits['youtube.com'].schedule.windows).toHaveLength(2);
   });
 });

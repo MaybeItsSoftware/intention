@@ -1613,6 +1613,15 @@ Judge whether the additions are genuine coursework, work, or real learning goals
     const fromCap = normalizeStudyPassCap(currentValue);
     const toCap = normalizeStudyPassCap(newValue);
     changeDesc = `RAISE the maximum length of a study pass from ${fromCap} minutes to ${toCap} minutes.`;
+  } else if (changeType === 'loosen_hide_ui') {
+    const asSentence = (value) => (typeof value === 'string' && value.trim())
+      ? value.trim().slice(0, 400)
+      : `no distractions hidden on ${domain}`;
+    currentValue = asSentence(currentValue);
+    newValue = asSentence(newValue);
+    changeDesc = `STOP HIDING DISTRACTIONS on ${domain}. Right now: ${currentValue}. They want: ${newValue}. Those elements (recommendations, feeds, comments, Shorts, autoplay) stay hidden during passes and trusted visits to keep one intentional stop from turning into an endless chain.
+
+Judge what they want back. Bringing back comments to check a specific technical fix is different from restoring algorithmic recommendations or autoplay.`;
   } else if (changeType === 'allow_reddit') {
     const asSentence = value => typeof value === 'string' && value.trim()
       ? value.trim().slice(0, 500) : 'no subreddits or posts stay open on Reddit';

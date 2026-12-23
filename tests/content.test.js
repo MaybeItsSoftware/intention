@@ -73,7 +73,7 @@ function makeElement(tag = 'div') {
   return node;
 }
 
-function makeDom(href = 'https://www.instagram.com/explore/', { title = '', meta = {}, media = [] } = {}) {
+function makeDom(href = 'https://www.instagram.com/explore/', { title = '', meta = {}, media = [], queryAll } = {}) {
   const url = new URL(href);
   const created = [];
   const byId = {};
@@ -131,12 +131,20 @@ function makeDom(href = 'https://www.instagram.com/explore/', { title = '', meta
       if (id === 'intention-root') {
         return body.children.find(child => child.id === 'intention-root') || null;
       }
+      if (id === 'intention-part-hide') {
+        return documentElement.children.find(child => child.id === 'intention-part-hide') || null;
+      }
       if (!byId[id]) byId[id] = makeElement();
       return byId[id];
     },
     // Only the overlay's own query: whatever the page is playing right now.
     querySelectorAll(selector) {
-      return selector === 'video, audio' ? media : [];
+      if (typeof queryAll === 'function') {
+        const custom = queryAll(selector);
+        if (custom) return custom;
+      }
+      if (selector === 'video, audio' || selector === 'video') return media;
+      return [];
     },
     _attach(id) { byId[id] = makeElement(); },
     addEventListener(type, fn) { listeners.push({ type, fn }); },
@@ -2123,5 +2131,346 @@ describe('an always-allowed account, decided from storage alone', () => {
     const dom = withAccounts('https://www.youtube.com/watch?v=dQw4w9WgXcQ', 'youtube.com', ['veritasium']);
     await vi.advanceTimersByTimeAsync(10000);
     expect(gated(dom)).toBe(true);
+  });
+});
+
+describe('web UI hider and YouTube autoplay killer (P2.1)', () => {
+  afterEach(() => { vi.useRealTimers(); });
+
+  it('hides configured YouTube distractions and kills autoplay DURING an active pass', async () => {
+    vi.useFakeTimers();
+    let autoplayClicked = 0;
+    let cancelClicked = 0;
+    const toggleBtn = {
+      click() { autoplayClicked += 1; }
+    };
+    const cancelBtn = {
+      click() { cancelClicked += 1; }
+    };
+    const videoListeners = {};
+    const video = {
+      tagName: 'video',
+      paused: false,
+      autoplay: true,
+      pause() { this.paused = true; },
+      addEventListener(type, fn) { (videoListeners[type] = videoListeners[type] || []).push(fn); }
+    };
+
+    const session = {
+      domain: 'youtube.com',
+      startTime: Date.now() - 1000,
+      intervalMinutes: 15,
+      reason: 'checking a tutorial',
+      category: 'waste'
+    };
+
+    const dom = loadContent({
+      storage: {
+        setupComplete: true,
+        blockedDomains: ['youtube.com'],
+        domainLimits: {
+          'youtube.com': {
+            maxGrants: 3,
+            hideUi: ['youtube:home_feed', 'youtube:sidebar', 'youtube:end_screens', 'youtube:comments', 'youtube:shorts', 'youtube:autoplay']
+          }
+        },
+        activeSessions: { 'target:youtube.com': session }
+      },
+      dom: {
+        href: 'https://www.youtube.com/watch?v=dQw4w9WgXcQ',
+        media: [video],
+        queryAll(selector) {
+          if (selector.includes('ytp-autonav-toggle-button')) return [toggleBtn];
+          if (selector.includes('upnext-cancel-button')) return [cancelBtn];
+          return null;
+        }
+      },
+      sendMessage(msg, cb) {
+        if (msg.action === 'checkPageMatch') {
+          cb({
+            isBlocked: true,
+            setupComplete: true,
+            matchedDomain: 'youtube.com',
+            partId: null,
+            partRule: null,
+            hideUi: ['youtube:home_feed', 'youtube:sidebar', 'youtube:end_screens', 'youtube:comments', 'youtube:shorts', 'youtube:autoplay'],
+            accessRoute: 'hosted',
+            session
+          });
+        }
+      }
+    });
+
+    await vi.advanceTimersByTimeAsync(200);
+    expect(gated(dom)).toBe(false);
+    const hideStyle = dom.document.getElementById('intention-part-hide');
+    expect(hideStyle).toBeTruthy();
+    expect(hideStyle.textContent).toContain('ytd-watch-flexy #secondary');
+    expect(hideStyle.textContent).toContain('ytd-browse[page-subtype="home"] ytd-rich-grid-renderer');
+    expect(hideStyle.textContent).toContain('.ytp-endscreen-content');
+    expect(hideStyle.textContent).toContain('ytd-comments#comments');
+    expect(hideStyle.textContent).toContain('ytd-reel-shelf-renderer');
+    expect(autoplayClicked).toBe(1);
+    expect(cancelClicked).toBe(1);
+
+    // When the video ends, autoplay killer pauses it and stops auto-advance
+    expect(videoListeners.ended && videoListeners.ended.length).toBe(1);
+    video.paused = false;
+    videoListeners.ended[0]();
+    expect(video.paused).toBe(true);
+    expect(video.autoplay).toBe(false);
+  });
+
+  it('auto-strips YouTube distractions on trusted channels and during study passes from storage fallback too', async () => {
+    vi.useFakeTimers();
+    const studySession = {
+      domain: 'youtube.com',
+      startTime: Date.now() - 1000,
+      intervalMinutes: 60,
+      category: 'worthwhile',
+      source: 'study',
+      scope: { kind: 'page', key: 'yt:video:dQw4w9WgXcQ', label: 'Lecture' }
+    };
+
+    const dom = loadContent({
+      storage: {
+        setupComplete: true,
+        blockedDomains: ['youtube.com'],
+        domainLimits: { 'youtube.com': { maxGrants: 0 } },
+        activeSessions: { 'tab:1:youtube.com': studySession }
+      },
+      dom: { href: 'https://www.youtube.com/watch?v=dQw4w9WgXcQ' },
+      sendMessage: () => {}
+    });
+
+    await vi.advanceTimersByTimeAsync(10000);
+    expect(gated(dom)).toBe(false);
+    const hideStyle = dom.document.getElementById('intention-part-hide');
+    expect(hideStyle).toBeTruthy();
+    expect(hideStyle.textContent).toContain('ytd-watch-flexy #secondary');
+    expect(hideStyle.textContent).toContain('ytd-comments#comments');
+    expect(hideStyle.textContent).toContain('ytd-reel-shelf-renderer');
+  });
+
+  it('hides X For You tab and switches to Following when x:for_you is enabled', async () => {
+    vi.useFakeTimers();
+    let followingClicked = 0;
+    const forYouAttrs = { 'aria-selected': 'true' };
+    const forYouTab = {
+      textContent: 'For you',
+      getAttribute(k) { return forYouAttrs[k] || null; },
+      setAttribute(k, v) { forYouAttrs[k] = String(v); },
+      closest() { return null; }
+    };
+    const followingTab = {
+      textContent: 'Following',
+      getAttribute() { return 'false'; },
+      click() { followingClicked += 1; }
+    };
+    const session = {
+      domain: 'x.com',
+      startTime: Date.now() - 1000,
+      intervalMinutes: 10
+    };
+
+    const dom = loadContent({
+      storage: {
+        setupComplete: true,
+        blockedDomains: ['x.com'],
+        domainLimits: { 'x.com': { maxGrants: 3, hideUi: ['x:for_you', 'x:trends'] } },
+        activeSessions: { 'target:x.com': session }
+      },
+      dom: {
+        href: 'https://x.com/home',
+        queryAll(selector) {
+          if (selector === '[role="tablist"] [role="tab"]') return [forYouTab, followingTab];
+          return null;
+        }
+      },
+      sendMessage(msg, cb) {
+        if (msg.action === 'checkPageMatch') {
+          cb({
+            isBlocked: true,
+            setupComplete: true,
+            matchedDomain: 'x.com',
+            hideUi: ['x:for_you', 'x:trends'],
+            accessRoute: 'hosted',
+            session
+          });
+        }
+      }
+    });
+
+    await vi.advanceTimersByTimeAsync(200);
+    expect(forYouAttrs['data-intention-hide']).toBe('x:for_you');
+    expect(followingClicked).toBe(1);
+    const hideStyle = dom.document.getElementById('intention-part-hide');
+    expect(hideStyle.textContent).toContain('[data-intention-hide="x:for_you"]');
+    expect(hideStyle.textContent).toContain('[aria-label="Timeline: Trending now"]');
+  });
+});
+
+describe('Focus Mode overlay short-circuit (P2.2)', () => {
+  afterEach(() => { vi.useRealTimers(); });
+
+  it('renders local Focus screen from background reply and from storage fallback in allowlist mode', async () => {
+    vi.useFakeTimers();
+    const now = Date.now();
+    const focusSession = {
+      id: 'focus-1',
+      active: true,
+      label: 'Pomodoro 25/5',
+      kind: 'pomodoro',
+      mode: 'allowlist',
+      allowedDomains: ['docs.python.org'],
+      startedAt: now - 60000,
+      phase: 'work',
+      phaseStartedAt: now - 60000,
+      endsAt: now + 24 * 60000,
+      workMinutes: 25,
+      breakMinutes: 5,
+      rounds: 4,
+      currentRound: 1,
+      completedWorkMinutes: 0
+    };
+
+    // 1. Background reply short-circuits to Focus screen (no chat sent)
+    const sent = [];
+    const dom = loadContent({
+      storage: { setupComplete: true, blockedDomains: ['youtube.com'], focusSession },
+      dom: { href: 'https://www.youtube.com/' },
+      sendMessage(msg, cb) {
+        sent.push(msg.action);
+        if (msg.action === 'checkPageMatch') {
+          cb({ isBlocked: true, setupComplete: true, matchedDomain: 'youtube.com', focusBlocked: true, focusSession });
+        }
+      }
+    });
+    await vi.advanceTimersByTimeAsync(200);
+    expect(gated(dom)).toBe(true);
+    expect(sent).not.toContain('chat');
+    const allText = dom.created.map(n => n.textContent || '').join(' ');
+    expect(allText).toContain('Focus running');
+    expect(allText).toContain('Pomodoro');
+    expect(allText).toContain('24:00 left');
+
+    // 2. Storage fallback blocks a non-blocked domain during allowlist-only focus
+    const dom2 = loadContent({
+      storage: { setupComplete: true, blockedDomains: ['youtube.com'], focusSession },
+      dom: { href: 'https://news.ycombinator.com/' },
+      sendMessage: () => {}
+    });
+    await vi.advanceTimersByTimeAsync(10000);
+    expect(gated(dom2)).toBe(true);
+    expect(dom2.created.map(n => n.textContent || '').join(' ')).toContain('Focus running');
+  });
+
+  it('handles recheckFocus messages to put up Focus over an active pass and tear it down when ended', async () => {
+    vi.useFakeTimers();
+    const now = Date.now();
+    const session = { domain: 'youtube.com', startTime: now - 1000, intervalMinutes: 15, reason: 'demo' };
+    const focusSession = {
+      id: 'focus-live',
+      active: true,
+      label: 'Deep work',
+      kind: 'timer',
+      mode: 'blocklist',
+      startedAt: now,
+      phase: 'work',
+      phaseStartedAt: now,
+      endsAt: now + 30 * 60000
+    };
+
+    let focusOn = false;
+    const dom = loadContent({
+      storage: { setupComplete: true, blockedDomains: ['youtube.com'], activeSessions: { 'target:youtube.com': session } },
+      dom: { href: 'https://www.youtube.com/watch?v=dQw4w9WgXcQ' },
+      sendMessage(msg, cb) {
+        if (msg.action === 'checkPageMatch') {
+          if (focusOn) {
+            cb({ isBlocked: true, setupComplete: true, matchedDomain: 'youtube.com', focusBlocked: true, focusSession });
+          } else {
+            cb({ isBlocked: true, setupComplete: true, matchedDomain: 'youtube.com', accessRoute: 'hosted', session });
+          }
+        }
+      }
+    });
+
+    await vi.advanceTimersByTimeAsync(200);
+    expect(badged(dom)).toBe(true);
+    expect(gated(dom)).toBe(false);
+
+    // Focus starts mid-pass -> background broadcasts recheckFocus
+    focusOn = true;
+    dom.chrome.runtime._listeners.at(-1)({ action: 'recheckFocus' });
+    await vi.advanceTimersByTimeAsync(200);
+    expect(badged(dom)).toBe(false);
+    expect(gated(dom)).toBe(true);
+    expect(dom.created.map(n => n.textContent || '').join(' ')).toContain('Focus running');
+
+    // Focus ends -> background broadcasts recheckFocus again
+    focusOn = false;
+    dom.chrome.runtime._listeners.at(-1)({ action: 'recheckFocus' });
+    await vi.advanceTimersByTimeAsync(200);
+    expect(gated(dom)).toBe(false);
+    expect(badged(dom)).toBe(true);
+  });
+
+  it('re-checks and gates when an inactive schedule window becomes active', async () => {
+    vi.useFakeTimers();
+    const now = Date.now();
+    let activeNow = false;
+    const dom = loadContent({
+      storage: { setupComplete: true, blockedDomains: ['youtube.com'] },
+      dom: { href: 'https://www.youtube.com/' },
+      sendMessage(msg, cb) {
+        if (msg.action === 'checkPageMatch') {
+          if (!activeNow) {
+            cb({ isBlocked: false, setupComplete: true, matchedDomain: 'youtube.com', scheduleInactive: true, scheduleNextActiveAt: now + 2000 });
+          } else {
+            cb({ isBlocked: true, setupComplete: true, matchedDomain: 'youtube.com', accessRoute: 'hosted', session: null });
+          }
+        }
+      }
+    });
+
+    await vi.advanceTimersByTimeAsync(200);
+    expect(gated(dom)).toBe(false);
+
+    activeNow = true;
+    await vi.advanceTimersByTimeAsync(3000);
+    expect(gated(dom)).toBe(true);
+  });
+
+  it('updates injected distraction-hiding CSS live when domainLimits changes in storage', async () => {
+    vi.useFakeTimers();
+    const session = { domain: 'youtube.com', startTime: Date.now() - 1000, intervalMinutes: 15 };
+    const dom = loadContent({
+      storage: {
+        setupComplete: true,
+        blockedDomains: ['youtube.com'],
+        domainLimits: { 'youtube.com': { maxGrants: 3, hideUi: ['youtube:comments'] } },
+        activeSessions: { 'target:youtube.com': session }
+      },
+      dom: { href: 'https://www.youtube.com/watch?v=dQw4w9WgXcQ' },
+      sendMessage(msg, cb) {
+        if (msg.action === 'checkPageMatch') {
+          cb({ isBlocked: true, setupComplete: true, matchedDomain: 'youtube.com', hideUi: ['youtube:comments'], accessRoute: 'hosted', session });
+        }
+      }
+    });
+
+    await vi.advanceTimersByTimeAsync(200);
+    expect(dom.document.getElementById('intention-part-hide').textContent).toContain('ytd-comments#comments');
+    expect(dom.document.getElementById('intention-part-hide').textContent).not.toContain('ytd-watch-flexy #secondary');
+
+    // Simulate user tightening hideUi in options while tab is open
+    dom.chrome.storage._fireChange({
+      domainLimits: {
+        newValue: { 'youtube.com': { maxGrants: 3, hideUi: ['youtube:comments', 'youtube:sidebar'] } }
+      }
+    }, 'local');
+
+    expect(dom.document.getElementById('intention-part-hide').textContent).toContain('ytd-watch-flexy #secondary');
   });
 });

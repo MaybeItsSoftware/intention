@@ -2307,3 +2307,340 @@ function hideCssForRule(rule, host) {
     return '';
   }
 }
+
+// ===========================================================================
+// COMPREHENSIVE WEB UI HIDER & AUTOPLAY KILLER (P2.1)
+// ===========================================================================
+//
+// Independent distraction-hiding controls per service. Unlike PART_HIDE_SELECTORS
+// (which only hides blocked-part links while a part rule leaves a page open),
+// `hideUi` runs during active passes, on trusted channels/playlists, and on
+// allowed pages alike. Turning a hide rule ON is a tightening (instant);
+// turning an active hide rule OFF is a loosening (tomorrow or coach approval).
+
+const HIDE_UI_CATALOGUE = {
+  // ---- YouTube ----------------------------------------------------------
+  'youtube:home_feed': {
+    service: 'youtube.com',
+    label: 'Home recommendations',
+    selectors: [
+      'ytd-browse[page-subtype="home"] ytd-rich-grid-renderer',
+      'ytd-browse[page-subtype="home"] #contents',
+      'ytd-browse[page-subtype="home"] #chips-wrapper',
+      'ytm-browse[data-content-type="home"] ytm-rich-grid-renderer'
+    ]
+  },
+  'youtube:sidebar': {
+    service: 'youtube.com',
+    label: 'Watch sidebar',
+    selectors: [
+      'ytd-watch-flexy #secondary',
+      'ytd-watch-flexy #related',
+      'ytd-watch-next-secondary-results-renderer',
+      'ytm-item-section-renderer[section-identifier="related-items"]',
+      'ytm-single-column-watch-next-results-renderer .related-chips-slot-wrapper'
+    ]
+  },
+  'youtube:end_screens': {
+    service: 'youtube.com',
+    label: 'End screens',
+    selectors: [
+      '.ytp-ce-element',
+      '.ytp-endscreen-content',
+      '.html5-endscreen',
+      '.ytp-autonav-endscreen-upnext-container',
+      '.ytp-autonav-endscreen-countdown-overlay',
+      '.ytp-suggestion-set',
+      '.ytp-videowall-still'
+    ]
+  },
+  'youtube:comments': {
+    service: 'youtube.com',
+    label: 'Comments',
+    selectors: [
+      'ytd-comments#comments',
+      '#comments',
+      'ytm-comment-section-renderer',
+      'ytm-comments-entry-point-header-renderer'
+    ]
+  },
+  'youtube:shorts': {
+    service: 'youtube.com',
+    label: 'Shorts',
+    selectors: [
+      'ytd-reel-shelf-renderer',
+      'ytd-rich-shelf-renderer[is-shorts]',
+      'ytd-rich-section-renderer:has(ytd-rich-shelf-renderer[is-shorts])',
+      'grid-shelf-view-model:has(ytm-shorts-lockup-view-model)',
+      'ytm-reel-shelf-renderer',
+      'ytm-pivot-bar-item-renderer:has(.pivot-shorts)',
+      'ytd-guide-entry-renderer a[title="Shorts"]',
+      'ytd-mini-guide-entry-renderer a[title="Shorts"]',
+      'a[title="Shorts"]',
+      'a[href^="/shorts"]'
+    ]
+  },
+  'youtube:live_chat': {
+    service: 'youtube.com',
+    label: 'Live chat',
+    selectors: [
+      'ytd-live-chat-frame',
+      '#chat-container',
+      '#chat'
+    ]
+  },
+  'youtube:notifications': {
+    service: 'youtube.com',
+    label: 'Notification bell',
+    selectors: [
+      'ytd-notification-topbar-button-renderer',
+      'ytd-topbar-menu-button-renderer:has(.yt-spec-icon-badge-shape--type-notification)'
+    ]
+  },
+  'youtube:autoplay': {
+    service: 'youtube.com',
+    label: 'Stop autoplay',
+    behavior: 'autoplay',
+    selectors: [
+      '.ytp-autonav-endscreen-countdown-overlay',
+      '.ytp-autonav-endscreen-upnext-container'
+    ]
+  },
+
+  // ---- X / Twitter ------------------------------------------------------
+  'x:for_you': {
+    service: 'x.com',
+    label: 'For You tab',
+    behavior: 'x_for_you',
+    selectors: [
+      '[data-intention-hide="x:for_you"]',
+      '[aria-label="Home timeline"] nav[aria-live="polite"] [role="tablist"] > div:first-child'
+    ]
+  },
+  'x:trends': {
+    service: 'x.com',
+    label: 'Trends & sidebar suggestions',
+    selectors: [
+      '[aria-label="Timeline: Trending now"]',
+      '[data-testid="trend"]',
+      '[data-testid="sidebarColumn"] aside[aria-label="Who to follow"]',
+      'a[data-testid="AppTabBar_Explore_Link"]'
+    ]
+  },
+
+  // ---- Reddit -----------------------------------------------------------
+  'reddit:popular': {
+    service: 'reddit.com',
+    label: 'Popular & All',
+    selectors: [
+      'a[href="/r/popular/"]',
+      'a[href="/r/popular"]',
+      'a[href="/r/all/"]',
+      'a[href="/r/all"]'
+    ]
+  },
+  'reddit:sidebar': {
+    service: 'reddit.com',
+    label: 'Sidebar recommendations',
+    selectors: [
+      '#right-sidebar-container',
+      'aside[aria-label="Popular Communities"]',
+      'recent-posts',
+      'reddit-recent-pages',
+      '.side .promotedlink',
+      '.listingsignupbar'
+    ]
+  },
+
+  // ---- Instagram --------------------------------------------------------
+  'instagram:reels': {
+    service: 'instagram.com',
+    label: 'Reels',
+    selectors: [
+      'a[href="/reels/"]',
+      'a[href^="/reels/"]',
+      'a[href^="/reel/"]'
+    ]
+  },
+  'instagram:explore': {
+    service: 'instagram.com',
+    label: 'Explore',
+    selectors: [
+      'a[href="/explore/"]',
+      'a[href^="/explore/"]'
+    ]
+  },
+  'instagram:stories': {
+    service: 'instagram.com',
+    label: 'Stories',
+    selectors: [
+      '[aria-label="Stories"]'
+    ]
+  }
+};
+
+// Distractions stripped automatically on YouTube study passes and trusted
+// channels/playlists so purposeful watching stays distraction-free.
+const YOUTUBE_STUDY_HIDE_UI = [
+  'youtube:home_feed',
+  'youtube:sidebar',
+  'youtube:end_screens',
+  'youtube:comments',
+  'youtube:shorts',
+  'youtube:autoplay'
+];
+
+function hideUiServiceForHost(host) {
+  try {
+    if (!host) return null;
+    if (hostOnDomain(host, 'youtube.com')) return 'youtube.com';
+    if (hostOnDomain(host, 'x.com') || hostOnDomain(host, 'twitter.com')) return 'x.com';
+    if (hostOnDomain(host, 'reddit.com')) return 'reddit.com';
+    if (hostOnDomain(host, 'instagram.com')) return 'instagram.com';
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+function hideUiOptionsFor(host) {
+  try {
+    const service = hideUiServiceForHost(host);
+    if (!service) return [];
+    const out = [];
+    for (const [id, def] of Object.entries(HIDE_UI_CATALOGUE)) {
+      if (def.service === service) {
+        out.push({ id, label: def.label, behavior: def.behavior || null });
+      }
+    }
+    return out;
+  } catch {
+    return [];
+  }
+}
+
+function hideUiSupportedFor(host) {
+  return hideUiOptionsFor(host).length > 0;
+}
+
+function sanitizeHideUi(raw, host) {
+  try {
+    if (!Array.isArray(raw)) return [];
+    const service = host ? hideUiServiceForHost(host) : null;
+    const out = [];
+    for (const item of raw) {
+      if (typeof item !== 'string') continue;
+      const id = item.trim().toLowerCase();
+      if (!Object.prototype.hasOwnProperty.call(HIDE_UI_CATALOGUE, id)) continue;
+      if (service && HIDE_UI_CATALOGUE[id].service !== service) continue;
+      if (!out.includes(id)) out.push(id);
+    }
+    return out;
+  } catch {
+    return [];
+  }
+}
+
+function hideUiOf(entry, host) {
+  if (!entry || typeof entry !== 'object') return [];
+  if (!Object.prototype.hasOwnProperty.call(entry, 'hideUi')) return [];
+  return sanitizeHideUi(entry.hideUi, host);
+}
+
+// Effective UI-hiding list for a live page visit: the user's configured
+// `hideUi`, plus automatic distraction stripping on YouTube study passes,
+// trusted YouTube channels/playlists, and autoplay stop on pinned passes.
+function effectiveHideUiFor(entry, host, { session = null, trustedAllowed = false } = {}) {
+  try {
+    const service = hideUiServiceForHost(host);
+    if (!service) return [];
+    const ids = sanitizeHideUi(hideUiOf(entry, host), host);
+    const set = new Set(ids);
+    if (service === 'youtube.com') {
+      const isStudy = !!(session && (session.category === 'worthwhile' || session.source === 'study'));
+      const isPinned = !!(session && session.scope && session.scope.kind === 'page');
+      if (isStudy || trustedAllowed) {
+        for (const id of YOUTUBE_STUDY_HIDE_UI) set.add(id);
+      } else if (isPinned) {
+        set.add('youtube:autoplay');
+      }
+    }
+    return [...set];
+  } catch {
+    return [];
+  }
+}
+
+// Turning off any previously active hide rule is a loosening; turning one on
+// is a tightening and applies immediately. Fails closed (true) on error.
+function hideUiEditIsLoosening(before, after, host) {
+  try {
+    const prev = sanitizeHideUi(before, host);
+    const next = new Set(sanitizeHideUi(after, host));
+    return prev.some(id => !next.has(id));
+  } catch {
+    return true;
+  }
+}
+
+function describeHideUiForHuman(list, siteLabel, host) {
+  try {
+    const label = String(siteLabel == null ? '' : siteLabel).trim() || 'this site';
+    const ids = sanitizeHideUi(list, host);
+    if (!ids.length) return `no distractions hidden on ${label}`;
+    const names = ids.map(id => (HIDE_UI_CATALOGUE[id] && HIDE_UI_CATALOGUE[id].label) || id);
+    return `hiding ${joinWithAnd(names)} on ${label}`;
+  } catch {
+    return 'distraction hiding';
+  }
+}
+
+function hideCssForUi(hideIds, host) {
+  try {
+    const ids = sanitizeHideUi(hideIds, host);
+    if (!ids.length) return '';
+    const seen = new Set();
+    const selectors = [];
+    for (const id of ids) {
+      const def = HIDE_UI_CATALOGUE[id];
+      if (!def || !Array.isArray(def.selectors)) continue;
+      for (const sel of def.selectors) {
+        if (!seen.has(sel)) {
+          seen.add(sel);
+          selectors.push(sel);
+        }
+      }
+    }
+    if (!selectors.length) return '';
+    return `${selectors.join(', ')} { display: none !important; }`;
+  } catch {
+    return '';
+  }
+}
+
+function combinedHideCss({ rule = null, hideUi = null, host = '' } = {}) {
+  try {
+    const seen = new Set();
+    const selectors = [];
+    const addList = (list) => {
+      if (!Array.isArray(list)) return;
+      for (const sel of list) {
+        if (!seen.has(sel)) {
+          seen.add(sel);
+          selectors.push(sel);
+        }
+      }
+    };
+    const partIds = blockedPartsForRule(rule, host);
+    for (const id of partIds) addList(PART_HIDE_SELECTORS[id]);
+    const uiIds = sanitizeHideUi(hideUi, host);
+    for (const id of uiIds) {
+      const def = HIDE_UI_CATALOGUE[id];
+      if (def) addList(def.selectors);
+    }
+    if (!selectors.length) return '';
+    return `${selectors.join(', ')} { display: none !important; }`;
+  } catch {
+    return '';
+  }
+}

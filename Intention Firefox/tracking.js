@@ -104,7 +104,10 @@ const CONFIG_KEYS = [
   'plannedEvents',
   'autoJudgeYouTube',
   'studyPassCapMinutes',
-  'fastModel'
+  'fastModel',
+  // Focus mode & Pomodoro (Stage 3).
+  'focusSession',
+  'focusPresets'
 ];
 const NATIVE_APP_ID = 'com.intention.app'; // ignored by Safari (single native host per app)
 const NATIVE_PULL_THROTTLE_MS = 30000;

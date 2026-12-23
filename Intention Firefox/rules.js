@@ -567,15 +567,22 @@ function describeLongerAllowance(raw) {
 
 
 // ===========================================================================
-// PER-RULE SCHEDULES — time-based blocking windows (#18)
+// PER-RULE SCHEDULES — multi-window & per-weekday blocking hours (#18, P1.7)
 // ===========================================================================
 //
 // Optional per-target schedule: intentions only apply during the chosen days
 // and hours. Absence means always on (zero migration for existing entries).
-// Supports overnight windows (e.g. 22:00-07:00) and evaluates against local
-// wall time so timezone and DST changes take effect automatically.
+// Accepts either the legacy single-window `{ days, startMinutes, endMinutes }`
+// shape or multi-window `{ windows: [{ days, startMinutes, endMinutes }, ...] }`
+// (e.g. different hours on weekdays vs weekends, or split morning/afternoon
+// blocks). Single-window schedules normalize to the legacy object shape for
+// backward compatibility; schedules whose union covers all 7x24 hours collapse
+// to null (Always on). Evaluates against local wall time so timezone and DST
+// changes take effect automatically.
 
-function sanitizeSchedule(raw) {
+const MAX_SCHEDULE_WINDOWS = 14;
+
+function sanitizeScheduleWindow(raw) {
   if (!raw || typeof raw !== 'object' || raw.enabled === false) return null;
   const start = Number(raw.startMinutes);
   const end = Number(raw.endMinutes);
@@ -587,20 +594,72 @@ function sanitizeSchedule(raw) {
     ? [...new Set(raw.days.map(Number).filter(d => Number.isInteger(d) && d >= 0 && d <= 6))].sort((a, b) => a - b)
     : [];
   if (!days.length) return null;
-  // Full day, every day is identical to always-on.
-  if (days.length === 7 && startMinutes === 0 && endMinutes === 1440) return null;
   return { days, startMinutes, endMinutes };
+}
+
+function scheduleWindowActiveAtSlot(win, dow, mins) {
+  if (!win) return false;
+  if (win.startMinutes < win.endMinutes) {
+    return win.days.includes(dow) && mins >= win.startMinutes && mins < win.endMinutes;
+  }
+  // Overnight window: evening half on `dow`, or morning spillover from yesterday.
+  const prevDow = (dow + 6) % 7;
+  return (win.days.includes(dow) && mins >= win.startMinutes) ||
+    (win.days.includes(prevDow) && mins < win.endMinutes);
+}
+
+function scheduleWindowsCoverAllWeek(windows) {
+  if (!windows.length) return false;
+  for (let dow = 0; dow < 7; dow++) {
+    for (let mins = 0; mins < 1440; mins++) {
+      let covered = false;
+      for (let i = 0; i < windows.length; i++) {
+        if (scheduleWindowActiveAtSlot(windows[i], dow, mins)) {
+          covered = true;
+          break;
+        }
+      }
+      if (!covered) return false;
+    }
+  }
+  return true;
+}
+
+function scheduleWindowsOf(raw) {
+  if (!raw || typeof raw !== 'object' || raw.enabled === false) return [];
+  const candidates = Array.isArray(raw)
+    ? raw
+    : (Array.isArray(raw.windows) ? raw.windows : [raw]);
+  const out = [];
+  const seen = new Set();
+  for (const item of candidates) {
+    if (out.length >= MAX_SCHEDULE_WINDOWS) break;
+    const clean = sanitizeScheduleWindow(item);
+    if (!clean) continue;
+    const key = `${clean.days.join(',')}:${clean.startMinutes}-${clean.endMinutes}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(clean);
+  }
+  return out;
+}
+
+function sanitizeSchedule(raw) {
+  const windows = scheduleWindowsOf(raw);
+  if (!windows.length) return null;
+  // Full day, every day (single window or across multiple windows) is identical to always-on.
+  if (scheduleWindowsCoverAllWeek(windows)) return null;
+  if (windows.length === 1) return windows[0];
+  return { windows };
 }
 
 function scheduleActiveAtSlot(schedule, dow, mins) {
   if (!schedule) return true;
-  if (schedule.startMinutes < schedule.endMinutes) {
-    return schedule.days.includes(dow) && mins >= schedule.startMinutes && mins < schedule.endMinutes;
+  const windows = Array.isArray(schedule.windows) ? schedule.windows : [schedule];
+  for (let i = 0; i < windows.length; i++) {
+    if (scheduleWindowActiveAtSlot(windows[i], dow, mins)) return true;
   }
-  // Overnight window: evening half on `dow`, or morning spillover from yesterday.
-  const prevDow = (dow + 6) % 7;
-  return (schedule.days.includes(dow) && mins >= schedule.startMinutes) ||
-    (schedule.days.includes(prevDow) && mins < schedule.endMinutes);
+  return false;
 }
 
 function isScheduleActive(entry, now = Date.now()) {
@@ -610,9 +669,25 @@ function isScheduleActive(entry, now = Date.now()) {
   return scheduleActiveAtSlot(schedule, d.getDay(), d.getHours() * 60 + d.getMinutes());
 }
 
+// Next local timestamp when a currently inactive schedule turns active again,
+// or null if the schedule is always-on or already active right now.
+function nextScheduleActivationAt(entry, now = Date.now()) {
+  const schedule = sanitizeSchedule(entry && entry.schedule);
+  if (!schedule || isScheduleActive(entry, now)) return null;
+  const base = Math.floor(now / 60000) * 60000;
+  for (let step = 1; step <= 7 * 1440; step++) {
+    const ts = base + step * 60000;
+    const d = new Date(ts);
+    if (scheduleActiveAtSlot(schedule, d.getDay(), d.getHours() * 60 + d.getMinutes())) {
+      return ts;
+    }
+  }
+  return null;
+}
+
 // Moving from always-on to a partial schedule, or leaving any previously
-// blocked minute unblocked, is a loosening. Expanding blocked hours or
-// removing the schedule (back to always-on) is a tightening.
+// blocked minute unblocked, is a loosening. Expanding blocked hours, adding
+// another window, or removing the schedule (back to always-on) is a tightening.
 function isScheduleLoosening(currentRaw, nextRaw) {
   const cur = sanitizeSchedule(currentRaw);
   const next = sanitizeSchedule(nextRaw);
@@ -635,15 +710,36 @@ function formatClockMinutes(mins) {
   return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`;
 }
 
+function formatScheduleDaysLabel(days) {
+  const key = days.join(',');
+  return key === '0,1,2,3,4,5,6' ? 'Every day'
+    : key === '1,2,3,4,5' ? 'Weekdays'
+      : key === '0,6' ? 'Weekends'
+        : days.map(d => DAY_SHORT_NAMES[d]).join(', ');
+}
+
 function describeSchedule(raw) {
   const schedule = sanitizeSchedule(raw);
   if (!schedule) return 'Always on';
-  const key = schedule.days.join(',');
-  const daysLabel = key === '0,1,2,3,4,5,6' ? 'Every day'
-    : key === '1,2,3,4,5' ? 'Weekdays'
-      : key === '0,6' ? 'Weekends'
-        : schedule.days.map(d => DAY_SHORT_NAMES[d]).join(', ');
-  return `${daysLabel}, ${formatClockMinutes(schedule.startMinutes)}\u2013${formatClockMinutes(schedule.endMinutes)}`;
+  const windows = Array.isArray(schedule.windows) ? schedule.windows : [schedule];
+  // Group windows that share the same day set for clean, compact descriptions
+  // (e.g. "Weekdays, 09:00-12:30 & 14:00-18:00; Weekends, 10:00-14:00").
+  const groups = [];
+  const byDaysKey = new Map();
+  for (const w of windows) {
+    const key = w.days.join(',');
+    const range = `${formatClockMinutes(w.startMinutes)}\u2013${formatClockMinutes(w.endMinutes)}`;
+    if (byDaysKey.has(key)) {
+      byDaysKey.get(key).ranges.push(range);
+    } else {
+      const group = { days: w.days, ranges: [range] };
+      byDaysKey.set(key, group);
+      groups.push(group);
+    }
+  }
+  return groups
+    .map(g => `${formatScheduleDaysLabel(g.days)}, ${g.ranges.join(' & ')}`)
+    .join('; ');
 }
 
 
@@ -770,7 +866,8 @@ function sanitizePlannedEvents(rawList, { now = Date.now(), minLeadMinutes = DEF
 }
 
 function isFocusSessionActive(focusSession, now = Date.now()) {
-  return !!(focusSession && focusSession.active === true && Number(focusSession.endsAt) > now);
+  const advanced = advanceFocusSession(focusSession, now).session;
+  return !!(advanced && advanced.active === true && advanced.phase === 'work' && Number(advanced.endsAt) > now);
 }
 
 function activePlannedEventFor(target, plannedEvents, now = Date.now(), { minLeadMinutes = DEFAULT_PLANNED_EVENT_LEAD_MINUTES, focusSession = null } = {}) {
@@ -1040,4 +1137,389 @@ function resolveVideoJudgeOutcome(verdict, { inQuietHours = false, durationSecon
     matchedTopic: '',
     rationale
   };
+}
+
+
+// ===========================================================================
+// FOCUS MODE + POMODORO + FOCUS STATS (P2.2)
+// ===========================================================================
+//
+// Deterministic Layer 0 Focus sessions:
+//   - kind: 'timer' (single focus block) or 'pomodoro' (work/break cycles)
+//   - mode: 'blocklist' (blocks your blocked list) or 'allowlist' (blocks
+//           everything except allowedDomains and local/extension addresses)
+//   - During active work phase, every gate short-circuits locally (0 coach
+//     credits), beating Planned Events, schedules, and active passes.
+//   - Ending early is always possible with honest friction (10 s pause + short
+//     reason, logged as an incomplete session) — respecting docs/LEAVING.md.
+
+const FOCUS_MIN_MINUTES = 5;
+const FOCUS_MAX_MINUTES = 240;
+const POMODORO_MIN_WORK_MINUTES = 5;
+const POMODORO_MAX_WORK_MINUTES = 120;
+const POMODORO_MIN_BREAK_MINUTES = 1;
+const POMODORO_MAX_BREAK_MINUTES = 30;
+const POMODORO_MAX_ROUNDS = 12;
+const FOCUS_EARLY_EXIT_WAIT_SECONDS = 10;
+const FOCUS_HISTORY_MAX = 100;
+const FOCUS_ALLOWED_DOMAINS_MAX = 30;
+const FOCUS_PRESETS_MAX = 12;
+
+const DEFAULT_FOCUS_PRESETS = [
+  { id: 'pomo-25-5', name: 'Pomodoro 25/5', kind: 'pomodoro', mode: 'blocklist', workMinutes: 25, breakMinutes: 5, rounds: 4 },
+  { id: 'deep-50-10', name: 'Deep work 50/10', kind: 'pomodoro', mode: 'blocklist', workMinutes: 50, breakMinutes: 10, rounds: 2 },
+  { id: 'sprint-45', name: '45 min focus', kind: 'timer', mode: 'blocklist', durationMinutes: 45 },
+  { id: 'allowlist-60', name: 'Study-only 60 min', kind: 'timer', mode: 'allowlist', durationMinutes: 60, allowedDomains: [] }
+];
+
+function normalizeFocusDomain(raw) {
+  let text = String(raw == null ? '' : raw).trim().toLowerCase();
+  if (!text || text.length > 200) return '';
+  if (/^https?:\/\//i.test(text)) {
+    try { text = new URL(text).hostname.toLowerCase(); } catch { return ''; }
+  } else {
+    text = text.split(/[/?#\s]/)[0];
+  }
+  text = text.replace(/\.+$/, '').replace(/^www\./, '');
+  if (!text || !/^[a-z0-9.-]+$/.test(text) || !text.includes('.')) return '';
+  return text;
+}
+
+function sanitizeFocusAllowedDomains(raw) {
+  const list = Array.isArray(raw)
+    ? raw
+    : (typeof raw === 'string' ? raw.split(/[\n,;]+/) : []);
+  const out = [];
+  const seen = new Set();
+  for (const item of list) {
+    if (out.length >= FOCUS_ALLOWED_DOMAINS_MAX) break;
+    const clean = normalizeFocusDomain(item);
+    if (!clean || seen.has(clean)) continue;
+    seen.add(clean);
+    out.push(clean);
+  }
+  return out;
+}
+
+function clampFocusInt(raw, min, max, fallback) {
+  const n = Number(raw);
+  if (!Number.isFinite(n)) return fallback;
+  return Math.max(min, Math.min(max, Math.round(n)));
+}
+
+function sanitizeFocusSession(raw) {
+  if (!raw || typeof raw !== 'object' || raw.active !== true) return null;
+  const endsAt = Number(raw.endsAt);
+  if (!Number.isFinite(endsAt) || endsAt <= 0) return null;
+  const kind = raw.kind === 'pomodoro' ? 'pomodoro' : 'timer';
+  const mode = raw.mode === 'allowlist' ? 'allowlist' : 'blocklist';
+  const phase = (kind === 'pomodoro' && raw.phase === 'break') ? 'break' : 'work';
+  const allowedDomains = sanitizeFocusAllowedDomains(raw.allowedDomains);
+  const label = cleanStudyText(raw.label, 80) || (kind === 'pomodoro' ? 'Pomodoro' : 'Focus session');
+  const id = typeof raw.id === 'string' && raw.id.trim()
+    ? raw.id.trim().slice(0, 80)
+    : `focus-${Math.floor(endsAt)}`;
+
+  if (kind === 'pomodoro') {
+    const workMinutes = clampFocusInt(raw.workMinutes, POMODORO_MIN_WORK_MINUTES, POMODORO_MAX_WORK_MINUTES, 25);
+    const breakMinutes = clampFocusInt(raw.breakMinutes, POMODORO_MIN_BREAK_MINUTES, POMODORO_MAX_BREAK_MINUTES, 5);
+    const rounds = clampFocusInt(raw.rounds, 1, POMODORO_MAX_ROUNDS, 4);
+    const currentRound = clampFocusInt(raw.currentRound, 1, rounds, 1);
+    const phaseLenMs = (phase === 'break' ? breakMinutes : workMinutes) * 60000;
+    const phaseStartedAt = Number.isFinite(Number(raw.phaseStartedAt)) && Number(raw.phaseStartedAt) > 0
+      ? Number(raw.phaseStartedAt)
+      : (endsAt - phaseLenMs);
+    const startedAt = Number.isFinite(Number(raw.startedAt)) && Number(raw.startedAt) > 0
+      ? Number(raw.startedAt)
+      : phaseStartedAt;
+    const completedWorkMinutes = Math.max(0, Math.round(Number(raw.completedWorkMinutes) || 0));
+    return {
+      id, active: true, label, kind, mode, allowedDomains,
+      startedAt, phase, phaseStartedAt, endsAt,
+      workMinutes, breakMinutes, rounds, currentRound, completedWorkMinutes
+    };
+  }
+
+  const rawDur = Number(raw.durationMinutes);
+  const inferredDur = Number.isFinite(Number(raw.startedAt)) && Number(raw.startedAt) > 0
+    ? Math.max(1, Math.round((endsAt - Number(raw.startedAt)) / 60000))
+    : 25;
+  const durationMinutes = Number.isFinite(rawDur)
+    ? clampFocusInt(rawDur, FOCUS_MIN_MINUTES, FOCUS_MAX_MINUTES, 25)
+    : clampFocusInt(inferredDur, 1, FOCUS_MAX_MINUTES, 25);
+  const startedAt = Number.isFinite(Number(raw.startedAt)) && Number(raw.startedAt) > 0
+    ? Number(raw.startedAt)
+    : (endsAt - durationMinutes * 60000);
+  const phaseStartedAt = Number.isFinite(Number(raw.phaseStartedAt)) && Number(raw.phaseStartedAt) > 0
+    ? Number(raw.phaseStartedAt)
+    : startedAt;
+  return {
+    id, active: true, label, kind: 'timer', mode, allowedDomains,
+    startedAt, phase: 'work', phaseStartedAt, endsAt,
+    durationMinutes, completedWorkMinutes: 0
+  };
+}
+
+// Advances a focus or Pomodoro session across any elapsed phase boundaries
+// deterministically from timestamps alone, so a sleeping service worker or
+// suspended Safari background page never gets stuck in an expired phase.
+function advanceFocusSession(raw, now = Date.now()) {
+  const clean = sanitizeFocusSession(raw);
+  if (!clean) return { session: null, transitioned: false, completed: false, historyEntry: null };
+  if (now < clean.endsAt) return { session: clean, transitioned: false, completed: false, historyEntry: null };
+
+  if (clean.kind !== 'pomodoro') {
+    const historyEntry = {
+      id: clean.id,
+      label: clean.label,
+      kind: 'timer',
+      mode: clean.mode,
+      startedAt: clean.startedAt,
+      endedAt: clean.endsAt,
+      plannedMinutes: clean.durationMinutes,
+      completedMinutes: clean.durationMinutes,
+      roundsCompleted: 1,
+      roundsPlanned: 1,
+      outcome: 'completed'
+    };
+    return { session: null, transitioned: true, completed: true, historyEntry };
+  }
+
+  let cur = { ...clean };
+  let guard = 0;
+  while (now >= cur.endsAt && guard++ < POMODORO_MAX_ROUNDS * 3) {
+    const boundary = cur.endsAt;
+    if (cur.phase === 'work') {
+      cur.completedWorkMinutes += cur.workMinutes;
+      if (cur.currentRound >= cur.rounds) {
+        const historyEntry = {
+          id: cur.id,
+          label: cur.label,
+          kind: 'pomodoro',
+          mode: cur.mode,
+          startedAt: cur.startedAt,
+          endedAt: boundary,
+          plannedMinutes: cur.workMinutes * cur.rounds,
+          completedMinutes: cur.completedWorkMinutes,
+          roundsCompleted: cur.rounds,
+          roundsPlanned: cur.rounds,
+          outcome: 'completed'
+        };
+        return { session: null, transitioned: true, completed: true, historyEntry };
+      }
+      cur.phase = 'break';
+      cur.phaseStartedAt = boundary;
+      cur.endsAt = boundary + cur.breakMinutes * 60000;
+    } else {
+      cur.currentRound += 1;
+      cur.phase = 'work';
+      cur.phaseStartedAt = boundary;
+      cur.endsAt = boundary + cur.workMinutes * 60000;
+    }
+  }
+  return { session: cur, transitioned: true, completed: false, historyEntry: null };
+}
+
+function getFocusState(focusSession, now = Date.now()) {
+  return advanceFocusSession(focusSession, now).session;
+}
+
+function isLocalOrSafeFocusHost(host) {
+  const h = String(host || '').trim().toLowerCase().replace(/\.+$/, '');
+  if (!h) return true;
+  if (h === 'localhost' || h === '127.0.0.1' || h === '::1' || h === '[::1]') return true;
+  if (h.endsWith('.localhost') || h.endsWith('.local')) return true;
+  return false;
+}
+
+function focusHostMatchesList(host, list) {
+  if (!host || !Array.isArray(list) || !list.length) return false;
+  const h = String(host).trim().toLowerCase().replace(/\.+$/, '');
+  for (const item of list) {
+    if (typeof item !== 'string') continue;
+    const d = item.trim().toLowerCase().replace(/\.+$/, '');
+    if (!d) continue;
+    if (h === d || h.endsWith(`.${d}`)) return true;
+  }
+  return false;
+}
+
+function focusBlocksHost(focusSession, host, blockedDomains = [], now = Date.now()) {
+  const live = getFocusState(focusSession, now);
+  if (!live || live.phase !== 'work') return false;
+  if (isLocalOrSafeFocusHost(host)) return false;
+  if (focusHostMatchesList(host, live.allowedDomains)) return false;
+  if (live.mode === 'allowlist') return true;
+  return focusHostMatchesList(host, blockedDomains);
+}
+
+function focusBlocksApp(focusSession, target, blockedApps = [], now = Date.now()) {
+  const live = getFocusState(focusSession, now);
+  if (!live || live.phase !== 'work') return false;
+  if (!target) return false;
+  if (Array.isArray(live.allowedDomains) && live.allowedDomains.includes(String(target).toLowerCase())) return false;
+  return Array.isArray(blockedApps) && blockedApps.includes(target);
+}
+
+function buildFocusSessionFromConfig(raw, now = Date.now()) {
+  if (!raw || typeof raw !== 'object') return { ok: false, error: 'Choose focus mode settings first.' };
+  const kind = raw.kind === 'pomodoro' ? 'pomodoro' : 'timer';
+  const mode = raw.mode === 'allowlist' ? 'allowlist' : 'blocklist';
+  const allowedDomains = sanitizeFocusAllowedDomains(raw.allowedDomains);
+  const label = cleanStudyText(raw.label, 80) || (kind === 'pomodoro' ? 'Pomodoro' : 'Focus session');
+  const id = `focus-${now.toString(36)}-${Math.random().toString(36).slice(2, 7)}`;
+
+  if (kind === 'pomodoro') {
+    const workMinutes = clampFocusInt(raw.workMinutes, POMODORO_MIN_WORK_MINUTES, POMODORO_MAX_WORK_MINUTES, 25);
+    const breakMinutes = clampFocusInt(raw.breakMinutes, POMODORO_MIN_BREAK_MINUTES, POMODORO_MAX_BREAK_MINUTES, 5);
+    const rounds = clampFocusInt(raw.rounds, 1, POMODORO_MAX_ROUNDS, 4);
+    return {
+      ok: true,
+      session: {
+        id, active: true, label, kind: 'pomodoro', mode, allowedDomains,
+        startedAt: now, phase: 'work', phaseStartedAt: now,
+        endsAt: now + workMinutes * 60000,
+        workMinutes, breakMinutes, rounds, currentRound: 1,
+        completedWorkMinutes: 0
+      }
+    };
+  }
+
+  const durationMinutes = clampFocusInt(raw.durationMinutes, FOCUS_MIN_MINUTES, FOCUS_MAX_MINUTES, 25);
+  return {
+    ok: true,
+    session: {
+      id, active: true, label, kind: 'timer', mode, allowedDomains,
+      startedAt: now, phase: 'work', phaseStartedAt: now,
+      endsAt: now + durationMinutes * 60000,
+      durationMinutes, completedWorkMinutes: 0
+    }
+  };
+}
+
+function sanitizeFocusHistory(raw) {
+  if (!Array.isArray(raw)) return [];
+  const out = [];
+  for (const item of raw) {
+    if (!item || typeof item !== 'object') continue;
+    const endedAt = Number(item.endedAt);
+    const startedAt = Number(item.startedAt);
+    if (!Number.isFinite(endedAt) || endedAt <= 0) continue;
+    const entry = {
+      id: typeof item.id === 'string' && item.id.trim() ? item.id.trim().slice(0, 80) : `fh-${endedAt}`,
+      label: cleanStudyText(item.label, 80) || 'Focus session',
+      kind: item.kind === 'pomodoro' ? 'pomodoro' : 'timer',
+      mode: item.mode === 'allowlist' ? 'allowlist' : 'blocklist',
+      startedAt: Number.isFinite(startedAt) && startedAt > 0 ? startedAt : endedAt,
+      endedAt,
+      plannedMinutes: Math.max(0, Math.round(Number(item.plannedMinutes) || 0)),
+      completedMinutes: Math.max(0, Math.round(Number(item.completedMinutes) || 0)),
+      roundsCompleted: Math.max(0, Math.round(Number(item.roundsCompleted) || 0)),
+      roundsPlanned: Math.max(1, Math.round(Number(item.roundsPlanned) || 1)),
+      outcome: item.outcome === 'completed' ? 'completed' : 'ended_early'
+    };
+    const reason = cleanStudyText(item.earlyExitReason, 200);
+    if (reason) entry.earlyExitReason = reason;
+    out.push(entry);
+  }
+  out.sort((a, b) => b.endedAt - a.endedAt);
+  return out.slice(0, FOCUS_HISTORY_MAX);
+}
+
+function summarizeFocusStats(historyRaw, now = Date.now()) {
+  const history = sanitizeFocusHistory(historyRaw);
+  const startOfToday = new Date(now);
+  startOfToday.setHours(0, 0, 0, 0);
+  const todayCutoff = startOfToday.getTime();
+  const weekCutoff = todayCutoff - 6 * 24 * 60 * 60 * 1000;
+
+  let todayMinutes = 0;
+  let todaySessions = 0;
+  let weekMinutes = 0;
+  let weekSessions = 0;
+  let totalCompletedSessions = 0;
+  let totalEarlyExits = 0;
+
+  for (const item of history) {
+    if (item.outcome === 'completed') totalCompletedSessions += 1;
+    else totalEarlyExits += 1;
+    if (item.endedAt >= todayCutoff) {
+      todayMinutes += item.completedMinutes;
+      if (item.completedMinutes > 0 || item.outcome === 'completed') todaySessions += 1;
+    }
+    if (item.endedAt >= weekCutoff) {
+      weekMinutes += item.completedMinutes;
+      if (item.completedMinutes > 0 || item.outcome === 'completed') weekSessions += 1;
+    }
+  }
+
+  return {
+    todayMinutes,
+    todaySessions,
+    weekMinutes,
+    weekSessions,
+    totalCompletedSessions,
+    totalEarlyExits,
+    recent: history.slice(0, 6)
+  };
+}
+
+function sanitizeFocusPresets(raw) {
+  if (!Array.isArray(raw) || !raw.length) {
+    return DEFAULT_FOCUS_PRESETS.map(p => ({ ...p, ...(p.allowedDomains ? { allowedDomains: [...p.allowedDomains] } : {}) }));
+  }
+  const out = [];
+  const seen = new Set();
+  for (const item of raw) {
+    if (out.length >= FOCUS_PRESETS_MAX) break;
+    if (!item || typeof item !== 'object') continue;
+    const name = cleanStudyText(item.name, 60);
+    if (!name) continue;
+    const id = typeof item.id === 'string' && item.id.trim()
+      ? item.id.trim().slice(0, 60)
+      : `preset-${out.length + 1}`;
+    if (seen.has(id)) continue;
+    seen.add(id);
+    const kind = item.kind === 'pomodoro' ? 'pomodoro' : 'timer';
+    const mode = item.mode === 'allowlist' ? 'allowlist' : 'blocklist';
+    const allowedDomains = sanitizeFocusAllowedDomains(item.allowedDomains);
+    if (kind === 'pomodoro') {
+      out.push({
+        id, name, kind, mode,
+        workMinutes: clampFocusInt(item.workMinutes, POMODORO_MIN_WORK_MINUTES, POMODORO_MAX_WORK_MINUTES, 25),
+        breakMinutes: clampFocusInt(item.breakMinutes, POMODORO_MIN_BREAK_MINUTES, POMODORO_MAX_BREAK_MINUTES, 5),
+        rounds: clampFocusInt(item.rounds, 1, POMODORO_MAX_ROUNDS, 4),
+        ...(allowedDomains.length ? { allowedDomains } : {})
+      });
+    } else {
+      out.push({
+        id, name, kind, mode,
+        durationMinutes: clampFocusInt(item.durationMinutes, FOCUS_MIN_MINUTES, FOCUS_MAX_MINUTES, 25),
+        ...(allowedDomains.length ? { allowedDomains } : {})
+      });
+    }
+  }
+  return out.length ? out : DEFAULT_FOCUS_PRESETS.map(p => ({ ...p, ...(p.allowedDomains ? { allowedDomains: [...p.allowedDomains] } : {}) }));
+}
+
+function formatFocusCountdown(remainingMs) {
+  const totalSec = Math.max(0, Math.ceil(Number(remainingMs || 0) / 1000));
+  const hrs = Math.floor(totalSec / 3600);
+  const mins = Math.floor((totalSec % 3600) / 60);
+  const secs = totalSec % 60;
+  if (hrs > 0) {
+    return `${hrs}:${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
+  }
+  return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
+}
+
+function describeFocusSession(sessionRaw, now = Date.now()) {
+  const s = getFocusState(sessionRaw, now);
+  if (!s) return 'No focus session running';
+  const leftMin = Math.max(1, Math.ceil((s.endsAt - now) / 60000));
+  if (s.kind === 'pomodoro') {
+    const phaseLabel = s.phase === 'break' ? 'Break' : 'Focus';
+    return `Pomodoro ${phaseLabel} \u00b7 Round ${s.currentRound} of ${s.rounds} \u00b7 ${leftMin} min left`;
+  }
+  return `${s.label} \u00b7 ${leftMin} min left`;
 }

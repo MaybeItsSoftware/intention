@@ -651,6 +651,72 @@
       font-size: 12px;
       color: var(--text-muted);
     }
+    .int-focus-card {
+      padding: 18px 20px;
+      border: 1px solid var(--border-input);
+      border-radius: var(--radius-card);
+      background: var(--raised);
+      margin-bottom: 18px;
+    }
+    .int-focus-eyebrow {
+      margin: 0 0 6px;
+      font-size: 10px;
+      font-weight: 700;
+      letter-spacing: 0.14em;
+      text-transform: uppercase;
+      color: var(--text-muted);
+    }
+    .int-focus-timer {
+      margin: 0 0 8px;
+      font-size: 36px;
+      font-weight: 700;
+      font-variant-numeric: tabular-nums;
+      line-height: 1.15;
+      color: var(--ink);
+    }
+    .int-focus-meta {
+      margin: 0 0 14px;
+      font-size: 14px;
+      line-height: 1.5;
+      color: var(--text-muted);
+    }
+    .int-focus-actions {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 10px;
+      align-items: center;
+    }
+    .int-focus-exit {
+      margin-top: 16px;
+      padding-top: 14px;
+      border-top: 1px solid var(--border);
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+    .int-focus-exit[hidden] {
+      display: none;
+    }
+    .int-focus-exit-input {
+      width: 100%;
+      box-sizing: border-box;
+      padding: 10px 12px;
+      border: 1px solid var(--border-input);
+      border-radius: var(--radius-control);
+      background: var(--paper);
+      color: var(--ink);
+      font: inherit;
+      font-size: 14px;
+    }
+    .int-focus-exit-note,
+    .int-focus-exit-error {
+      margin: 0;
+      font-size: 13px;
+      color: var(--text-muted);
+    }
+    .int-focus-exit-error {
+      color: var(--danger-text);
+    }
     @keyframes int-fade-in {
       from { opacity: 0; transform: translateY(5px); }
       to { opacity: 1; transform: translateY(0); }
@@ -663,6 +729,7 @@
 <body>
   <div class="int-column">
     <h1 class="int-heading" id="int-heading">Intention</h1>
+    <div class="int-focus" id="int-focus" hidden></div>
     <div class="int-intention" id="int-intention" hidden>
       <p class="int-intention-count" id="int-intention-count"></p>
       <div class="int-dots" id="int-intention-dots" aria-hidden="true"></div>

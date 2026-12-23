@@ -273,19 +273,69 @@ async function init() {
   if (await passThroughIfGranted()) return;
 
   let intention = null;
+  let focusBlocked = false;
+  let focusSession = null;
   try {
     const resp = await sendChatMessage({ action: 'getBlockInfo', domain, isApp });
     intention = resp?.intention || null;
     if (resp?.lastPass?.reason) lastPassReason = resp.lastPass.reason;
     if (resp?.screenConsent) screenConsent = resp.screenConsent;
+    if (resp?.focusBlocked && resp?.focusSession) {
+      focusBlocked = true;
+      focusSession = resp.focusSession;
+    }
   } catch (e) {
     intention = null;
   }
+
+  // Layer 0 Focus Mode: short-circuit locally without starting a coach chat or
+  // spending credit.
+  if (focusBlocked && focusSession) {
+    renderFocusBlockedPage(focusSession);
+    return;
+  }
+
   // No answer at all: the worker is unreachable, and the safe reading is an
   // intention with nothing left in it — which offers the coach, and the coach
   // path already knows how to report an unreachable background.
   renderIntentionUI(intention || { opens: 0, minutesEach: 10, opensUsed: 0 });
   maybeAutoJudgeYouTube();
+}
+
+function renderFocusBlockedPage(focusSession) {
+  const focusEl = document.getElementById('int-focus');
+  const heading = document.getElementById('int-heading');
+  const panel = document.getElementById('int-intention');
+  const composer = document.querySelector('.int-composer');
+  if (heading) heading.textContent = 'Focus running';
+  if (panel) panel.hidden = true;
+  if (composer) composer.style.display = 'none';
+  document.getElementById('int-messages').style.display = 'none';
+  document.getElementById('int-stats-row').style.display = 'none';
+  updateBarHeightVar();
+  if (!focusEl || typeof renderFocusGateView !== 'function') return;
+  renderFocusGateView(focusEl, focusSession, {
+    targetLabel: displayName,
+    closeLabel: isApp ? 'Close app' : (window.intentionApps ? 'Not now' : 'Back to work'),
+    onWalkAway: () => {
+      if (isApp && window.intentionApps && typeof window.intentionApps.goHome === 'function') {
+        window.intentionApps.goHome();
+        return;
+      }
+      postTabMessage({ action: 'closeCurrentTab' });
+      window.close();
+    },
+    onRequestEarlyExit: () => sendTabMessage({ action: 'requestFocusEarlyExit' }, 5000).catch(() => null),
+    onStopEarly: (reason) => sendTabMessage({ action: 'stopFocusSession', reason }, 5000),
+    onFocusEnded: async () => {
+      await intendedUrlReady;
+      if (!isApp && intendedUrl) {
+        window.location.href = intendedUrl;
+      } else {
+        window.location.reload();
+      }
+    }
+  });
 }
 
 async function maybeAutoJudgeYouTube() {

@@ -1315,4 +1315,89 @@ describe('Stage 2 options UI: YouTube UC... channel IDs, verified playlists, exp
     expect(imported.autoJudgeYouTube).toBe(false);
     expect(imported.studyPassCapMinutes).toBe(120);
   });
+
+  it('toggles hideUi immediately when turning on and gates turning off via loosen_hide_ui (P2.1)', async () => {
+    config.blockedDomains = ['youtube.com'];
+    config.domainLimits['youtube.com'] = { maxGrants: 2, hideUi: ['youtube:sidebar'] };
+
+    const field = ctx.buildRowHideUiField('youtube.com', 'YouTube', config.domainLimits['youtube.com'], noop);
+    const chips = findAll(field, 'row-hide-ui-chip');
+    const sidebarChip = chips.find(c => c.getAttribute('data-hide-id') === 'youtube:sidebar');
+    const shortsChip = chips.find(c => c.getAttribute('data-hide-id') === 'youtube:shorts');
+    expect(sidebarChip.className).toContain('selected');
+    expect(shortsChip.className).not.toContain('selected');
+
+    // Turning ON youtube:shorts saves immediately (tightening)
+    await fire(shortsChip, 'click');
+    expect(gates).toEqual([]);
+    expect(saved).toHaveLength(1);
+    expect(saved[0].domainLimits['youtube.com'].hideUi).toEqual(['youtube:sidebar', 'youtube:shorts']);
+
+    // Turning OFF youtube:sidebar opens loosening gate
+    saved.length = 0;
+    await fire(sidebarChip, 'click');
+    expect(saved).toEqual([]);
+    expect(gates).toHaveLength(1);
+    expect(gates[0]).toMatchObject({
+      changeType: 'loosen_hide_ui',
+      domain: 'youtube.com',
+      currentValue: ['youtube:sidebar'],
+      newValue: []
+    });
+
+    // "Hide all" turns on all YouTube hide rules immediately
+    gates.length = 0;
+    const hideAllBtn = find(field, 'row-hide-ui-all');
+    await fire(hideAllBtn, 'click');
+    expect(gates).toEqual([]);
+    expect(saved).toHaveLength(1);
+    expect(saved[0].domainLimits['youtube.com'].hideUi).toContain('youtube:autoplay');
+    expect(saved[0].domainLimits['youtube.com'].hideUi).toContain('youtube:end_screens');
+
+    expect(ctx.describePendingChange({
+      changeType: 'loosen_hide_ui',
+      domain: 'youtube.com',
+      newValue: ['youtube:shorts']
+    }, {})).toContain('Shorts');
+  });
+
+  it('edits multi-window weekday schedules in buildRowScheduleField (tightening immediate, loosening gated) (P1.7)', async () => {
+    const weekdayOnly = { days: [1, 2, 3, 4, 5], startMinutes: 9 * 60, endMinutes: 17 * 60 };
+    config.blockedDomains = ['youtube.com'];
+    config.domainLimits['youtube.com'] = { maxGrants: 2, schedule: weekdayOnly };
+
+    const field = ctx.buildRowScheduleField('youtube.com', 'YouTube', config.domainLimits['youtube.com'], ctx.ROW_KINDS.domain, noop);
+    expect(findAll(field, 'schedule-window-item')).toHaveLength(1);
+
+    // Adding a second window (Weekends 10:00-14:00) on top of weekdays is a tightening -> saves immediately!
+    const addBtn = find(field, 'schedule-add-window');
+    await fire(addBtn, 'click');
+    expect(findAll(field, 'schedule-window-item')).toHaveLength(2);
+
+    const saveBtn = findAll(field, 'secondary').find(b => b.textContent === 'Save schedule');
+    await fire(saveBtn, 'click');
+    expect(gates).toEqual([]);
+    expect(saved).toHaveLength(1);
+    expect(saved[0].domainLimits['youtube.com'].schedule.windows).toHaveLength(2);
+
+    // Removing a window from a 2-window saved schedule is a loosening -> routes through requestLoosening
+    const twoWindows = saved[0].domainLimits['youtube.com'].schedule;
+    saved.length = 0;
+    config.domainLimits['youtube.com'] = { maxGrants: 2, schedule: twoWindows };
+    const field2 = ctx.buildRowScheduleField('youtube.com', 'YouTube', config.domainLimits['youtube.com'], ctx.ROW_KINDS.domain, noop);
+    const removeBtns = findAll(field2, 'schedule-window-remove');
+    expect(removeBtns).toHaveLength(2);
+    await fire(removeBtns[1], 'click');
+    expect(findAll(field2, 'schedule-window-item')).toHaveLength(1);
+
+    const saveBtn2 = findAll(field2, 'secondary').find(b => b.textContent === 'Save schedule');
+    await fire(saveBtn2, 'click');
+    expect(saved).toEqual([]);
+    expect(gates).toHaveLength(1);
+    expect(gates[0]).toMatchObject({
+      changeType: 'loosen_schedule',
+      domain: 'youtube.com',
+      newValue: weekdayOnly
+    });
+  });
 });

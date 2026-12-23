@@ -719,3 +719,227 @@ describe('Stage 2 rules: three categories, study passes, planned events, study p
     expect(injected.category).toBe('waste');
   });
 });
+
+describe('Stage 3 P2.2: Focus Mode, Pomodoro cycles, allowlist/blocklist and focus stats', () => {
+  const R = loadSource('rules.js');
+
+  it('builds timer and Pomodoro sessions with clamped bounds and advances phases deterministically', () => {
+    const start = new Date(2026, 4, 18, 10, 0, 0).getTime();
+    const built = R.buildFocusSessionFromConfig({
+      kind: 'pomodoro',
+      mode: 'blocklist',
+      workMinutes: 25,
+      breakMinutes: 5,
+      rounds: 2,
+      label: 'OS exam prep'
+    }, start);
+    expect(built.ok).toBe(true);
+    const s = built.session;
+    expect(s.phase).toBe('work');
+    expect(s.currentRound).toBe(1);
+    expect(s.endsAt).toBe(start + 25 * 60000);
+    expect(R.isFocusSessionActive(s, start + 10 * 60000)).toBe(true);
+    expect(R.describeFocusSession(s, start + 10 * 60000)).toContain('Round 1 of 2');
+    expect(R.formatFocusCountdown(15 * 60000 + 3000)).toBe('15:03');
+
+    // After 25 min -> transitions to Round 1 break (isFocusSessionActive becomes false during break!)
+    const duringBreak = R.advanceFocusSession(s, start + 26 * 60000);
+    expect(duringBreak.transitioned).toBe(true);
+    expect(duringBreak.completed).toBe(false);
+    expect(duringBreak.session.phase).toBe('break');
+    expect(duringBreak.session.currentRound).toBe(1);
+    expect(duringBreak.session.completedWorkMinutes).toBe(25);
+    expect(R.isFocusSessionActive(s, start + 26 * 60000)).toBe(false);
+
+    // After 30 min -> transitions to Round 2 work (isFocusSessionActive becomes true again!)
+    const round2 = R.advanceFocusSession(s, start + 31 * 60000);
+    expect(round2.transitioned).toBe(true);
+    expect(round2.session.phase).toBe('work');
+    expect(round2.session.currentRound).toBe(2);
+    expect(R.isFocusSessionActive(s, start + 31 * 60000)).toBe(true);
+
+    // After 55 min -> completes all 2 rounds and emits completed historyEntry
+    const done = R.advanceFocusSession(s, start + 56 * 60000);
+    expect(done.transitioned).toBe(true);
+    expect(done.completed).toBe(true);
+    expect(done.session).toBeNull();
+    expect(done.historyEntry).toMatchObject({
+      label: 'OS exam prep',
+      kind: 'pomodoro',
+      plannedMinutes: 50,
+      completedMinutes: 50,
+      roundsCompleted: 2,
+      roundsPlanned: 2,
+      outcome: 'completed'
+    });
+  });
+
+  it('enforces blocklist vs allowlist focus modes and never blocks localhost', () => {
+    const start = new Date(2026, 4, 18, 14, 0, 0).getTime();
+    const blockFocus = R.buildFocusSessionFromConfig({
+      kind: 'timer',
+      mode: 'blocklist',
+      durationMinutes: 45,
+      allowedDomains: ['docs.python.org']
+    }, start).session;
+    expect(R.focusBlocksHost(blockFocus, 'www.youtube.com', ['youtube.com'], start + 1000)).toBe(true);
+    expect(R.focusBlocksHost(blockFocus, 'en.wikipedia.org', ['youtube.com'], start + 1000)).toBe(false);
+    expect(R.focusBlocksHost(blockFocus, 'localhost', ['youtube.com'], start + 1000)).toBe(false);
+    expect(R.focusBlocksApp(blockFocus, 'com.google.android.youtube', ['com.google.android.youtube'], start + 1000)).toBe(true);
+
+    const allowFocus = R.buildFocusSessionFromConfig({
+      kind: 'timer',
+      mode: 'allowlist',
+      durationMinutes: 60,
+      allowedDomains: ['https://docs.python.org/3/', 'scholar.google.com']
+    }, start).session;
+    expect(allowFocus.allowedDomains).toEqual(['docs.python.org', 'scholar.google.com']);
+    expect(R.focusBlocksHost(allowFocus, 'docs.python.org', [], start + 1000)).toBe(false);
+    expect(R.focusBlocksHost(allowFocus, 'sub.docs.python.org', [], start + 1000)).toBe(false);
+    expect(R.focusBlocksHost(allowFocus, 'news.ycombinator.com', [], start + 1000)).toBe(true);
+    expect(R.focusBlocksHost(allowFocus, 'localhost', [], start + 1000)).toBe(false);
+    expect(R.focusBlocksHost(allowFocus, '127.0.0.1', [], start + 1000)).toBe(false);
+  });
+
+  it('summarizes focus stats for today and this week and sanitizes focus presets', () => {
+    const now = new Date(2026, 4, 18, 16, 0, 0).getTime();
+    const yesterday = now - 24 * 60 * 60 * 1000;
+    const old = now - 10 * 24 * 60 * 60 * 1000;
+    const stats = R.summarizeFocusStats([
+      { id: '1', label: 'Sprint', kind: 'timer', mode: 'blocklist', startedAt: now - 3600000, endedAt: now - 1200000, plannedMinutes: 45, completedMinutes: 45, outcome: 'completed' },
+      { id: '2', label: 'Pomo', kind: 'pomodoro', mode: 'blocklist', startedAt: now - 900000, endedAt: now - 300000, plannedMinutes: 50, completedMinutes: 10, outcome: 'ended_early', earlyExitReason: 'Phone call' },
+      { id: '3', label: 'Yesterday', kind: 'timer', mode: 'blocklist', startedAt: yesterday - 1800000, endedAt: yesterday, plannedMinutes: 30, completedMinutes: 30, outcome: 'completed' },
+      { id: '4', label: 'Old', kind: 'timer', mode: 'blocklist', startedAt: old - 3600000, endedAt: old, plannedMinutes: 60, completedMinutes: 60, outcome: 'completed' }
+    ], now);
+    expect(stats.todayMinutes).toBe(55);
+    expect(stats.todaySessions).toBe(2);
+    expect(stats.weekMinutes).toBe(85);
+    expect(stats.totalCompletedSessions).toBe(3);
+    expect(stats.totalEarlyExits).toBe(1);
+
+    const defaults = R.sanitizeFocusPresets(null);
+    expect(defaults.length).toBeGreaterThanOrEqual(3);
+    const custom = R.sanitizeFocusPresets([{ id: 'c1', name: 'Exam', kind: 'pomodoro', workMinutes: 40, breakMinutes: 10, rounds: 3 }]);
+    expect(custom).toHaveLength(1);
+    expect(custom[0]).toMatchObject({ id: 'c1', workMinutes: 40, breakMinutes: 10, rounds: 3 });
+  });
+});
+
+describe('Stage 3 P1.7: multi-window and per-weekday schedules', () => {
+  const R = loadSource('rules.js');
+
+  const splitWeek = {
+    windows: [
+      { days: [1, 2, 3, 4, 5], startMinutes: 9 * 60, endMinutes: 12 * 60 + 30 },
+      { days: [1, 2, 3, 4, 5], startMinutes: 14 * 60, endMinutes: 18 * 60 },
+      { days: [0, 6], startMinutes: 10 * 60, endMinutes: 14 * 60 }
+    ]
+  };
+
+  it('sanitizes multi-window schedules, preserves legacy shape for 1 window, and collapses 7x24 union to null', () => {
+    const clean = R.sanitizeSchedule(splitWeek);
+    expect(clean.windows).toHaveLength(3);
+
+    // Single window inside { windows: [...] } collapses back to legacy shape
+    expect(R.sanitizeSchedule({ windows: [{ days: [1, 2, 3, 4, 5], startMinutes: 540, endMinutes: 1020 }] }))
+      .toEqual({ days: [1, 2, 3, 4, 5], startMinutes: 540, endMinutes: 1020 });
+
+    // Multi-window union covering all 7 days x 24h collapses to null (Always on)
+    expect(R.sanitizeSchedule({
+      windows: [
+        { days: [1, 2, 3, 4, 5], startMinutes: 0, endMinutes: 1440 },
+        { days: [0, 6], startMinutes: 0, endMinutes: 1440 }
+      ]
+    })).toBeNull();
+  });
+
+  it('evaluates different hours on weekdays vs weekends, split windows, and nextScheduleActivationAt', () => {
+    const entry = { schedule: splitWeek };
+    const mon1000 = new Date(2026, 4, 18, 10, 0).getTime(); // Mon 10:00 (morning block)
+    const mon1300 = new Date(2026, 4, 18, 13, 0).getTime(); // Mon 13:00 (lunch gap)
+    const mon1400 = new Date(2026, 4, 18, 14, 0).getTime(); // Mon 14:00 (afternoon block starts)
+    const sat1100 = new Date(2026, 4, 16, 11, 0).getTime(); // Sat 11:00 (weekend block)
+    const sat1500 = new Date(2026, 4, 16, 15, 0).getTime(); // Sat 15:00 (weekend open)
+    const sun1000 = new Date(2026, 4, 17, 10, 0).getTime(); // Sun 10:00 (next active after Sat 15:00)
+
+    expect(R.isScheduleActive(entry, mon1000)).toBe(true);
+    expect(R.isScheduleActive(entry, mon1300)).toBe(false);
+    expect(R.isScheduleActive(entry, mon1400)).toBe(true);
+    expect(R.isScheduleActive(entry, sat1100)).toBe(true);
+    expect(R.isScheduleActive(entry, sat1500)).toBe(false);
+
+    expect(R.nextScheduleActivationAt(entry, mon1000)).toBeNull();
+    expect(R.nextScheduleActivationAt(entry, mon1300)).toBe(mon1400);
+    expect(R.nextScheduleActivationAt(entry, sat1500)).toBe(sun1000);
+  });
+
+  it('compares loosening by exact minute-of-week coverage and describes grouped windows cleanly', () => {
+    const weekdaysOnly = { days: [1, 2, 3, 4, 5], startMinutes: 9 * 60, endMinutes: 17 * 60 };
+    const weekdaysPlusWeekend = {
+      windows: [
+        { days: [1, 2, 3, 4, 5], startMinutes: 9 * 60, endMinutes: 17 * 60 },
+        { days: [0, 6], startMinutes: 10 * 60, endMinutes: 14 * 60 }
+      ]
+    };
+    const weekdaysSplitLunch = {
+      windows: [
+        { days: [1, 2, 3, 4, 5], startMinutes: 9 * 60, endMinutes: 12 * 60 + 30 },
+        { days: [1, 2, 3, 4, 5], startMinutes: 14 * 60, endMinutes: 17 * 60 }
+      ]
+    };
+
+    // Adding a weekend window on top of weekdays is a tightening
+    expect(R.isScheduleLoosening(weekdaysOnly, weekdaysPlusWeekend)).toBe(false);
+    // Dropping the weekend window is a loosening
+    expect(R.isScheduleLoosening(weekdaysPlusWeekend, weekdaysOnly)).toBe(true);
+    // Carving out a lunch break from 09:00-17:00 is a loosening
+    expect(R.isScheduleLoosening(weekdaysOnly, weekdaysSplitLunch)).toBe(true);
+    // Filling in the lunch break back to 09:00-17:00 is a tightening
+    expect(R.isScheduleLoosening(weekdaysSplitLunch, weekdaysOnly)).toBe(false);
+
+    expect(R.describeSchedule(splitWeek))
+      .toBe('Weekdays, 09:00\u201312:30 & 14:00\u201318:00; Weekends, 10:00\u201314:00');
+
+    // Overnight window + edge cases
+    const overnight = R.sanitizeSchedule({ days: [1, 2, 3, 4, 5], startMinutes: 22 * 60, endMinutes: 6 * 60 });
+    expect(overnight).toEqual({ days: [1, 2, 3, 4, 5], startMinutes: 22 * 60, endMinutes: 6 * 60 });
+    expect(R.isScheduleActive({ schedule: overnight }, new Date(2026, 4, 18, 23, 0).getTime())).toBe(true);
+    expect(R.isScheduleActive({ schedule: overnight }, new Date(2026, 4, 19, 2, 0).getTime())).toBe(true);
+    expect(R.isScheduleActive({ schedule: overnight }, new Date(2026, 4, 19, 12, 0).getTime())).toBe(false);
+    expect(R.sanitizeSchedule({ windows: [{ days: [], startMinutes: 0, endMinutes: 60 }] })).toBeNull();
+    expect(R.sanitizeSchedule({ windows: [{ days: [1], startMinutes: 600, endMinutes: 600 }] })).toBeNull();
+    expect(R.describeSchedule(null)).toBe('Always on');
+  });
+
+  it('handles focus helper edge cases (apps, countdown formatting, descriptions, history sanitization)', () => {
+    const start = new Date(2026, 4, 18, 9, 0, 0).getTime();
+    const timer = R.buildFocusSessionFromConfig({ kind: 'timer', mode: 'blocklist', durationMinutes: 75, label: 'Deep' }, start).session;
+    expect(R.formatFocusCountdown(75 * 60 * 1000)).toBe('1:15:00');
+    expect(R.formatFocusCountdown(0)).toBe('00:00');
+    expect(R.describeFocusSession(timer, start)).toContain('Deep');
+    expect(R.describeFocusSession(null, start)).toBe('No focus session running');
+
+    // Single timer finishes cleanly in advanceFocusSession
+    const finished = R.advanceFocusSession(timer, start + 76 * 60000);
+    expect(finished.session).toBeNull();
+    expect(finished.historyEntry.outcome).toBe('completed');
+    expect(finished.historyEntry.completedMinutes).toBe(75);
+
+    // focusBlocksApp respects inactive/break/empty app and allowlist mode
+    expect(R.focusBlocksApp(null, 'com.instagram.android', ['com.instagram.android'], start)).toBe(false);
+    expect(R.focusBlocksApp(timer, '', ['com.instagram.android'], start)).toBe(false);
+    const allowApp = R.buildFocusSessionFromConfig({ kind: 'timer', mode: 'allowlist', durationMinutes: 30, allowedDomains: ['com.slack'] }, start).session;
+    expect(R.focusBlocksApp(allowApp, 'com.slack', ['com.slack', 'com.instagram.android'], start + 1000)).toBe(false);
+    expect(R.focusBlocksApp(allowApp, 'com.instagram.android', ['com.instagram.android'], start + 1000)).toBe(true);
+    expect(R.focusBlocksApp(allowApp, 'com.twitter.android', ['com.instagram.android'], start + 1000)).toBe(false);
+
+    // sanitizeFocusHistory filters invalid items and clamps reason length
+    expect(R.sanitizeFocusHistory('not-array')).toEqual([]);
+    const clean = R.sanitizeFocusHistory([
+      null,
+      { id: 'h1', label: 'Work', kind: 'timer', mode: 'blocklist', startedAt: start, endedAt: start + 600000, plannedMinutes: 25, completedMinutes: 10, outcome: 'ended_early', earlyExitReason: 'x'.repeat(250) }
+    ]);
+    expect(clean).toHaveLength(1);
+    expect(clean[0].earlyExitReason.length).toBe(200);
+  });
+});

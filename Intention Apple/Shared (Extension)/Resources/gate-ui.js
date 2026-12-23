@@ -1141,3 +1141,198 @@ function renderVideoJudgeCard(container, verdict, { onStartStudyPass, onAskCoach
   container.appendChild(box);
   container.hidden = false;
 }
+
+// ===========================================================================
+// FOCUS MODE GATE VIEW (P2.2) — shared by content.js and coaching.js
+// ===========================================================================
+//
+// Local Layer-0 screen shown during an active Focus or Pomodoro work block.
+// Zero coach calls, zero credit cost. Ending early is always reachable via
+// honest friction (10 s pause + short reason, logged as an incomplete session)
+// so Focus Mode respects docs/LEAVING.md and never traps the user.
+function renderFocusGateView(container, focusSession, {
+  targetLabel = '',
+  closeLabel = 'Back to work',
+  onWalkAway,
+  onRequestEarlyExit,
+  onStopEarly,
+  onFocusEnded
+} = {}) {
+  if (!container) return () => {};
+  container.textContent = '';
+
+  const card = document.createElement('div');
+  card.className = 'int-focus-card';
+
+  const eyebrow = document.createElement('p');
+  eyebrow.className = 'int-focus-eyebrow';
+  eyebrow.textContent = focusSession && focusSession.kind === 'pomodoro'
+    ? `Pomodoro \u00b7 Round ${focusSession.currentRound} of ${focusSession.rounds}`
+    : 'Focus mode';
+  card.appendChild(eyebrow);
+
+  const timerEl = document.createElement('p');
+  timerEl.className = 'int-focus-timer';
+  card.appendChild(timerEl);
+
+  const meta = document.createElement('p');
+  meta.className = 'int-focus-meta';
+  const sessionName = (focusSession && focusSession.label) || 'Focus session';
+  const scopeText = focusSession && focusSession.mode === 'allowlist'
+    ? 'Only your allowed sites stay open right now.'
+    : (targetLabel ? `${targetLabel} stays closed until this focus block finishes.` : 'Distracting sites stay closed until this focus block finishes.');
+  meta.textContent = `${sessionName}. ${scopeText} No coaching credit is used during focus.`;
+  card.appendChild(meta);
+
+  const actions = document.createElement('div');
+  actions.className = 'int-focus-actions';
+
+  const walkBtn = document.createElement('button');
+  walkBtn.type = 'button';
+  walkBtn.className = 'int-solid-btn';
+  walkBtn.textContent = closeLabel;
+  walkBtn.addEventListener('click', () => {
+    teardown();
+    if (typeof onWalkAway === 'function') onWalkAway();
+  });
+  actions.appendChild(walkBtn);
+
+  const exitToggle = document.createElement('button');
+  exitToggle.type = 'button';
+  exitToggle.className = 'int-outline-btn';
+  exitToggle.textContent = 'End focus early';
+  actions.appendChild(exitToggle);
+
+  card.appendChild(actions);
+
+  // Honest early-exit panel: 10-second calm pause + short reason.
+  const exitPanel = document.createElement('div');
+  exitPanel.className = 'int-focus-exit';
+  exitPanel.hidden = true;
+
+  const exitNote = document.createElement('p');
+  exitNote.className = 'int-focus-exit-note';
+  exitNote.textContent = 'Take a short breath and note why you are ending this focus block early. It will be logged as incomplete.';
+  exitPanel.appendChild(exitNote);
+
+  const reasonInput = document.createElement('input');
+  reasonInput.type = 'text';
+  reasonInput.className = 'int-focus-exit-input';
+  reasonInput.placeholder = 'Short reason (e.g. urgent call, finished task)';
+  reasonInput.setAttribute('aria-label', 'Reason for ending focus early');
+  exitPanel.appendChild(reasonInput);
+
+  const errorEl = document.createElement('p');
+  errorEl.className = 'int-focus-exit-error';
+  errorEl.hidden = true;
+  exitPanel.appendChild(errorEl);
+
+  const confirmBtn = document.createElement('button');
+  confirmBtn.type = 'button';
+  confirmBtn.className = 'int-outline-btn';
+  confirmBtn.disabled = true;
+  const waitSecDefault = typeof FOCUS_EARLY_EXIT_WAIT_SECONDS === 'number' ? FOCUS_EARLY_EXIT_WAIT_SECONDS : 10;
+  confirmBtn.textContent = `Wait ${waitSecDefault}s\u2026`;
+  exitPanel.appendChild(confirmBtn);
+
+  card.appendChild(exitPanel);
+  container.appendChild(card);
+  container.hidden = false;
+
+  let exitReadyAt = 0;
+  let submitting = false;
+  let finished = false;
+
+  function updateEarlyExitButton() {
+    if (submitting) {
+      confirmBtn.disabled = true;
+      confirmBtn.textContent = 'Ending focus\u2026';
+      return;
+    }
+    const remSec = exitReadyAt ? Math.max(0, Math.ceil((exitReadyAt - Date.now()) / 1000)) : waitSecDefault;
+    if (remSec > 0) {
+      confirmBtn.disabled = true;
+      confirmBtn.textContent = `Wait ${remSec}s\u2026`;
+      return;
+    }
+    const hasReason = reasonInput.value.trim().length >= 3;
+    confirmBtn.disabled = !hasReason;
+    confirmBtn.textContent = 'End focus session';
+  }
+
+  reasonInput.addEventListener('input', () => {
+    errorEl.hidden = true;
+    updateEarlyExitButton();
+  });
+
+  exitToggle.addEventListener('click', async () => {
+    if (!exitPanel.hidden) return;
+    exitPanel.hidden = false;
+    exitReadyAt = Date.now() + waitSecDefault * 1000;
+    updateEarlyExitButton();
+    if (typeof onRequestEarlyExit === 'function') {
+      try {
+        const res = await onRequestEarlyExit();
+        if (res && Number.isFinite(Number(res.readyAt))) {
+          exitReadyAt = Number(res.readyAt);
+          updateEarlyExitButton();
+        }
+      } catch (e) {}
+    }
+    try { reasonInput.focus(); } catch (e) {}
+  });
+
+  confirmBtn.addEventListener('click', async () => {
+    if (submitting) return;
+    const reason = reasonInput.value.trim();
+    if (reason.length < 3) {
+      errorEl.textContent = 'Write a short reason first.';
+      errorEl.hidden = false;
+      return;
+    }
+    submitting = true;
+    errorEl.hidden = true;
+    updateEarlyExitButton();
+    try {
+      const res = typeof onStopEarly === 'function' ? await onStopEarly(reason) : { ok: true };
+      if (!res || res.error) {
+        submitting = false;
+        errorEl.textContent = (res && res.error) || 'Could not end focus right now.';
+        errorEl.hidden = false;
+        updateEarlyExitButton();
+        return;
+      }
+      teardown();
+      if (typeof onFocusEnded === 'function') onFocusEnded();
+    } catch (e) {
+      submitting = false;
+      errorEl.textContent = 'Could not reach Intention to end focus.';
+      errorEl.hidden = false;
+      updateEarlyExitButton();
+    }
+  });
+
+  function tick() {
+    if (finished) return;
+    const remaining = Math.max(0, Number(focusSession && focusSession.endsAt) - Date.now());
+    const text = typeof formatFocusCountdown === 'function'
+      ? formatFocusCountdown(remaining)
+      : `${Math.ceil(remaining / 60000)}m`;
+    timerEl.textContent = `${text} left`;
+    if (!exitPanel.hidden) updateEarlyExitButton();
+    if (remaining <= 0) {
+      teardown();
+      if (typeof onFocusEnded === 'function') onFocusEnded();
+    }
+  }
+
+  tick();
+  const intervalId = setInterval(tick, 1000);
+
+  function teardown() {
+    if (finished) return;
+    finished = true;
+    clearInterval(intervalId);
+  }
+  return teardown;
+}

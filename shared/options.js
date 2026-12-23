@@ -896,6 +896,8 @@ function renderCoachPersonalityCard(currentPersonality) {
   renderReasonFreeMinutes(state);
   renderPlannedEventsCard(state);
   wirePlannedEventsCard();
+  renderFocusCard(state);
+  wireFocusCard();
   renderStudyProfileCard(state);
   wireStudyProfileCard();
   renderAutoJudgeCard(state);
@@ -1017,7 +1019,7 @@ const IMPORTABLE_LIST_KEYS = [
   'blockedDomains', 'domainLimits', 'blockedApps', 'appLimits', 'appLabels',
   'serviceReasons', 'userContext', 'contextProjects', 'contextReasons',
   'studyProfile', 'plannedEvents', 'autoJudgeYouTube', 'studyPassCapMinutes',
-  'coachInstructions', 'coachPersonality', 'leaveDelayMinutes'
+  'focusPresets', 'coachInstructions', 'coachPersonality', 'leaveDelayMinutes'
 ];
 
 function buildExportPayload(state) {
@@ -1037,6 +1039,7 @@ function buildExportPayload(state) {
     plannedEvents: sanitizePlannedEvents(state.plannedEvents),
     autoJudgeYouTube: state.autoJudgeYouTube !== false,
     studyPassCapMinutes: normalizeStudyPassCap(state.studyPassCapMinutes),
+    focusPresets: sanitizeFocusPresets(state.focusPresets),
     coachInstructions: state.coachInstructions || '',
     coachPersonality: normalizeCoachPersonality(state.coachPersonality),
     leaveDelayMinutes: normalizeLeaveDelay(state.leaveDelayMinutes)
@@ -1530,6 +1533,7 @@ function describePendingChange(p, labels) {
       const value = p.newValue || {};
       return `Reddit: ${describeRedditAllowForHuman(value)}`;
     }
+    case 'loosen_hide_ui': return `${name}: ${describeHideUiForHuman(p.newValue, name, p.domain)}`;
     case 'disable_all': return 'Clear all blocking rules';
     case 'decrease_leave_delay': return `Cool-off: ${formatLeaveDelay(p.newValue) || 'none'}`;
     case 'increase_reason_free_minutes': return `Visits up to ${normalizeReasonFreeMinutes(p.newValue)} min open without a reason`;
@@ -1576,6 +1580,7 @@ function wireTodayRefresh() {
     refreshToday(state);
     renderPendingChanges(state);
     renderPlannedEventsCard(state);
+    renderFocusCard(state);
     renderStudyProfileCard(state);
     renderAutoJudgeCard(state);
     refreshUsageLog(state);
@@ -2569,6 +2574,299 @@ function wirePlannedEventsCard() {
       setStatus('planned-event-status', 'Planned event scheduled.', 'success');
     } finally {
       if (btn) btn.disabled = false;
+    }
+  });
+}
+
+// ---- Focus Mode + Pomodoro + Focus Stats (P2.2) -------------------------
+
+let focusTickInterval = null;
+let focusEarlyExitReadyAt = 0;
+let focusDraftKind = 'timer';
+let focusDraftMode = 'blocklist';
+let focusCurrentSession = null;
+
+function stopFocusTick() {
+  if (focusTickInterval != null) {
+    clearInterval(focusTickInterval);
+    focusTickInterval = null;
+  }
+}
+
+function updateFocusDraftVisibility() {
+  const timerBtn = document.getElementById('focus-kind-timer');
+  const pomoBtn = document.getElementById('focus-kind-pomodoro');
+  const blockBtn = document.getElementById('focus-mode-blocklist');
+  const allowBtn = document.getElementById('focus-mode-allowlist');
+  const timerFields = document.getElementById('focus-timer-fields');
+  const pomoFields = document.getElementById('focus-pomodoro-fields');
+  const allowWrap = document.getElementById('focus-allowlist-wrap');
+  if (timerBtn) {
+    timerBtn.classList.toggle('selected', focusDraftKind === 'timer');
+    timerBtn.setAttribute('aria-pressed', String(focusDraftKind === 'timer'));
+  }
+  if (pomoBtn) {
+    pomoBtn.classList.toggle('selected', focusDraftKind === 'pomodoro');
+    pomoBtn.setAttribute('aria-pressed', String(focusDraftKind === 'pomodoro'));
+  }
+  if (blockBtn) {
+    blockBtn.classList.toggle('selected', focusDraftMode === 'blocklist');
+    blockBtn.setAttribute('aria-pressed', String(focusDraftMode === 'blocklist'));
+  }
+  if (allowBtn) {
+    allowBtn.classList.toggle('selected', focusDraftMode === 'allowlist');
+    allowBtn.setAttribute('aria-pressed', String(focusDraftMode === 'allowlist'));
+  }
+  if (timerFields) timerFields.hidden = focusDraftKind !== 'timer';
+  if (pomoFields) pomoFields.hidden = focusDraftKind !== 'pomodoro';
+  if (allowWrap) allowWrap.hidden = focusDraftMode !== 'allowlist';
+}
+
+function updateFocusEarlyExitButton() {
+  const confirmBtn = document.getElementById('focus-early-exit-confirm');
+  const reasonInput = document.getElementById('focus-early-exit-reason');
+  if (!confirmBtn) return;
+  const session = focusCurrentSession;
+  if (!session) return;
+  if (session.phase === 'break') {
+    confirmBtn.disabled = false;
+    confirmBtn.textContent = 'Stop Pomodoro';
+    return;
+  }
+  const remSec = focusEarlyExitReadyAt ? Math.max(0, Math.ceil((focusEarlyExitReadyAt - Date.now()) / 1000)) : FOCUS_EARLY_EXIT_WAIT_SECONDS;
+  if (remSec > 0) {
+    confirmBtn.disabled = true;
+    confirmBtn.textContent = `Wait ${remSec}s\u2026`;
+    return;
+  }
+  const reason = (reasonInput && reasonInput.value.trim()) || '';
+  confirmBtn.disabled = reason.length < 3;
+  confirmBtn.textContent = 'End focus session';
+}
+
+function renderFocusCard(state) {
+  const idleView = document.getElementById('focus-idle-view');
+  const runningView = document.getElementById('focus-running-view');
+  const badge = document.getElementById('focus-card-badge');
+  const presetsWrap = document.getElementById('focus-presets');
+  const statsWrap = document.getElementById('focus-stats-wrap');
+  const statsSummary = document.getElementById('focus-stats-summary');
+  const historyList = document.getElementById('focus-history-list');
+  if (!idleView || !runningView) return;
+
+  const now = Date.now();
+  const session = typeof getFocusState === 'function' ? getFocusState(state && state.focusSession, now) : (state && state.focusSession);
+  focusCurrentSession = session || null;
+
+  if (presetsWrap) {
+    const presets = sanitizeFocusPresets(state && state.focusPresets);
+    presetsWrap.textContent = '';
+    for (const preset of presets) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'chip focus-preset-chip';
+      btn.textContent = preset.name;
+      btn.addEventListener('click', () => {
+        focusDraftKind = preset.kind === 'pomodoro' ? 'pomodoro' : 'timer';
+        focusDraftMode = preset.mode === 'allowlist' ? 'allowlist' : 'blocklist';
+        const durIn = document.getElementById('focus-duration-input');
+        const workIn = document.getElementById('focus-work-input');
+        const breakIn = document.getElementById('focus-break-input');
+        const roundsIn = document.getElementById('focus-rounds-input');
+        const allowIn = document.getElementById('focus-allowlist-input');
+        const labelIn = document.getElementById('focus-label-input');
+        if (durIn && preset.durationMinutes) durIn.value = String(preset.durationMinutes);
+        if (workIn && preset.workMinutes) workIn.value = String(preset.workMinutes);
+        if (breakIn && preset.breakMinutes) breakIn.value = String(preset.breakMinutes);
+        if (roundsIn && preset.rounds) roundsIn.value = String(preset.rounds);
+        if (allowIn && Array.isArray(preset.allowedDomains)) allowIn.value = preset.allowedDomains.join(', ');
+        if (labelIn) labelIn.value = preset.name;
+        updateFocusDraftVisibility();
+      });
+      presetsWrap.appendChild(btn);
+    }
+  }
+
+  const stats = (state && state.focusStats) || summarizeFocusStats([], now);
+  if (statsWrap && statsSummary && historyList) {
+    const hasStats = stats.weekMinutes > 0 || stats.totalCompletedSessions > 0 || stats.totalEarlyExits > 0 || (stats.recent && stats.recent.length > 0);
+    statsWrap.hidden = !hasStats;
+    if (hasStats) {
+      statsSummary.textContent = `Today: ${stats.todayMinutes} min (${stats.todaySessions} ${stats.todaySessions === 1 ? 'session' : 'sessions'}) \u00b7 This week: ${stats.weekMinutes} min \u00b7 ${stats.totalCompletedSessions} completed`;
+      historyList.textContent = '';
+      for (const item of (stats.recent || []).slice(0, 4)) {
+        const li = document.createElement('li');
+        li.className = 'focus-history-item';
+        const tag = item.outcome === 'completed' ? 'Completed' : 'Ended early';
+        const roundsStr = item.kind === 'pomodoro' ? ` (${item.roundsCompleted}/${item.roundsPlanned} rounds)` : '';
+        li.textContent = `${item.label} \u00b7 ${item.completedMinutes} min${roundsStr} \u00b7 ${tag}`;
+        historyList.appendChild(li);
+      }
+    }
+  }
+
+  stopFocusTick();
+  if (!session) {
+    idleView.hidden = false;
+    runningView.hidden = true;
+    focusEarlyExitReadyAt = 0;
+    const exitPanel = document.getElementById('focus-early-exit-panel');
+    if (exitPanel) exitPanel.hidden = true;
+    if (badge) badge.textContent = 'Zero coaching credit';
+    updateFocusDraftVisibility();
+    return;
+  }
+
+  idleView.hidden = true;
+  runningView.hidden = false;
+  const phaseLine = document.getElementById('focus-phase-line');
+  const countdownEl = document.getElementById('focus-countdown');
+  const runningMeta = document.getElementById('focus-running-meta');
+  const skipBreakBtn = document.getElementById('focus-skip-break-btn');
+  const endEarlyToggle = document.getElementById('focus-end-early-toggle');
+  const isBreak = session.phase === 'break';
+
+  if (badge) badge.textContent = isBreak ? 'Pomodoro break' : 'Active';
+  if (phaseLine) {
+    phaseLine.textContent = session.kind === 'pomodoro'
+      ? `${isBreak ? 'Break' : 'Focusing'} \u00b7 Round ${session.currentRound} of ${session.rounds}`
+      : 'Focusing';
+  }
+  if (runningMeta) {
+    const modeDesc = session.mode === 'allowlist'
+      ? (session.allowedDomains.length ? `Allowlist only (${session.allowedDomains.join(', ')})` : 'Allowlist only (all sites blocked)')
+      : 'Blocking your list';
+    runningMeta.textContent = isBreak
+      ? `${session.label} \u00b7 Short break before round ${Math.min(session.rounds, session.currentRound + 1)}.`
+      : `${session.label} \u00b7 ${modeDesc}. Zero coaching credit used.`;
+  }
+  if (skipBreakBtn) skipBreakBtn.hidden = !isBreak;
+  if (endEarlyToggle) endEarlyToggle.textContent = isBreak ? 'Stop Pomodoro' : 'End focus early';
+
+  const paintCountdown = () => {
+    const rem = Math.max(0, Number(session.endsAt) - Date.now());
+    if (countdownEl) countdownEl.textContent = formatFocusCountdown(rem);
+    const exitPanel = document.getElementById('focus-early-exit-panel');
+    if (exitPanel && !exitPanel.hidden) updateFocusEarlyExitButton();
+    if (rem <= 0) {
+      stopFocusTick();
+      sendBg({ action: 'getFocusState' }).then((fresh) => {
+        if (fresh) renderFocusCard(fresh);
+      }).catch(() => {});
+    }
+  };
+  paintCountdown();
+  focusTickInterval = setInterval(paintCountdown, 1000);
+}
+
+function wireFocusCard() {
+  bindOnce('focus-kind-timer', 'click', () => {
+    focusDraftKind = 'timer';
+    updateFocusDraftVisibility();
+  });
+  bindOnce('focus-kind-pomodoro', 'click', () => {
+    focusDraftKind = 'pomodoro';
+    updateFocusDraftVisibility();
+  });
+  bindOnce('focus-mode-blocklist', 'click', () => {
+    focusDraftMode = 'blocklist';
+    updateFocusDraftVisibility();
+  });
+  bindOnce('focus-mode-allowlist', 'click', () => {
+    focusDraftMode = 'allowlist';
+    updateFocusDraftVisibility();
+  });
+
+  bindOnce('focus-start-btn', 'click', async () => {
+    const btn = document.getElementById('focus-start-btn');
+    const durIn = document.getElementById('focus-duration-input');
+    const workIn = document.getElementById('focus-work-input');
+    const breakIn = document.getElementById('focus-break-input');
+    const roundsIn = document.getElementById('focus-rounds-input');
+    const allowIn = document.getElementById('focus-allowlist-input');
+    const labelIn = document.getElementById('focus-label-input');
+    if (btn) btn.disabled = true;
+    try {
+      const res = await sendBg({
+        action: 'startFocusSession',
+        config: {
+          kind: focusDraftKind,
+          mode: focusDraftMode,
+          durationMinutes: Number(durIn && durIn.value) || 45,
+          workMinutes: Number(workIn && workIn.value) || 25,
+          breakMinutes: Number(breakIn && breakIn.value) || 5,
+          rounds: Number(roundsIn && roundsIn.value) || 4,
+          allowedDomains: allowIn ? allowIn.value : '',
+          label: labelIn ? labelIn.value.trim() : ''
+        }
+      });
+      if (!res || res.error) {
+        setStatus('focus-status', (res && res.error) || 'Could not start focus mode.', 'error');
+        return;
+      }
+      renderFocusCard(res);
+      setStatus('focus-status', 'Focus mode started.', 'success');
+    } finally {
+      if (btn) btn.disabled = false;
+    }
+  });
+
+  bindOnce('focus-skip-break-btn', 'click', async () => {
+    const res = await sendBg({ action: 'skipFocusBreak' });
+    if (res && res.ok) {
+      renderFocusCard(res);
+      setStatus('focus-status', 'Next focus round started.', 'success');
+    }
+  });
+
+  bindOnce('focus-end-early-toggle', 'click', async () => {
+    if (focusCurrentSession && focusCurrentSession.phase === 'break') {
+      const res = await sendBg({ action: 'stopFocusSession', reason: 'Ended during break' });
+      if (res && res.ok) {
+        renderFocusCard(res);
+        setStatus('focus-status', 'Pomodoro stopped.', 'success');
+      }
+      return;
+    }
+    const panel = document.getElementById('focus-early-exit-panel');
+    const reasonInput = document.getElementById('focus-early-exit-reason');
+    if (!panel) return;
+    panel.hidden = false;
+    focusEarlyExitReadyAt = Date.now() + FOCUS_EARLY_EXIT_WAIT_SECONDS * 1000;
+    updateFocusEarlyExitButton();
+    try {
+      const res = await sendBg({ action: 'requestFocusEarlyExit' });
+      if (res && Number.isFinite(Number(res.readyAt))) {
+        focusEarlyExitReadyAt = Number(res.readyAt);
+        updateFocusEarlyExitButton();
+      }
+    } catch (e) {}
+    if (reasonInput) reasonInput.focus();
+  });
+
+  bindOnce('focus-early-exit-reason', 'input', () => {
+    updateFocusEarlyExitButton();
+  });
+
+  bindOnce('focus-early-exit-confirm', 'click', async () => {
+    const reasonInput = document.getElementById('focus-early-exit-reason');
+    const confirmBtn = document.getElementById('focus-early-exit-confirm');
+    const reason = (reasonInput && reasonInput.value.trim()) || '';
+    if (confirmBtn) confirmBtn.disabled = true;
+    try {
+      const res = await sendBg({ action: 'stopFocusSession', reason });
+      if (!res || res.error) {
+        setStatus('focus-status', (res && res.error) || 'Could not end focus early.', 'error');
+        updateFocusEarlyExitButton();
+        return;
+      }
+      if (reasonInput) reasonInput.value = '';
+      const panel = document.getElementById('focus-early-exit-panel');
+      if (panel) panel.hidden = true;
+      renderFocusCard(res);
+      setStatus('focus-status', 'Focus session ended early and logged.', 'success');
+    } catch (e) {
+      updateFocusEarlyExitButton();
     }
   });
 }
