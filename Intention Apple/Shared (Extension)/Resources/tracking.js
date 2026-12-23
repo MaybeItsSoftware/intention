@@ -104,6 +104,7 @@ const CONFIG_KEYS = [
   'plannedEvents',
   'autoJudgeYouTube',
   'studyPassCapMinutes',
+  'studyPlayerEnabled',
   'fastModel',
   // Focus mode & Pomodoro (Stage 3).
   'focusSession',

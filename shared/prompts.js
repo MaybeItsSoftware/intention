@@ -1609,6 +1609,8 @@ Judge the playlist. A real lecture series or study playlist is a bounded resourc
 Judge whether the additions are genuine coursework, work, or real learning goals \u2014 not broad leisure categories ("gaming", "entertainment", "everything") disguised as study.`;
   } else if (changeType === 'enable_auto_judge_youtube') {
     changeDesc = `TURN ON automatic YouTube video judging, so Intention checks YouTube videos automatically and can offer pinned study passes without chat.`;
+  } else if (changeType === 'enable_study_player') {
+    changeDesc = `TURN ON Watch with Intention (Android share player), so shared YouTube links can open in Intention's distraction-free in-app player under the same judging and pass rules.`;
   } else if (changeType === 'increase_study_pass_cap') {
     const fromCap = normalizeStudyPassCap(currentValue);
     const toCap = normalizeStudyPassCap(newValue);

@@ -80,6 +80,8 @@ To fill in that description of what you were opening, your device may also make 
 
 If you have told Intention to always allow particular YouTube channels (by `@handle` or legacy `UC...` channel ID), opening a YouTube video on a blocked YouTube sends that video's address to YouTube's public preview endpoint (and, when a legacy channel ID rule is present and the preview does not include it, a cookie-less fetch of the public watch page), so Intention can tell whose video it is before deciding whether to stop you. It goes only to YouTube, carries no cookies, happens only when you have such a list, and the answer is kept in memory only, never on disk.
 
+On Android, when you share a YouTube video link to **Watch with Intention** and it is allowed by your rules or granted a pass, Intention plays that video inside the app directly from YouTube's privacy-enhanced embed domain (`youtube-nocookie.com`). That playback goes directly from your device to YouTube, never through Intention's backend.
+
 The store's own purchase receipt is also sent to Intention's backend each time you buy coaching credit, so it can be verified with Apple or Google. Apple and Google receive your payment details; Intention never does.
 
 ### Requests about your coaching credit

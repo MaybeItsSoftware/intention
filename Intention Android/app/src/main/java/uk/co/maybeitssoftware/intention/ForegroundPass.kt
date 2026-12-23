@@ -62,6 +62,7 @@ object ForegroundPass {
             val key = keys.next()
             if (!key.startsWith("target:")) continue
             val session = sessions.optJSONObject(key) ?: continue
+            if (StudyPlayerLink.isInAppPlayerSession(key, session)) continue
             if (!session.isNull("endedAt")) continue
             val start = session.optLong("startTime", 0L)
             val minutes = session.optLong("intervalMinutes", 0L)
@@ -148,6 +149,7 @@ object ForegroundPass {
             val key = keys.next()
             if (!key.startsWith("target:")) continue
             val session = sessions.optJSONObject(key) ?: continue
+            if (StudyPlayerLink.isInAppPlayerSession(key, session)) continue
             if (!session.isNull("endedAt")) continue
             var start = session.optLong("startTime", 0L)
             val minutes = session.optLong("intervalMinutes", 0L)

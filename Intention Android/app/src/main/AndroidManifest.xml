@@ -58,6 +58,21 @@
             android:noHistory="true"
             android:windowSoftInputMode="adjustResize" />
 
+        <activity
+            android:name=".StudyPlayerActivity"
+            android:label="@string/watch_with_intention"
+            android:exported="true"
+            android:launchMode="singleTop"
+            android:theme="@style/Theme.Intention"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden"
+            android:windowSoftInputMode="adjustResize">
+            <intent-filter>
+                <action android:name="android.intent.action.SEND" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="text/plain" />
+            </intent-filter>
+        </activity>
+
         <receiver
             android:name=".AlarmReceiver"
             android:exported="false" />

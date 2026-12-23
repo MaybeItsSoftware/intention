@@ -483,8 +483,9 @@ if (typeof chrome !== 'undefined' && chrome.tabs?.onUpdated) {
 // previous site's chat transcript.
 const LEGACY_TAB_KEY = /^\d+$/;
 
-function sessionKeyFor(tabId, target) {
+function sessionKeyFor(tabId, target, { studyPlayer = false } = {}) {
   if (!target) return null;
+  if (studyPlayer) return `study_player:${target}`;
   return tabId != null ? `tab:${tabId}:${target}` : `target:${target}`;
 }
 
@@ -516,12 +517,18 @@ function sessionKeysForTab(activeSessions, tabId) {
 //
 // `url` is the page being asked about, when the caller has one. It is what
 // lets a page pass reach a second tab — but only a tab on that same page.
-function readSession(activeSessions, tabId, domain, { live = true, url = '' } = {}) {
+function readSession(activeSessions, tabId, domain, { live = true, url = '', studyPlayer = false } = {}) {
   if (!domain) return null;
-  const candidates = [
-    activeSessions[sessionKeyFor(tabId, domain)],
-    activeSessions[`target:${domain}`]
-  ];
+  const candidates = studyPlayer
+    ? [
+      activeSessions[`study_player:${domain}`],
+      activeSessions[sessionKeyFor(tabId, domain)],
+      activeSessions[`target:${domain}`]
+    ]
+    : [
+      activeSessions[sessionKeyFor(tabId, domain)],
+      activeSessions[`target:${domain}`]
+    ];
   // Back-compat for a pass in flight across the upgrade. Domain-checked, so
   // this path cannot itself reopen the hole it is bridging.
   if (tabId != null) {
@@ -1526,11 +1533,16 @@ async function clearCoachObservations() {
   return { ok: true };
 }
 
-function pageContextMatchesDomain(pageCtx, domain) {
+function pageContextMatchesDomain(pageCtx, domain, { studyPlayer = false } = {}) {
   const url = pageCtx && typeof pageCtx.url === 'string' ? pageCtx.url : '';
   if (!url || !domain) return false;
   try {
-    return hostMatchesDomain(new URL(url).hostname, domain);
+    const host = new URL(url).hostname;
+    if (hostMatchesDomain(host, domain)) return true;
+    if (studyPlayer && serviceKeyFor(domain) === 'youtube.com') {
+      return hostMatchesDomain(host, 'youtube.com') || hostMatchesDomain(host, 'youtu.be');
+    }
+    return false;
   } catch (e) {
     return false;
   }
@@ -1607,7 +1619,10 @@ async function handleMessage(message, sender) {
     case 'getSession': {
       if (!message.domain) return { session: null };
       const { activeSessions = {} } = await getStorage(['activeSessions']);
-      const session = readSession(activeSessions, tabId, message.domain, { url: message.url || '' });
+      const session = readSession(activeSessions, tabId, message.domain, {
+        url: message.url || '',
+        studyPlayer: message.studyPlayer === true
+      });
       await adoptPagePass(activeSessions, tabId, session);
       // `covers` answers the second question the caller actually has: does
       // that pass apply where they were heading? True for every session with
@@ -1620,6 +1635,7 @@ async function handleMessage(message, sender) {
       return handleChat({
         tabId,
         androidForegroundTime: senderTrust(sender) === 'native' && sender.nativePlatform === 'android',
+        studyPlayer: message.studyPlayer === true && senderTrust(sender) !== 'content',
         mode: message.mode,
         domain: message.domain,
         isApp: message.isApp,
@@ -1698,7 +1714,12 @@ async function handleMessage(message, sender) {
           !hostMatchesDomain(senderPageHost(sender), message.domain)) {
         return { ok: true };
       }
-      return endSession({ tabId, domain: message.domain, reason: message.reason });
+      return endSession({
+        tabId,
+        domain: message.domain,
+        reason: message.reason,
+        studyPlayer: message.studyPlayer === true && senderTrust(sender) !== 'content'
+      });
     case 'intentionGrant': {
       // One of the day's free opens. No conversation stands in front of it,
       // so the only things to check are who is asking and whether an open is
@@ -1709,10 +1730,13 @@ async function handleMessage(message, sender) {
           !hostMatchesDomain(senderPageHost(sender), message.domain)) {
         return { denied: 'not available' };
       }
-      return intentionGrant({ tabId, domain: message.domain, isApp: message.isApp,
+      const isStudyPlayer = message.studyPlayer === true && senderTrust(sender) !== 'content';
+      return intentionGrant({ tabId, domain: message.domain, isApp: isStudyPlayer ? false : message.isApp,
         reason: message.reason, minutes: message.minutes,
         useLongerAllowance: !!message.useLongerAllowance,
         startedOn: message.startedOn,
+        studyPlayer: isStudyPlayer,
+        url: isStudyPlayer && typeof message.url === 'string' ? message.url : '',
         androidForegroundTime: senderTrust(sender) === 'native' && sender.nativePlatform === 'android' });
     }
     case 'getExtension':
@@ -1723,9 +1747,10 @@ async function handleMessage(message, sender) {
           !hostMatchesDomain(senderPageHost(sender), message.domain)) {
         return { denied: 'not available', available: false };
       }
+      const isStudyPlayer = message.studyPlayer === true && senderTrust(sender) !== 'content';
       return message.action === 'getExtension'
-        ? getExtension({ tabId, domain: message.domain, videoDurationSeconds: message.videoDurationSeconds })
-        : extendSession({ tabId, domain: message.domain, minutes: message.minutes, videoDurationSeconds: message.videoDurationSeconds });
+        ? getExtension({ tabId, domain: message.domain, videoDurationSeconds: message.videoDurationSeconds, studyPlayer: isStudyPlayer })
+        : extendSession({ tabId, domain: message.domain, minutes: message.minutes, videoDurationSeconds: message.videoDurationSeconds, studyPlayer: isStudyPlayer });
     }
     case 'judgeYouTubeVideo': {
       if (senderTrust(sender) === 'content' &&
@@ -1748,8 +1773,17 @@ async function handleMessage(message, sender) {
       return claimStudyPass({
         tabId,
         domain: message.domain,
-        scopeKey: message.scopeKey
+        scopeKey: message.scopeKey,
+        studyPlayer: message.studyPlayer === true && senderTrust(sender) !== 'content'
       });
+    }
+    case 'evaluateStudyPlayerLink': {
+      if (senderTrust(sender) === 'content') return { ok: false, error: 'Not allowed from a web page' };
+      return evaluateStudyPlayerLink({ tabId, url: message.url });
+    }
+    case 'promoteStudyPlayerFallback': {
+      if (senderTrust(sender) === 'content') return { ok: false, error: 'Not allowed from a web page' };
+      return promoteStudyPlayerFallback({ domain: message.domain, url: message.url });
     }
     case 'fetchYouTubePlaylist': {
       if (senderTrust(sender) === 'content') return { error: 'Not allowed from a web page' };
@@ -2483,7 +2517,7 @@ function sanitizeServiceReasons(raw) {
 async function getFullConfig() {
   await applyDuePendingChanges();
   await reconcileFocusSession(Date.now());
-  const keys = ['provider', 'apiKey', 'model', 'fastModel', 'userContext', 'contextProjects', 'contextReasons', 'studyProfile', 'plannedEvents', 'autoJudgeYouTube', 'studyPassCapMinutes', 'coachInstructions', 'coachPersonality', 'blockedDomains', 'domainLimits', 'blockedApps', 'appLimits', 'appLabels', 'serviceReasons', 'setupComplete', 'entitlement', 'backendUrl', 'leaveDelayMinutes', 'reasonFreeMinutes', 'setupCompletedAt', 'pendingChanges', 'screenTimeClearPending', 'promptNewApps', 'coachReadsScreen', 'focusSession', 'focusHistory', 'focusPresets'];
+  const keys = ['provider', 'apiKey', 'model', 'fastModel', 'userContext', 'contextProjects', 'contextReasons', 'studyProfile', 'plannedEvents', 'autoJudgeYouTube', 'studyPassCapMinutes', 'studyPlayerEnabled', 'coachInstructions', 'coachPersonality', 'blockedDomains', 'domainLimits', 'blockedApps', 'appLimits', 'appLabels', 'serviceReasons', 'setupComplete', 'entitlement', 'backendUrl', 'leaveDelayMinutes', 'reasonFreeMinutes', 'setupCompletedAt', 'pendingChanges', 'screenTimeClearPending', 'promptNewApps', 'coachReadsScreen', 'focusSession', 'focusHistory', 'focusPresets'];
   const stored = await getStorage(keys);
   const access = await resolveAIRoute();
   const now = Date.now();
@@ -2505,6 +2539,7 @@ async function getFullConfig() {
     plannedEvents: sanitizePlannedEvents(stored.plannedEvents),
     autoJudgeYouTube: stored.autoJudgeYouTube !== false,
     studyPassCapMinutes: normalizeStudyPassCap(stored.studyPassCapMinutes),
+    studyPlayerEnabled: stored.studyPlayerEnabled !== false,
     focusSession,
     focusPresets: sanitizeFocusPresets(stored.focusPresets),
     focusStats: summarizeFocusStats(focusHistory, now),
@@ -3557,6 +3592,14 @@ async function saveSettings(partial) {
     const next = normalizeStudyPassCap(partial.studyPassCapMinutes);
     partial = { ...partial, studyPassCapMinutes: isSetup ? Math.min(cur, next) : next };
   }
+  if (partial && 'studyPlayerEnabled' in partial) {
+    const { setupComplete: isSetup = false, studyPlayerEnabled: currentEnabled } = await getStorage(['setupComplete', 'studyPlayerEnabled']);
+    const cur = currentEnabled !== false;
+    const next = partial.studyPlayerEnabled !== false;
+    // Turning Watch with Intention OFF is a tightening (immediate); turning
+    // it back ON once off is a loosening (must wait until tomorrow or go via coach).
+    partial = { ...partial, studyPlayerEnabled: (isSetup && !cur && next) ? false : next };
+  }
   // An active Focus work session cannot be silently cleared or shortened via
   // saveSettings; ending early must go through stopFocusSession's honest pause.
   if (partial && 'focusSession' in partial) {
@@ -3684,7 +3727,7 @@ async function importBlocklist(config) {
   const stored = await getStorage([
     'setupComplete', 'blockedDomains', 'domainLimits', 'blockedApps', 'appLimits',
     'appLabels', 'serviceReasons', 'leaveDelayMinutes', 'reasonFreeMinutes',
-    'studyProfile', 'plannedEvents', 'autoJudgeYouTube', 'studyPassCapMinutes'
+    'studyProfile', 'plannedEvents', 'autoJudgeYouTube', 'studyPassCapMinutes', 'studyPlayerEnabled'
   ]);
 
   if (!stored.setupComplete) {
@@ -3717,6 +3760,7 @@ async function importBlocklist(config) {
     if ('plannedEvents' in config) write.plannedEvents = sanitizePlannedEvents(config.plannedEvents);
     if ('autoJudgeYouTube' in config) write.autoJudgeYouTube = config.autoJudgeYouTube !== false;
     if ('studyPassCapMinutes' in config) write.studyPassCapMinutes = normalizeStudyPassCap(config.studyPassCapMinutes);
+    if ('studyPlayerEnabled' in config) write.studyPlayerEnabled = config.studyPlayerEnabled !== false;
     if ('focusPresets' in config) write.focusPresets = sanitizeFocusPresets(config.focusPresets);
     if ('coachPersonality' in config) write.coachPersonality = normalizeCoachPersonality(config.coachPersonality);
     if ('leaveDelayMinutes' in config) write.leaveDelayMinutes = normalizeLeaveDelay(config.leaveDelayMinutes);
@@ -3905,6 +3949,14 @@ async function importBlocklist(config) {
       deferred.push({ changeType: 'increase_study_pass_cap', domain: null, newValue: nextCap });
     }
   }
+  if ('studyPlayerEnabled' in config) {
+    const curEnabled = stored.studyPlayerEnabled !== false;
+    const nextEnabled = config.studyPlayerEnabled !== false;
+    patch.studyPlayerEnabled = nextEnabled;
+    if (!curEnabled && nextEnabled) {
+      deferred.push({ changeType: 'enable_study_player', domain: null, newValue: true });
+    }
+  }
   if ('focusPresets' in config) {
     patch.focusPresets = sanitizeFocusPresets(config.focusPresets);
   }
@@ -4086,7 +4138,7 @@ const APP_CHANGE_TYPES = [
 // appLabels.
 const GLOBAL_CHANGE_TYPES = [
   'disable_all', 'uninstall', 'decrease_leave_delay', 'increase_reason_free_minutes',
-  'loosen_study_profile', 'enable_auto_judge_youtube', 'increase_study_pass_cap'
+  'loosen_study_profile', 'enable_auto_judge_youtube', 'enable_study_player', 'increase_study_pass_cap'
 ];
 
 // Whether a destination can carry a pinned Lecture / Study Pass: must be a
@@ -4138,11 +4190,280 @@ function storeStudyOffer(tabId, offer) {
   }
 }
 
+const YOUTUBE_DOMAIN = 'youtube.com';
+const YOUTUBE_APP_PACKAGE = 'com.google.android.youtube';
+
+function isYouTubeTarget(domain) {
+  const clean = normalizeHost(domain || '');
+  return hostOnDomain(clean, YOUTUBE_DOMAIN) ||
+    hostOnDomain(clean, 'youtu.be') ||
+    serviceKeyFor(domain || '') === YOUTUBE_DOMAIN;
+}
+
+function canonicalYouTubeWatchUrl(rawUrl) {
+  if (typeof rawUrl !== 'string' || !rawUrl.trim()) return null;
+  const videoId = typeof extractYouTubeVideoId === 'function' ? extractYouTubeVideoId(rawUrl) : '';
+  if (!videoId) return null;
+  const isShort = /\/shorts(?:\/|$)/i.test(rawUrl);
+  const playlistId = !isShort && typeof extractYouTubePlaylistId === 'function'
+    ? extractYouTubePlaylistId(rawUrl)
+    : '';
+  const canonicalUrl = isShort
+    ? `https://www.youtube.com/shorts/${videoId}`
+    : `https://www.youtube.com/watch?v=${videoId}${playlistId ? `&list=${playlistId}` : ''}`;
+  return { videoId, playlistId, isShort, canonicalUrl };
+}
+
+// Evaluates a shared YouTube video link for Android's "Watch with Intention"
+// in-app player using the exact same Layer 0 / Layer 1 rules as the web:
+// Focus Mode -> schedule / blocklist -> Planned Events -> Trusted Channels &
+// Verified Playlists -> existing live pass -> Gate (auto-judge / intention / coach).
+async function evaluateStudyPlayerLink({ tabId, url }) {
+  const stored = await getStorage([
+    'blockedDomains', 'blockedApps', 'setupComplete', 'activeSessions',
+    'domainLimits', 'appLimits', 'plannedEvents', 'focusSession',
+    'autoJudgeYouTube', 'studyPassCapMinutes', 'studyPlayerEnabled'
+  ]);
+  if (stored.studyPlayerEnabled === false) {
+    return { ok: true, decision: 'disabled' };
+  }
+
+  const parsed = canonicalYouTubeWatchUrl(url);
+  if (!parsed) {
+    return { ok: false, reason: 'not_video' };
+  }
+  const { videoId, isShort, canonicalUrl } = parsed;
+  const now = Date.now();
+  const blockedDomains = Array.isArray(stored.blockedDomains) ? stored.blockedDomains : [];
+  const blockedApps = Array.isArray(stored.blockedApps) ? stored.blockedApps : [];
+  const setupComplete = !!stored.setupComplete;
+  const matchedDomain = matchBlockedDomain(YOUTUBE_DOMAIN, blockedDomains);
+  const appBlockedInList = blockedApps.includes(YOUTUBE_APP_PACKAGE);
+  const targetDomain = matchedDomain || (appBlockedInList ? YOUTUBE_APP_PACKAGE : YOUTUBE_DOMAIN);
+
+  // Layer 0a: Active Focus Mode always wins (0 credits, beats Planned Events,
+  // trusted channels, schedules, and active passes).
+  const focusLive = getFocusState(stored.focusSession, now);
+  const focusBlocked = !!(setupComplete && focusLive && focusLive.phase === 'work' && (
+    focusBlocksHost(focusLive, YOUTUBE_DOMAIN, blockedDomains, now) ||
+    focusBlocksApp(focusLive, YOUTUBE_APP_PACKAGE, blockedApps, now)
+  ));
+  if (focusBlocked) {
+    return {
+      ok: true,
+      decision: 'focus_blocked',
+      focusSession: focusLive,
+      targetDomain,
+      videoId,
+      canonicalUrl,
+      isShort
+    };
+  }
+
+  // Layer 1: Enrich video metadata (cookie-less oEmbed + watch HTML, 0 credits).
+  let pageCtx = typeof extractPageContextFromUrl === 'function'
+    ? extractPageContextFromUrl(canonicalUrl)
+    : { url: canonicalUrl, contentType: isShort ? 'YouTube Short' : 'YouTube Video', videoId };
+  if (typeof enrichPageContext === 'function') {
+    try {
+      pageCtx = await enrichPageContext(pageCtx);
+    } catch (e) {}
+  }
+  const video = {
+    videoId,
+    videoTitle: pageCtx.videoTitle && !/^(?:YouTube Video|YouTube Short) \(/.test(pageCtx.videoTitle) ? pageCtx.videoTitle : '',
+    channel: pageCtx.channel || '',
+    channelId: pageCtx.channelId || '',
+    duration: pageCtx.duration || '',
+    durationSeconds: Number(pageCtx.durationSeconds) || 0,
+    category: pageCtx.category || '',
+    playlistTitle: pageCtx.playlistTitle || ''
+  };
+
+  // Layer 0b: Neither youtube.com nor the YouTube app is blocked (or setup incomplete).
+  if (!setupComplete || (!matchedDomain && !appBlockedInList)) {
+    return {
+      ok: true,
+      decision: 'allow',
+      allowReason: 'unblocked',
+      targetDomain,
+      videoId,
+      canonicalUrl,
+      isShort,
+      pageContext: pageCtx,
+      video
+    };
+  }
+
+  // Layer 0c: Active per-target schedule (handles web-only, app-only, or both).
+  const siteEntry = matchedDomain ? limitEntryFor(matchedDomain, stored) : null;
+  const appEntry = appBlockedInList ? limitEntryFor(YOUTUBE_APP_PACKAGE, stored) : null;
+  const siteScheduleActive = matchedDomain ? isScheduleActive(siteEntry, now) : false;
+  const appScheduleActive = appBlockedInList ? isScheduleActive(appEntry, now) : false;
+  if (!siteScheduleActive && !appScheduleActive) {
+    const nextTimes = [
+      matchedDomain ? nextScheduleActivationAt(siteEntry, now) : null,
+      appBlockedInList ? nextScheduleActivationAt(appEntry, now) : null
+    ].filter(t => Number.isFinite(t) && t > now);
+    const scheduleNextActiveAt = nextTimes.length ? Math.min(...nextTimes) : null;
+    return {
+      ok: true,
+      decision: 'allow',
+      allowReason: 'schedule_inactive',
+      scheduleNextActiveAt,
+      expiresAt: scheduleNextActiveAt,
+      targetDomain,
+      videoId,
+      canonicalUrl,
+      isShort,
+      pageContext: pageCtx,
+      video
+    };
+  }
+
+  // Layer 0d: Pre-declared Planned Event covering youtube.com or YouTube app.
+  const plannedEvent =
+    activePlannedEventFor(YOUTUBE_DOMAIN, stored.plannedEvents, now, { focusSession: stored.focusSession }) ||
+    activePlannedEventFor(YOUTUBE_APP_PACKAGE, stored.plannedEvents, now, { focusSession: stored.focusSession });
+  if (plannedEvent) {
+    return {
+      ok: true,
+      decision: 'allow',
+      allowReason: 'planned_event',
+      plannedEvent,
+      expiresAt: plannedEvent.endAt,
+      targetDomain,
+      videoId,
+      canonicalUrl,
+      isShort,
+      pageContext: pageCtx,
+      video
+    };
+  }
+
+  // Layer 0e: Trusted channels (@handle or legacy UC...), verified playlists,
+  // or allowed YouTube sections configured on youtube.com.
+  const ytRuleEntry = (stored.domainLimits && stored.domainLimits[YOUTUBE_DOMAIN]) || siteEntry || null;
+  const verdict = await resolvePageVerdict(ytRuleEntry, canonicalUrl);
+  if (!verdict.gated) {
+    let allowReason = 'allowed_part';
+    let trustedLabel = '';
+    if (verdict.playlist) {
+      allowReason = 'trusted_playlist';
+      trustedLabel = verdict.playlist.title || verdict.playlist.id || 'Verified playlist';
+    } else if (verdict.account) {
+      allowReason = 'trusted_channel';
+      trustedLabel = `@${verdict.account}`;
+    } else if (verdict.channelId) {
+      allowReason = 'trusted_channel';
+      trustedLabel = video.channel || verdict.channelId;
+    }
+    return {
+      ok: true,
+      decision: 'allow',
+      allowReason,
+      trustedLabel,
+      targetDomain,
+      videoId,
+      canonicalUrl,
+      isShort,
+      pageContext: pageCtx,
+      video
+    };
+  }
+
+  // Layer 0f: Existing live pass covering this exact video.
+  const activeSessions = stored.activeSessions || {};
+  const existingSession =
+    readSession(activeSessions, tabId, targetDomain, { url: canonicalUrl, studyPlayer: true }) ||
+    readSession(activeSessions, tabId, YOUTUBE_DOMAIN, { url: canonicalUrl, studyPlayer: true }) ||
+    readSession(activeSessions, tabId, YOUTUBE_APP_PACKAGE, { url: canonicalUrl, studyPlayer: true });
+  if (existingSession && sessionCoversUrl(existingSession, canonicalUrl)) {
+    return {
+      ok: true,
+      decision: 'allow',
+      allowReason: 'active_session',
+      session: existingSession,
+      expiresAt: sessionExpiryTime(existingSession),
+      targetDomain: existingSession.domain || targetDomain,
+      videoId,
+      canonicalUrl,
+      isShort,
+      pageContext: pageCtx,
+      video
+    };
+  }
+
+  // Gated: return everything the Study Player gate needs (intention, pageScope,
+  // auto-judge flag, access route, and enriched metadata).
+  const pageScope = pageScopeFor(canonicalUrl, pageCtx);
+  const studyPassEligible = !isShort && isEligibleForStudyPass(pageCtx, pageScope);
+  const intention = await getIntention(targetDomain);
+  const access = await resolveAIRoute();
+  return {
+    ok: true,
+    decision: 'gate',
+    targetDomain,
+    autoJudgeYouTube: stored.autoJudgeYouTube !== false,
+    studyPassCapMinutes: normalizeStudyPassCap(stored.studyPassCapMinutes),
+    accessRoute: access.route,
+    intention,
+    pageScope,
+    studyPassEligible,
+    pageContext: pageCtx,
+    video,
+    videoId,
+    canonicalUrl,
+    isShort
+  };
+}
+
+// Embed-disabled fallback (YouTube errors 101/150/152/153): converts a live
+// in-app Study Player pass into a timed native pass pinned to the same video
+// so the user can finish watching in a browser without losing their pass or
+// bypassing enforcement. Refuses unless a live Study Player pass (or Layer-0
+// allow) actually covers this URL.
+async function promoteStudyPlayerFallback({ domain, url }) {
+  const parsed = canonicalYouTubeWatchUrl(url);
+  if (!parsed) return { ok: false, error: 'Invalid YouTube video URL.' };
+  const targetDomain = domain && isYouTubeTarget(domain) ? domain : YOUTUBE_DOMAIN;
+  const fromKey = sessionKeyFor(null, targetDomain, { studyPlayer: true });
+  const toKey = sessionKeyFor(null, targetDomain, { studyPlayer: false });
+  const { activeSessions = {} } = await getStorage(['activeSessions']);
+  const live = activeSession(activeSessions[fromKey]);
+  if (live) {
+    if (!sessionCoversUrl(live, parsed.canonicalUrl)) {
+      return { ok: false, error: 'Active pass does not cover this video.' };
+    }
+    const now = Date.now();
+    const promoted = { ...live };
+    delete promoted.surface;
+    promoted.pausedAt = now;
+    await mutateStorage('activeSessions', (sessions) => {
+      delete sessions[fromKey];
+      sessions[toKey] = promoted;
+    });
+    chrome.alarms.clear(`checkin-${fromKey}`);
+    const expiry = sessionExpiryTime(promoted);
+    if (Number.isFinite(expiry)) {
+      chrome.alarms.create(`checkin-${toKey}`, { when: expiry });
+    }
+    return { ok: true, promotedSession: promoted, url: parsed.canonicalUrl };
+  }
+  // No active Study Player pass: allow opening only if Layer 0 already allows
+  // this video (trusted channel, verified playlist, planned event, unblocked).
+  const check = await evaluateStudyPlayerLink({ tabId: null, url: parsed.canonicalUrl });
+  if (check && check.ok && check.decision === 'allow') {
+    return { ok: true, promotedSession: check.session || null, allowReason: check.allowReason, url: parsed.canonicalUrl };
+  }
+  return { ok: false, error: 'No active pass covers this video.' };
+}
+
 async function judgeYouTubeVideo({ tabId, domain, url, pageContext, manual = false }) {
-  const targetDomain = normalizeHost(domain || '');
-  if (!hostOnDomain(targetDomain, 'youtube.com') && !hostOnDomain(targetDomain, 'youtu.be')) {
+  if (!isYouTubeTarget(domain)) {
     return { status: 'ineligible' };
   }
+  const offerDomain = domain || YOUTUBE_DOMAIN;
   const stored = await getStorage([
     'autoJudgeYouTube', 'studyProfile', 'studyPassCapMinutes', 'contextProjects',
     'userContext', 'fastModel', 'focusSession'
@@ -4290,7 +4611,7 @@ async function judgeYouTubeVideo({ tabId, domain, url, pageContext, manual = fal
       ? `Study: ${outcome.matchedTopic}${videoMeta.videoTitle ? ` \u2014 ${videoMeta.videoTitle}` : ''}`
       : (videoMeta.videoTitle ? `Study: ${videoMeta.videoTitle}` : 'Study video');
     storeStudyOffer(tabId, {
-      domain: 'youtube.com',
+      domain: offerDomain,
       scopeKey: pageScope.key,
       pageScope,
       minutes: outcome.suggestedMinutes,
@@ -4311,23 +4632,35 @@ async function judgeYouTubeVideo({ tabId, domain, url, pageContext, manual = fal
   };
 }
 
-async function claimStudyPass({ tabId, domain, scopeKey }) {
+async function claimStudyPass({ tabId, domain, scopeKey, studyPlayer = false }) {
   const cleanKey = typeof scopeKey === 'string' ? scopeKey.trim() : '';
   if (!cleanKey || !domain) return { denied: 'not verified' };
   const now = Date.now();
-  const { focusSession = null, blockedDomains = [] } = await getStorage(['focusSession', 'blockedDomains']);
+  const { focusSession = null, blockedDomains = [], blockedApps = [] } = await getStorage(['focusSession', 'blockedDomains', 'blockedApps']);
   const focusLive = getFocusState(focusSession, now);
-  if (focusLive && focusLive.phase === 'work' && focusBlocksHost(focusLive, domain, blockedDomains, now)) {
+  const blockedByFocus = !!(focusLive && focusLive.phase === 'work' && (
+    focusBlocksHost(focusLive, domain, blockedDomains, now) ||
+    (isYouTubeTarget(domain) && (
+      focusBlocksHost(focusLive, YOUTUBE_DOMAIN, blockedDomains, now) ||
+      focusBlocksApp(focusLive, YOUTUBE_APP_PACKAGE, blockedApps, now)
+    ))
+  ));
+  if (blockedByFocus) {
     return { denied: 'focus_active', focusActive: true, focusSession: focusLive };
   }
   const slot = `${tabId != null ? tabId : 'any'}:${cleanKey}`;
   const offer = verifiedStudyOffers.get(slot) || verifiedStudyOffers.get(`any:${cleanKey}`);
-  if (!offer || offer.expiresAt <= now || !hostOnDomain(domain, offer.domain)) {
+  const domainMatches = offer && (
+    domain === offer.domain ||
+    hostOnDomain(domain, offer.domain) ||
+    (isYouTubeTarget(domain) && isYouTubeTarget(offer.domain))
+  );
+  if (!offer || offer.expiresAt <= now || !domainMatches) {
     return { denied: 'not verified' };
   }
   verifiedStudyOffers.delete(slot);
   verifiedStudyOffers.delete(`any:${cleanKey}`);
-  const sessionKey = sessionKeyFor(tabId, domain);
+  const sessionKey = sessionKeyFor(tabId, domain, { studyPlayer });
   if (!sessionKey) return { denied: 'no session target' };
   const grantedSession = await grantSession({
     sessionKey,
@@ -4340,7 +4673,8 @@ async function claimStudyPass({ tabId, domain, scopeKey }) {
     negotiated: false,
     category: 'worthwhile',
     source: 'study',
-    startedOn: offer.startedOn
+    startedOn: offer.startedOn,
+    studyPlayer
   });
   return { grantedSession };
 }
@@ -4471,7 +4805,7 @@ function onScreenTitle(pageCtx, appCtx) {
   return String(fromApp || fromPage || '').slice(0, 200);
 }
 
-async function handleChat({ tabId, mode, domain, isApp, appLabel, userMessage, changeType, currentValue, newValue, pageContext, screenContext, androidForegroundTime }) {
+async function handleChat({ tabId, mode, domain, isApp, appLabel, userMessage, changeType, currentValue, newValue, pageContext, screenContext, androidForegroundTime, studyPlayer = false }) {
   const { userContext, contextProjects, contextReasons, studyProfile, studyPassCapMinutes, coachInstructions, coachPersonality, coachObservations = [], serviceReasons = {}, focusSession = null, blockedDomains = [], blockedApps = [] } = await getStorage(['userContext', 'contextProjects', 'contextReasons', 'studyProfile', 'studyPassCapMinutes', 'coachInstructions', 'coachPersonality', 'coachObservations', 'serviceReasons', 'focusSession', 'blockedDomains', 'blockedApps']);
   // Focus Mode short-circuits gate/check-in chats locally (0 credits) while
   // never interfering with settings_gate / uninstall (docs/LEAVING.md).
@@ -4479,9 +4813,11 @@ async function handleChat({ tabId, mode, domain, isApp, appLabel, userMessage, c
     const now = Date.now();
     const focusLive = getFocusState(focusSession, now);
     const blockedByFocus = focusLive && focusLive.phase === 'work' && (
-      isApp
-        ? focusBlocksApp(focusLive, domain, blockedApps, now)
-        : focusBlocksHost(focusLive, domain, blockedDomains, now)
+      studyPlayer && isYouTubeTarget(domain)
+        ? (focusBlocksHost(focusLive, YOUTUBE_DOMAIN, blockedDomains, now) || focusBlocksApp(focusLive, YOUTUBE_APP_PACKAGE, blockedApps, now))
+        : (isApp
+          ? focusBlocksApp(focusLive, domain, blockedApps, now)
+          : focusBlocksHost(focusLive, domain, blockedDomains, now))
     );
     if (blockedByFocus) {
       return {
@@ -4503,7 +4839,7 @@ async function handleChat({ tabId, mode, domain, isApp, appLabel, userMessage, c
   }
 
   // Resolve and enrich page context (video title, duration, Reddit thread, etc.)
-  const isAppTarget = isApp || APP_CHANGE_TYPES.includes(changeType);
+  const isAppTarget = (!studyPlayer && isApp) || APP_CHANGE_TYPES.includes(changeType);
   let pageCtx = pageContext || null;
   if (!pageCtx && tabId != null) {
     const nav = await readNavContext(tabId);
@@ -4521,7 +4857,12 @@ async function handleChat({ tabId, mode, domain, isApp, appLabel, userMessage, c
   // used only when the user has said the coach may — see screenContextFor.
   const screen = await screenContextFor(screenContext);
   if (screen && !isAppTarget && !pageCtx) pageCtx = pageContextFromScreen(screen, domain);
-  if (pageCtx && !isAppTarget && !pageContextMatchesDomain(pageCtx, domain)) pageCtx = null;
+  if (pageCtx && !isAppTarget && !pageContextMatchesDomain(pageCtx, domain, { studyPlayer })) pageCtx = null;
+  if (pageCtx && !isAppTarget && typeof pageCtx.url === 'string' && !pageCtx.contentType &&
+      typeof extractPageContextFromUrl === 'function') {
+    const urlCtx = extractPageContextFromUrl(pageCtx.url);
+    if (urlCtx) pageCtx = { ...urlCtx, ...pageCtx };
+  }
   if (pageCtx && typeof enrichPageContext === 'function') {
     try {
       pageCtx = await enrichPageContext(pageCtx);
@@ -4547,18 +4888,18 @@ async function handleChat({ tabId, mode, domain, isApp, appLabel, userMessage, c
   // whole app behind an opaque token so there is no part to name at all. An
   // app target is therefore told nothing rather than told a guess.
   const partContext = (!isAppTarget && pageCtx && typeof pageCtx.url === 'string')
-    ? describePartContext(limitEntryFor(domain, await getStorage(['domainLimits'])), pageCtx.url)
+    ? describePartContext(limitEntryFor(studyPlayer && isYouTubeTarget(domain) ? YOUTUBE_DOMAIN : domain, await getStorage(['domainLimits'])), pageCtx.url)
     : null;
 
   // For apps, `domain` is the storage/stats key (an Android package name, or
   // the pseudo-target "apps" for the iOS Screen Time pass); prompts get a
   // human-readable display name instead.
-  let displayName = domain;
+  let displayName = studyPlayer && isYouTubeTarget(domain) ? 'YouTube' : domain;
   // Apps get their own context block in place of the page one — there is no
   // page to describe, and saying nothing let the coach invent a screen it
   // cannot see. See renderAppContextBlock.
   let appCtx = null;
-  if (isApp || APP_CHANGE_TYPES.includes(changeType)) {
+  if (isAppTarget) {
     const { appLabels = {} } = await getStorage(['appLabels']);
     const label = appLabel || appLabels[domain];
     displayName = label ? `the ${label} app` : 'a blocked app';
@@ -4566,7 +4907,7 @@ async function handleChat({ tabId, mode, domain, isApp, appLabel, userMessage, c
     if (screen) appCtx.screen = screen;
   }
 
-  const sessionKey = sessionKeyFor(tabId, domain);
+  const sessionKey = sessionKeyFor(tabId, domain, { studyPlayer });
 
   const historyKey = transcriptKeyFor(mode, { domain, changeType });
   if (!historyKey) return { error: 'No history context' };
@@ -4637,7 +4978,7 @@ async function handleChat({ tabId, mode, domain, isApp, appLabel, userMessage, c
     // Deliberately live: false — by check-in time the native ports have
     // already marked this one ended, and its reason is what we're after.
     // Still domain-scoped, so the coach can't quote another site's reason.
-    const session = readSession(activeSessions, tabId, domain, { live: false }) || {};
+    const session = readSession(activeSessions, tabId, domain, { live: false, studyPlayer }) || {};
     const stats = await getStatsForDomain(domain);
     const limits = await getLimitsForDomain(domain);
     systemPrompt = buildCheckinSystemPrompt({
@@ -4886,7 +5227,8 @@ async function handleChat({ tabId, mode, domain, isApp, appLabel, userMessage, c
           negotiated: false,
           category: 'worthwhile',
           source: 'study',
-          startedOn: onScreenTitle(pageCtx, appCtx)
+          startedOn: onScreenTitle(pageCtx, appCtx),
+          studyPlayer
         });
         continue;
       }
@@ -4916,7 +5258,7 @@ async function handleChat({ tabId, mode, domain, isApp, appLabel, userMessage, c
         // Screen Time shield both work at the whole-app level — so the coach
         // is told scoped passes are unavailable there and a `scope: 'page'` it
         // asks for anyway downgrades with the correction below.
-        const wantsPage = input.scope === 'page';
+        const wantsPage = input.scope === 'page' || studyPlayer;
         let scope = (wantsPage && !isAppTarget && pageCtx && typeof pageCtx.url === 'string')
           ? pageScopeFor(pageCtx.url, pageCtx)
           : null;
@@ -4932,7 +5274,7 @@ async function handleChat({ tabId, mode, domain, isApp, appLabel, userMessage, c
           scope = dest.scope;
           navigateTo = dest.scope.url;
         }
-        if (wantsPage && !scope) {
+        if (wantsPage && !scope && !studyPlayer) {
           systemNote = 'There was no single page to pin that to, so your pass covers the whole site for the full time.';
           correction = 'Your grant_access call asked for scope "page", but Intention could not identify a single page to scope it to: the destination is a feed, an app, or its address was not recorded. The pass was granted for the WHOLE SITE instead. Tell the user that, honestly and in your own words.';
         }
@@ -4974,8 +5316,8 @@ async function handleChat({ tabId, mode, domain, isApp, appLabel, userMessage, c
         // feeds stats.grantsToday and reasonsToday, so an inlined version that
         // skips it silently disables both the daily cap checked above and the
         // escalating skepticism the check-in prompt is built on.
-        grantedSession = await grantSession({ sessionKey, tabId, domain, isApp, minutes, reason,
-          scope, negotiated: true, startedOn: onScreenTitle(pageCtx, appCtx), androidForegroundTime });
+        grantedSession = await grantSession({ sessionKey, tabId, domain, isApp: studyPlayer ? false : isApp, minutes, reason,
+          scope, negotiated: true, startedOn: onScreenTitle(pageCtx, appCtx), androidForegroundTime, studyPlayer });
       } else if (tc.name === 'note_observation' && (mode === 'gate' || mode === 'checkin')) {
         // The coach's cross-day memory. Capped, deduplicated, and readable in
         // settings — a bounded notepad, not a dossier. Thirty, not ten: with
@@ -5040,6 +5382,7 @@ async function handleChat({ tabId, mode, domain, isApp, appLabel, userMessage, c
       else if (changeType === 'allow_playlists') acceptanceFallback = `Alright, that verified playlist stays open on ${displayName} from now on.`;
       else if (changeType === 'loosen_study_profile') acceptanceFallback = `Okay, I've updated your study modules and projects.`;
       else if (changeType === 'enable_auto_judge_youtube') acceptanceFallback = `Alright, automatic YouTube checking is back on.`;
+      else if (changeType === 'enable_study_player') acceptanceFallback = `Alright, Watch with Intention is back on.`;
       else if (changeType === 'increase_study_pass_cap') acceptanceFallback = `Alright, I've raised the maximum study pass length.`;
       else if (changeType === 'allow_reddit') acceptanceFallback = 'Alright, those Reddit pages stay open from now on.';
       else if (changeType === 'loosen_hide_ui') acceptanceFallback = `Okay, I've updated which distractions are hidden on ${displayName}.`;
@@ -5457,6 +5800,11 @@ async function applySettingChange({ domain, changeType, newValue }) {
     return { changeType, autoJudgeYouTube: true };
   }
 
+  if (changeType === 'enable_study_player') {
+    await setStorage({ studyPlayerEnabled: true });
+    return { changeType, studyPlayerEnabled: true };
+  }
+
   if (changeType === 'increase_study_pass_cap') {
     const { studyPassCapMinutes } = await getStorage(['studyPassCapMinutes']);
     const current = normalizeStudyPassCap(studyPassCapMinutes);
@@ -5595,7 +5943,7 @@ async function applySettingChange({ domain, changeType, newValue }) {
 // recordGrant still accepts a { quickCheck } option and tracking.js still
 // keeps that tally — see the note there. Nothing passes it any more: every
 // grant is a normal grant now, so every grant counts against the daily cap.
-async function grantSession({ sessionKey, tabId, domain, isApp, minutes, reason, scope, negotiated, category, source, startedOn, wallExpiresAt, androidForegroundTime }) {
+async function grantSession({ sessionKey, tabId, domain, isApp, minutes, reason, scope, negotiated, category, source, startedOn, wallExpiresAt, androidForegroundTime, studyPlayer = false }) {
   const cat = normalizeSessionCategory(category);
   const isWaste = isWasteCategory(cat);
   const grantOptions = {};
@@ -5616,6 +5964,7 @@ async function grantSession({ sessionKey, tabId, domain, isApp, minutes, reason,
 
   const session = { domain, reason, intervalMinutes: minutes, startTime: Date.now() };
   if (!isWaste) session.category = cat;
+  if (studyPlayer) session.surface = 'study_player';
   // What was on screen when the pass began (a video title, a post), so the
   // check-in can tell "finished what they came for" from "drifted to
   // something else". Page- or screen-derived, so clamped like any page field.
@@ -5628,7 +5977,7 @@ async function grantSession({ sessionKey, tabId, domain, isApp, minutes, reason,
   // written before it existed has none, which extensionFor reads as "not
   // something the user's own allowance can top up".
   session.source = source || (negotiated ? 'coach' : 'intention');
-  if (androidForegroundTime && tabId == null) session.pausedAt = session.startTime;
+  if (androidForegroundTime && tabId == null && !studyPlayer) session.pausedAt = session.startTime;
   if (tabId == null && wallExpiresAt) session.wallExpiresAt = wallExpiresAt;
   // Written ONLY when there is one. Absence is the third state and it is the
   // entire migration story: every session already in storage, every site pass
@@ -5657,31 +6006,46 @@ async function grantSession({ sessionKey, tabId, domain, isApp, minutes, reason,
 // it goes through grantSession — so it counts toward the day the same way.
 const intentionGrantLocks = new Map();
 
-async function intentionGrant({ tabId, domain, isApp, reason, minutes, useLongerAllowance, startedOn, androidForegroundTime }) {
+async function intentionGrant({ tabId, domain, isApp, reason, minutes, useLongerAllowance, startedOn, androidForegroundTime, studyPlayer = false, url = '' }) {
   // Serialize grants for a target. Two tabs can ask while both getIntention
   // reads are in flight; only the second may see the first one's reservation.
   const prior = intentionGrantLocks.get(domain) || Promise.resolve();
   const work = prior.catch(() => {}).then(() => intentionGrantUnlocked({ tabId, domain, isApp,
-    reason, minutes, useLongerAllowance, startedOn, androidForegroundTime }));
+    reason, minutes, useLongerAllowance, startedOn, androidForegroundTime, studyPlayer, url }));
   intentionGrantLocks.set(domain, work);
   try { return await work; }
   finally { if (intentionGrantLocks.get(domain) === work) intentionGrantLocks.delete(domain); }
 }
 
-async function intentionGrantUnlocked({ tabId, domain, isApp, reason, minutes, useLongerAllowance, startedOn, androidForegroundTime }) {
-  const sessionKey = sessionKeyFor(tabId, domain);
+async function intentionGrantUnlocked({ tabId, domain, isApp, reason, minutes, useLongerAllowance, startedOn, androidForegroundTime, studyPlayer = false, url = '' }) {
+  const sessionKey = sessionKeyFor(tabId, domain, { studyPlayer });
   if (!sessionKey) return { denied: 'no session target' };
 
   const { focusSession = null, blockedDomains = [], blockedApps = [] } = await getStorage(['focusSession', 'blockedDomains', 'blockedApps']);
   const nowFocus = Date.now();
   const focusLive = getFocusState(focusSession, nowFocus);
   const blockedByFocus = focusLive && focusLive.phase === 'work' && (
-    isApp
-      ? focusBlocksApp(focusLive, domain, blockedApps, nowFocus)
-      : focusBlocksHost(focusLive, domain, blockedDomains, nowFocus)
+    studyPlayer && isYouTubeTarget(domain)
+      ? (focusBlocksHost(focusLive, YOUTUBE_DOMAIN, blockedDomains, nowFocus) || focusBlocksApp(focusLive, YOUTUBE_APP_PACKAGE, blockedApps, nowFocus))
+      : (isApp
+        ? focusBlocksApp(focusLive, domain, blockedApps, nowFocus)
+        : focusBlocksHost(focusLive, domain, blockedDomains, nowFocus))
   );
   if (blockedByFocus) {
     return { denied: 'focus_active', focusActive: true, focusSession: focusLive };
+  }
+
+  // Study Player visits are always pinned to the concrete video URL resolved
+  // here (never trusting a caller-crafted scope object).
+  let scope = null;
+  if (studyPlayer && url) {
+    const parsed = canonicalYouTubeWatchUrl(url);
+    if (parsed) {
+      const ctx = typeof extractPageContextFromUrl === 'function'
+        ? extractPageContextFromUrl(parsed.canonicalUrl)
+        : { url: parsed.canonicalUrl, contentType: parsed.isShort ? 'YouTube Short' : 'YouTube Video' };
+      scope = pageScopeFor(parsed.canonicalUrl, ctx);
+    }
   }
 
   const intention = await getIntention(domain);
@@ -5707,7 +6071,7 @@ async function intentionGrantUnlocked({ tabId, domain, isApp, reason, minutes, u
     });
     const grantedSession = await grantSession({
       sessionKey, tabId, domain, isApp, minutes: requested, reason: why,
-      source: 'longer', startedOn, androidForegroundTime
+      scope, source: 'longer', startedOn, androidForegroundTime, studyPlayer
     });
     if (longer.midpointCheckin && requested > 30 && tabId != null) {
       chrome.alarms.create(`midpoint-${sessionKey}`, {
@@ -5735,7 +6099,7 @@ async function intentionGrantUnlocked({ tabId, domain, isApp, reason, minutes, u
     }
     const grantedSession = await grantSession({
       sessionKey, tabId, domain, isApp, minutes: requested, reason: why,
-      wallExpiresAt: nextDayStart(), startedOn, androidForegroundTime
+      scope, wallExpiresAt: nextDayStart(), startedOn, androidForegroundTime, studyPlayer
     });
     return { grantedSession };
   }
@@ -5749,7 +6113,7 @@ async function intentionGrantUnlocked({ tabId, domain, isApp, reason, minutes, u
 
   const grantedSession = await grantSession({
     sessionKey, tabId, domain, isApp, minutes: length, reason: why,
-    startedOn, androidForegroundTime
+    scope, startedOn, androidForegroundTime, studyPlayer
   });
   return { grantedSession };
 }
@@ -5805,26 +6169,26 @@ function extensionFor(session, intention, now = Date.now(), { videoDurationSecon
   return { available: true, mode: 'opens', maxMinutes: intention.minutesEach, opensLeft: intention.opensLeft };
 }
 
-async function getExtension({ tabId, domain, videoDurationSeconds }) {
-  const sessionKey = sessionKeyFor(tabId, domain);
+async function getExtension({ tabId, domain, videoDurationSeconds, studyPlayer = false }) {
+  const sessionKey = sessionKeyFor(tabId, domain, { studyPlayer });
   if (!sessionKey) return { available: false, why: 'no pass' };
   const { activeSessions = {}, studyPassCapMinutes } = await getStorage(['activeSessions', 'studyPassCapMinutes']);
   const intention = await getIntention(domain);
   return extensionFor(activeSessions[sessionKey], intention, Date.now(), { videoDurationSeconds, studyPassCapMinutes });
 }
 
-async function extendSession({ tabId, domain, minutes, videoDurationSeconds }) {
+async function extendSession({ tabId, domain, minutes, videoDurationSeconds, studyPlayer = false }) {
   // Shares the grant lock: an extension and a fresh open for the same target
   // read the same remaining allowance, so they must not interleave.
   const prior = intentionGrantLocks.get(domain) || Promise.resolve();
-  const work = prior.catch(() => {}).then(() => extendSessionUnlocked({ tabId, domain, minutes, videoDurationSeconds }));
+  const work = prior.catch(() => {}).then(() => extendSessionUnlocked({ tabId, domain, minutes, videoDurationSeconds, studyPlayer }));
   intentionGrantLocks.set(domain, work);
   try { return await work; }
   finally { if (intentionGrantLocks.get(domain) === work) intentionGrantLocks.delete(domain); }
 }
 
-async function extendSessionUnlocked({ tabId, domain, minutes, videoDurationSeconds }) {
-  const sessionKey = sessionKeyFor(tabId, domain);
+async function extendSessionUnlocked({ tabId, domain, minutes, videoDurationSeconds, studyPlayer = false }) {
+  const sessionKey = sessionKeyFor(tabId, domain, { studyPlayer });
   if (!sessionKey) return { denied: 'no pass' };
   const { activeSessions = {}, studyPassCapMinutes } = await getStorage(['activeSessions', 'studyPassCapMinutes']);
   const session = activeSessions[sessionKey];
@@ -5881,7 +6245,7 @@ const DEFERRED_CHANGE_TYPES = [
   'loosen_schedule', 'loosen_app_schedule',
   'narrow_block_scope', 'narrow_app_block_scope', 'allow_accounts', 'allow_channel_ids', 'allow_playlists',
   'allow_reddit', 'loosen_hide_ui', 'disable_all', 'decrease_leave_delay',
-  'increase_reason_free_minutes', 'loosen_study_profile', 'enable_auto_judge_youtube', 'increase_study_pass_cap'
+  'increase_reason_free_minutes', 'loosen_study_profile', 'enable_auto_judge_youtube', 'enable_study_player', 'increase_study_pass_cap'
 ];
 
 async function requestSettingChange({ changeType, domain, newValue }) {
@@ -6102,11 +6466,14 @@ async function settleTabRule(tabId) {
   for (const session of live) await registerSessionRule(tabId, session);
 }
 
-async function endSession({ tabId, domain, reason }) {
+async function endSession({ tabId, domain, reason, studyPlayer = false }) {
   const { activeSessions = {} } = await getStorage(['activeSessions']);
-  const session = readSession(activeSessions, tabId, domain, { live: false });
+  const spKey = studyPlayer && domain ? sessionKeyFor(tabId, domain, { studyPlayer: true }) : null;
+  const session = spKey
+    ? (activeSessions[spKey] || (reason !== 'walked_away' ? readSession(activeSessions, tabId, domain, { live: true }) : null))
+    : readSession(activeSessions, tabId, domain, { live: false });
   const sessionKey = (session && Object.keys(activeSessions).find(key => activeSessions[key] === session)) ||
-    sessionKeyFor(tabId, domain);
+    sessionKeyFor(tabId, domain, { studyPlayer });
   if (!sessionKey) return { ok: true };
 
   if (reason === 'walked_away') {
@@ -6116,8 +6483,10 @@ async function endSession({ tabId, domain, reason }) {
     // and falls through to the normal retire path below. No retire and no tab
     // close here — the client shows its walk-away moment first and owns the
     // close timing, so closing the tab from this side would cut it off.
-    const { activeSessions = {} } = await getStorage(['activeSessions']);
-    if (!readSession(activeSessions, tabId, domain, { live: false })) {
+    const existing = spKey
+      ? activeSessions[spKey]
+      : readSession(activeSessions, tabId, domain, { live: false });
+    if (!existing) {
       await recordWalkAway(domain);
       return { ok: true };
     }

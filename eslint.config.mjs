@@ -152,7 +152,8 @@ export default [
       sourceType: 'script',
       globals: {
         ...globals.browser,
-        AndroidInterface: 'readonly'
+        AndroidInterface: 'readonly',
+        StudyPlayerInterface: 'readonly'
       }
     },
     rules: CORRECTNESS

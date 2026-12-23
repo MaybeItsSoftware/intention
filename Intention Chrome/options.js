@@ -115,7 +115,7 @@ const BOOT_STORAGE_KEYS = [
   'setupComplete', 'setupCompletedAt', 'blockedDomains', 'domainLimits', 'blockedApps',
   'appLimits', 'appLabels', 'serviceReasons', 'pendingChanges', 'userContext',
   'contextProjects', 'contextReasons', 'studyProfile', 'plannedEvents', 'autoJudgeYouTube',
-  'studyPassCapMinutes', 'coachInstructions', 'coachPersonality', 'provider', 'model',
+  'studyPassCapMinutes', 'studyPlayerEnabled', 'coachInstructions', 'coachPersonality', 'provider', 'model',
   'apiKey', 'entitlement', 'leaveDelayMinutes', 'reasonFreeMinutes', 'promptNewApps',
   'coachReadsScreen'
 ];
@@ -1018,7 +1018,7 @@ const EXPORT_VERSION = 2;
 const IMPORTABLE_LIST_KEYS = [
   'blockedDomains', 'domainLimits', 'blockedApps', 'appLimits', 'appLabels',
   'serviceReasons', 'userContext', 'contextProjects', 'contextReasons',
-  'studyProfile', 'plannedEvents', 'autoJudgeYouTube', 'studyPassCapMinutes',
+  'studyProfile', 'plannedEvents', 'autoJudgeYouTube', 'studyPassCapMinutes', 'studyPlayerEnabled',
   'focusPresets', 'coachInstructions', 'coachPersonality', 'leaveDelayMinutes'
 ];
 
@@ -1039,6 +1039,7 @@ function buildExportPayload(state) {
     plannedEvents: sanitizePlannedEvents(state.plannedEvents),
     autoJudgeYouTube: state.autoJudgeYouTube !== false,
     studyPassCapMinutes: normalizeStudyPassCap(state.studyPassCapMinutes),
+    studyPlayerEnabled: state.studyPlayerEnabled !== false,
     focusPresets: sanitizeFocusPresets(state.focusPresets),
     coachInstructions: state.coachInstructions || '',
     coachPersonality: normalizeCoachPersonality(state.coachPersonality),
@@ -1539,6 +1540,7 @@ function describePendingChange(p, labels) {
     case 'increase_reason_free_minutes': return `Visits up to ${normalizeReasonFreeMinutes(p.newValue)} min open without a reason`;
     case 'loosen_study_profile': return `Study profile: ${describeStudyProfileForHuman(p.newValue)}`;
     case 'enable_auto_judge_youtube': return 'Turn automatic YouTube checking back on';
+    case 'enable_study_player': return 'Turn Watch with Intention back on';
     case 'increase_study_pass_cap': return `Maximum study pass length: ${normalizeStudyPassCap(p.newValue)} min`;
     default: return 'A change to your rules';
   }
@@ -3022,15 +3024,43 @@ function wireStudyProfileCard() {
 function renderAutoJudgeCard(state) {
   const btn = document.getElementById('auto-judge-yt-btn');
   const capSelect = document.getElementById('study-pass-cap-select');
+  const spBtn = document.getElementById('study-player-enabled-btn');
   if (btn) btn.setAttribute('aria-checked', String(state?.autoJudgeYouTube !== false));
   if (capSelect) {
     const cap = normalizeStudyPassCap(state?.studyPassCapMinutes);
     const match = [...capSelect.options].some(o => Number(o.value) === cap);
     capSelect.value = match ? String(cap) : String(DEFAULT_STUDY_PASS_CAP_MINUTES);
   }
+  if (spBtn) {
+    spBtn.hidden = !window.intentionApps;
+    spBtn.setAttribute('aria-checked', String(state?.studyPlayerEnabled !== false));
+  }
 }
 
 function wireAutoJudgeCard() {
+  bindOnce('study-player-enabled-btn', 'click', async () => {
+    const state = await getConfig();
+    const cur = state?.studyPlayerEnabled !== false;
+    if (cur) {
+      await sendBg({ action: 'saveSettings', config: { studyPlayerEnabled: false } });
+      renderAutoJudgeCard(await getConfig());
+      setStatus('auto-judge-status', 'Watch with Intention turned off.', 'success');
+      return;
+    }
+    requestLoosening({
+      changeType: 'enable_study_player',
+      domain: null,
+      currentValue: false,
+      newValue: true,
+      title: 'Turn Watch with Intention back on?',
+      subtitle: 'Re-enabling lets shared YouTube links open in Intention\u2019s in-app player under your normal judging and pass rules.',
+      onApproved: async () => {
+        renderAutoJudgeCard(await getConfig());
+        setStatus('auto-judge-status', 'Watch with Intention turned on.', 'success');
+      }
+    });
+  });
+
   bindOnce('auto-judge-yt-btn', 'click', async () => {
     const state = await getConfig();
     const cur = state?.autoJudgeYouTube !== false;

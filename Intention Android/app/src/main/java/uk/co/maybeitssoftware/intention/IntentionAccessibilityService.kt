@@ -1143,7 +1143,9 @@ class IntentionAccessibilityService : AccessibilityService() {
             var bestStart = -1L
             val keys = json.keys()
             while (keys.hasNext()) {
-                val session = json.optJSONObject(keys.next()) ?: continue
+                val sessionKey = keys.next()
+                val session = json.optJSONObject(sessionKey) ?: continue
+                if (StudyPlayerLink.isInAppPlayerSession(sessionKey, session)) continue
                 if (!session.isNull("endedAt")) continue
                 if (!LinkedServices.sameService(session.optString("domain"), key)) continue
                 val start = session.optLong("startTime", 0L)
@@ -1192,6 +1194,7 @@ class IntentionAccessibilityService : AccessibilityService() {
             while (keys.hasNext()) {
                 val sessionKey = keys.next()
                 val session = json.getJSONObject(sessionKey)
+                if (StudyPlayerLink.isInAppPlayerSession(sessionKey, session)) continue
                 val domain = session.optString("domain")
                 // A site and its app share a pass — see LinkedServices.
                 if (LinkedServices.sameService(domain, key)) {

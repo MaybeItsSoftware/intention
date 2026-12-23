@@ -142,4 +142,21 @@
       window.chrome.runtime.sendMessage({ action: 'completeRemoval' }, callback);
     }
   };
+
+  if (typeof StudyPlayerInterface !== 'undefined') {
+    window.intentionStudyPlayer = {
+      getSharedPayload: function() {
+        return StudyPlayerInterface.getSharedPayload();
+      },
+      setPlaybackActive: function(active, videoId, domain) {
+        StudyPlayerInterface.setPlaybackActive(!!active, String(videoId || ''), String(domain || ''));
+      },
+      closePlayer: function() {
+        StudyPlayerInterface.closePlayer();
+      },
+      openFallbackUrl: function(url) {
+        StudyPlayerInterface.openFallbackUrl(String(url || ''));
+      }
+    };
+  }
 })();
