@@ -97,6 +97,7 @@ export default [
       'Intention Android/.gradle/**',
       'Intention Android/**/*.js',
       '!Intention Android/app/src/main/assets/android-bridge.js',
+      '!Intention Android/app/src/main/assets/study-player-bridge.js',
       'tests/harness/**'
     ]
   },
@@ -152,8 +153,21 @@ export default [
       sourceType: 'script',
       globals: {
         ...globals.browser,
-        AndroidInterface: 'readonly',
-        StudyPlayerInterface: 'readonly'
+        AndroidInterface: 'readonly'
+      }
+    },
+    rules: CORRECTNESS
+  },
+
+  // ---- Android Study Player's origin-scoped WebMessageListener bridge ------
+  {
+    files: ['Intention Android/app/src/main/assets/study-player-bridge.js'],
+    languageOptions: {
+      ecmaVersion: 2022,
+      sourceType: 'script',
+      globals: {
+        ...globals.browser,
+        IntentionStudyPlayerPort: 'readonly'
       }
     },
     rules: CORRECTNESS

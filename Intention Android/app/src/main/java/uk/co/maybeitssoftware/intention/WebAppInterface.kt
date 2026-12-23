@@ -294,7 +294,7 @@ class WebAppInterface(
         }
         Handler(Looper.getMainLooper()).post {
             context.startActivity(intent)
-            if (context is CoachingActivity || context is StudyPlayerActivity) {
+            if (context is CoachingActivity) {
                 context.finish()
             }
         }

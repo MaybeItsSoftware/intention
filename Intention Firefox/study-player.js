@@ -131,10 +131,22 @@ function allowReasonBadgeLabel(evaluation, activeSession) {
   }
 }
 
-function readNativeSharedPayload() {
+async function readNativeSharedPayload() {
   try {
     if (window.intentionStudyPlayer && typeof window.intentionStudyPlayer.getSharedPayload === 'function') {
-      const raw = window.intentionStudyPlayer.getSharedPayload();
+      const rawOrPromise = window.intentionStudyPlayer.getSharedPayload();
+      let raw = rawOrPromise;
+      if (rawOrPromise && typeof rawOrPromise.then === 'function') {
+        let timer = null;
+        try {
+          raw = await Promise.race([
+            rawOrPromise,
+            new Promise((resolve) => { timer = setTimeout(() => resolve(null), 2000); })
+          ]);
+        } finally {
+          if (timer !== null) clearTimeout(timer);
+        }
+      }
       if (typeof raw === 'string' && raw) return JSON.parse(raw);
       if (raw && typeof raw === 'object') return raw;
     }
@@ -198,7 +210,8 @@ function initStudyPlayer() {
 
   if (!gateShell || !playerShell) return null;
 
-  const { url: sharedUrl, startSeconds } = parseStudyPlayerParams(window.location.search, readNativeSharedPayload());
+  let { url: sharedUrl, startSeconds } = parseStudyPlayerParams(window.location.search, null);
+  let nativePayloadResolved = false;
 
   let currentEval = null;
   let targetDomain = 'youtube.com';
@@ -341,6 +354,25 @@ function initStudyPlayer() {
   });
 
   async function showPaywall() {
+    // StudyPlayerActivity embeds third-party YouTube iframes and deliberately
+    // omits the billing bridge and config/entitlement messages. Send the user
+    // to the Intention app's settings screen to top up instead.
+    if (window.intentionStudyPlayer && !window.intentionBilling) {
+      showStatusScreen(
+        'Coaching Credit',
+        'Top up coaching credit in the Intention app to keep talking to your coach.',
+        [
+          {
+            label: 'Open Intention',
+            primary: true,
+            onClick: () => {
+              chrome.runtime.sendMessage({ action: 'openOptions', section: 'settings' });
+            }
+          }
+        ]
+      );
+      return;
+    }
     resetGatePanels();
     headingEl.textContent = 'Coaching Credit';
     paywallEl.hidden = false;
@@ -937,6 +969,16 @@ function initStudyPlayer() {
   });
 
   async function evaluateAndRender(gateMode = 'gate') {
+    if (!nativePayloadResolved) {
+      nativePayloadResolved = true;
+      const nativePayload = await readNativeSharedPayload();
+      if (nativePayload) {
+        const merged = parseStudyPlayerParams(window.location.search, nativePayload);
+        sharedUrl = merged.url;
+        startSeconds = merged.startSeconds;
+      }
+    }
+
     if (!sharedUrl) {
       showStatusScreen(
         'Share a YouTube video link',

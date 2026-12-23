@@ -11,7 +11,6 @@ import android.util.Log
 import android.view.View
 import android.view.ViewGroup
 import android.view.WindowManager
-import android.webkit.JavascriptInterface
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
@@ -26,6 +25,9 @@ import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
+import androidx.webkit.JavaScriptReplyProxy
+import androidx.webkit.WebViewCompat
+import androidx.webkit.WebViewFeature
 import org.json.JSONObject
 import java.io.ByteArrayInputStream
 
@@ -37,6 +39,15 @@ import java.io.ByteArrayInputStream
  * accepts the Referer/origin header and `postMessage` API without Error 153),
  * and runs the exact same Layer 0 / Layer 1 / Layer 2 / Layer 3 judging and
  * pass rules as the web extension through `BackgroundJsHelper`.
+ *
+ * Security boundary: this WebView embeds third-party YouTube iframes, so it
+ * NEVER calls `addJavascriptInterface`. All communication with the local
+ * player page goes over `WebViewCompat.addWebMessageListener` scoped to
+ * [PLAYER_ORIGIN] and verified to come from the main frame, with every
+ * operation, background action, and fallback URL validated by
+ * [StudyPlayerBridgePolicy]. If `WEB_MESSAGE_LISTENER` is unsupported on the
+ * device's WebView, the activity fails closed by opening the video in the
+ * browser and finishing.
  */
 class StudyPlayerActivity : AppCompatActivity() {
 
@@ -48,9 +59,9 @@ class StudyPlayerActivity : AppCompatActivity() {
     }
 
     private val mainHandler = Handler(Looper.getMainLooper())
-    private lateinit var rootContainer: FrameLayout
-    private lateinit var webView: WebView
-    private lateinit var fullscreenContainer: FrameLayout
+    private var rootContainer: FrameLayout? = null
+    private var webView: WebView? = null
+    private var fullscreenContainer: FrameLayout? = null
 
     private var customView: View? = null
     private var customViewCallback: WebChromeClient.CustomViewCallback? = null
@@ -62,6 +73,16 @@ class StudyPlayerActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+
+        // Fail closed on WebView builds that lack origin-scoped WebMessageListener:
+        // never fall back to addJavascriptInterface, which would expose bridges
+        // to the embedded YouTube iframe.
+        if (!WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)) {
+            Log.w(TAG, "WEB_MESSAGE_LISTENER unsupported; opening shared video in browser and finishing")
+            failClosedToBrowser(intent)
+            return
+        }
+
         enableEdgeToEdge()
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             window.isNavigationBarContrastEnforced = false
@@ -74,7 +95,7 @@ class StudyPlayerActivity : AppCompatActivity() {
             isAppearanceLightNavigationBars = !palette.dark
         }
 
-        rootContainer = FrameLayout(this).apply {
+        val root = FrameLayout(this).apply {
             layoutParams = ViewGroup.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.MATCH_PARENT
@@ -82,7 +103,7 @@ class StudyPlayerActivity : AppCompatActivity() {
             setBackgroundColor(paperColor)
         }
 
-        webView = WebView(this).apply {
+        val wv = WebView(this).apply {
             layoutParams = FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.MATCH_PARENT
@@ -97,7 +118,7 @@ class StudyPlayerActivity : AppCompatActivity() {
             settings.cacheMode = WebSettings.LOAD_DEFAULT
         }
 
-        fullscreenContainer = FrameLayout(this).apply {
+        val fsContainer = FrameLayout(this).apply {
             layoutParams = FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.MATCH_PARENT
@@ -106,11 +127,14 @@ class StudyPlayerActivity : AppCompatActivity() {
             visibility = View.GONE
         }
 
-        rootContainer.addView(webView)
-        rootContainer.addView(fullscreenContainer)
-        setContentView(rootContainer)
+        root.addView(wv)
+        root.addView(fsContainer)
+        rootContainer = root
+        webView = wv
+        fullscreenContainer = fsContainer
+        setContentView(root)
 
-        ViewCompat.setOnApplyWindowInsetsListener(webView) { view, insets ->
+        ViewCompat.setOnApplyWindowInsetsListener(wv) { view, insets ->
             val bars = insets.getInsets(
                 WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout()
             )
@@ -120,14 +144,25 @@ class StudyPlayerActivity : AppCompatActivity() {
         }
 
         BackgroundJsHelper.init(applicationContext)
-        BillingManager.init(applicationContext)
 
-        webView.addJavascriptInterface(WebAppInterface(this, webView) {
-            closePlayerNow()
-        }, "AndroidInterface")
-        webView.addJavascriptInterface(StudyPlayerBridge(), "StudyPlayerInterface")
+        WebViewCompat.addWebMessageListener(
+            wv,
+            StudyPlayerBridgePolicy.BRIDGE_OBJECT_NAME,
+            setOf(PLAYER_ORIGIN)
+        ) { _, message, sourceOrigin, isMainFrame, replyProxy ->
+            if (!StudyPlayerBridgePolicy.isTrustedCaller(
+                    sourceOrigin = sourceOrigin.toString(),
+                    isMainFrame = isMainFrame,
+                    expectedOrigin = PLAYER_ORIGIN
+                )
+            ) {
+                Log.w(TAG, "Rejected bridge message from untrusted frame: origin=$sourceOrigin main=$isMainFrame")
+                return@addWebMessageListener
+            }
+            handleBridgeMessage(message.data, replyProxy)
+        }
 
-        webView.webViewClient = object : WebViewClient() {
+        wv.webViewClient = object : WebViewClient() {
             override fun shouldInterceptRequest(
                 view: WebView?,
                 request: WebResourceRequest?
@@ -154,7 +189,7 @@ class StudyPlayerActivity : AppCompatActivity() {
             }
         }
 
-        webView.webChromeClient = object : WebChromeClient() {
+        wv.webChromeClient = object : WebChromeClient() {
             override fun onCreateWindow(
                 view: WebView?,
                 isDialog: Boolean,
@@ -175,16 +210,18 @@ class StudyPlayerActivity : AppCompatActivity() {
                 }
                 customView = view
                 customViewCallback = callback
-                fullscreenContainer.removeAllViews()
-                fullscreenContainer.addView(
-                    view,
-                    FrameLayout.LayoutParams(
-                        ViewGroup.LayoutParams.MATCH_PARENT,
-                        ViewGroup.LayoutParams.MATCH_PARENT
+                fullscreenContainer?.apply {
+                    removeAllViews()
+                    addView(
+                        view,
+                        FrameLayout.LayoutParams(
+                            ViewGroup.LayoutParams.MATCH_PARENT,
+                            ViewGroup.LayoutParams.MATCH_PARENT
+                        )
                     )
-                )
-                fullscreenContainer.visibility = View.VISIBLE
-                webView.visibility = View.GONE
+                    visibility = View.VISIBLE
+                }
+                webView?.visibility = View.GONE
                 WindowCompat.getInsetsController(window, window.decorView).apply {
                     hide(WindowInsetsCompat.Type.systemBars())
                     systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
@@ -200,8 +237,13 @@ class StudyPlayerActivity : AppCompatActivity() {
             if (customView != null) {
                 exitCustomView()
             } else {
-                webView.evaluateJavascript("window.onStudyPlayerBack ? (window.onStudyPlayerBack(), true) : false") { result ->
-                    if (result != "true") closePlayerNow()
+                val currentWebView = webView
+                if (currentWebView == null) {
+                    closePlayerNow()
+                } else {
+                    currentWebView.evaluateJavascript("window.onStudyPlayerBack ? (window.onStudyPlayerBack(), true) : false") { result ->
+                        if (result != "true") closePlayerNow()
+                    }
                 }
             }
         }
@@ -212,6 +254,10 @@ class StudyPlayerActivity : AppCompatActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
+        if (webView == null) {
+            failClosedToBrowser(intent)
+            return
+        }
         exitCustomView()
         endActiveSessionIfNeeded()
         loadSharedIntent(intent)
@@ -224,12 +270,12 @@ class StudyPlayerActivity : AppCompatActivity() {
 
     override fun onResume() {
         super.onResume()
-        webView.onResume()
-        webView.evaluateJavascript("window.onStudyPlayerResume && window.onStudyPlayerResume()", null)
+        webView?.onResume()
+        webView?.evaluateJavascript("window.onStudyPlayerResume && window.onStudyPlayerResume()", null)
     }
 
     override fun onPause() {
-        webView.onPause()
+        webView?.onPause()
         super.onPause()
     }
 
@@ -237,13 +283,173 @@ class StudyPlayerActivity : AppCompatActivity() {
         exitCustomView()
         endActiveSessionIfNeeded()
         window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-        try {
-            webView.loadUrl("about:blank")
-            webView.destroy()
-        } catch (e: Exception) {
-            Log.w(TAG, "Error destroying StudyPlayer WebView", e)
+        webView?.let { wv ->
+            if (WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)) {
+                try {
+                    WebViewCompat.removeWebMessageListener(wv, StudyPlayerBridgePolicy.BRIDGE_OBJECT_NAME)
+                } catch (e: Exception) {
+                    Log.w(TAG, "Error removing StudyPlayer WebMessageListener", e)
+                }
+            }
+            try {
+                wv.loadUrl("about:blank")
+                wv.destroy()
+            } catch (e: Exception) {
+                Log.w(TAG, "Error destroying StudyPlayer WebView", e)
+            }
         }
+        webView = null
         super.onDestroy()
+    }
+
+    private fun failClosedToBrowser(source: Intent?) {
+        val parsed = StudyPlayerLink.extractFromSharedText(
+            source?.getStringExtra(Intent.EXTRA_TEXT),
+            source?.getStringExtra(Intent.EXTRA_SUBJECT)
+        )
+        if (parsed == null || !openFallbackInBrowser(parsed.canonicalUrl)) {
+            finish()
+        }
+    }
+
+    private fun handleBridgeMessage(rawJson: String?, replyProxy: JavaScriptReplyProxy) {
+        when (val req = StudyPlayerBridgePolicy.parseBridgeRequest(rawJson)) {
+            is StudyPlayerBridgePolicy.BridgeRequest.GetSharedPayload -> {
+                val data = try {
+                    JSONObject(sharedPayloadJson)
+                } catch (e: Exception) {
+                    JSONObject()
+                }
+                sendReply(
+                    replyProxy,
+                    JSONObject()
+                        .put("id", req.id)
+                        .put("ok", true)
+                        .put("data", data)
+                )
+            }
+            is StudyPlayerBridgePolicy.BridgeRequest.SetPlaybackActive -> {
+                activeVideoId = if (req.active) req.videoId else ""
+                activeSessionDomain = if (req.active) req.domain else ""
+                mainHandler.post {
+                    if (req.active) {
+                        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                    } else {
+                        window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                    }
+                }
+            }
+            is StudyPlayerBridgePolicy.BridgeRequest.ClosePlayer -> {
+                closePlayerNow()
+            }
+            is StudyPlayerBridgePolicy.BridgeRequest.OpenFallbackUrl -> {
+                val opened = openFallbackInBrowser(req.safeUrl)
+                if (req.id != null) {
+                    sendReply(
+                        replyProxy,
+                        JSONObject()
+                            .put("id", req.id)
+                            .put("ok", opened)
+                            .apply { if (!opened) put("error", "Could not open fallback URL") }
+                    )
+                }
+            }
+            is StudyPlayerBridgePolicy.BridgeRequest.SendMessage -> {
+                handleRuntimeDecision(req.id, req.decision, replyProxy)
+            }
+            is StudyPlayerBridgePolicy.BridgeRequest.Rejected -> {
+                Log.w(TAG, "Rejected study player bridge request: ${req.reason}")
+                if (req.id != null) {
+                    sendReply(
+                        replyProxy,
+                        JSONObject()
+                            .put("id", req.id)
+                            .put("ok", false)
+                            .put("error", req.reason)
+                    )
+                }
+            }
+        }
+    }
+
+    private fun handleRuntimeDecision(
+        id: String?,
+        decision: StudyPlayerBridgePolicy.RuntimeDecision,
+        replyProxy: JavaScriptReplyProxy
+    ) {
+        when (decision) {
+            is StudyPlayerBridgePolicy.RuntimeDecision.ClosePlayer -> {
+                closePlayerNow()
+                if (id != null) {
+                    sendReply(
+                        replyProxy,
+                        JSONObject()
+                            .put("id", id)
+                            .put("ok", true)
+                            .put("data", JSONObject().put("ok", true))
+                    )
+                }
+            }
+            is StudyPlayerBridgePolicy.RuntimeDecision.OpenOptions -> {
+                openOptions(decision.section)
+                if (id != null) {
+                    sendReply(
+                        replyProxy,
+                        JSONObject()
+                            .put("id", id)
+                            .put("ok", true)
+                            .put("data", JSONObject().put("ok", true))
+                    )
+                }
+            }
+            is StudyPlayerBridgePolicy.RuntimeDecision.ForwardToBackground -> {
+                BackgroundJsHelper.sendMessage(decision.messageJson) { response ->
+                    if (id != null) {
+                        val sanitized = StudyPlayerBridgePolicy.sanitizeBackgroundResponse(
+                            action = decision.action,
+                            responseJson = response
+                        )
+                        sendReply(
+                            replyProxy,
+                            JSONObject()
+                                .put("id", id)
+                                .put("ok", true)
+                                .put("data", sanitized)
+                        )
+                    }
+                }
+            }
+            is StudyPlayerBridgePolicy.RuntimeDecision.Reject -> {
+                Log.w(TAG, "Rejected study player runtime message: ${decision.reason}")
+                if (id != null) {
+                    sendReply(
+                        replyProxy,
+                        JSONObject()
+                            .put("id", id)
+                            .put("ok", false)
+                            .put("error", decision.reason)
+                    )
+                }
+            }
+        }
+    }
+
+    private fun sendReply(replyProxy: JavaScriptReplyProxy, payload: JSONObject) {
+        val serialized = payload.toString()
+        val deliver = {
+            if (!isFinishing && !isDestroyed) {
+                try {
+                    replyProxy.postMessage(serialized)
+                } catch (e: Exception) {
+                    Log.w(TAG, "Could not post bridge reply", e)
+                }
+            }
+        }
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            deliver()
+        } else {
+            mainHandler.post(deliver)
+        }
     }
 
     private fun loadSharedIntent(source: Intent?) {
@@ -270,7 +476,7 @@ class StudyPlayerActivity : AppCompatActivity() {
                 if (parsed.startSeconds > 0) append("&start=").append(parsed.startSeconds)
             }
         }
-        webView.loadUrl(pageUrl)
+        webView?.loadUrl(pageUrl)
     }
 
     private fun serveLocalAsset(assetPath: String): WebResourceResponse? {
@@ -283,7 +489,7 @@ class StudyPlayerActivity : AppCompatActivity() {
             }
             val stream = if (assetPath == "study-player.html") {
                 val html = assets.open(assetPath).bufferedReader().use { it.readText() }
-                val injected = html.replace("<head>", "<head><script src=\"android-bridge.js\"></script>")
+                val injected = html.replace("<head>", "<head><script src=\"study-player-bridge.js\"></script>")
                 ByteArrayInputStream(injected.toByteArray(Charsets.UTF_8))
             } else {
                 assets.open(assetPath)
@@ -308,9 +514,9 @@ class StudyPlayerActivity : AppCompatActivity() {
     private fun exitCustomView() {
         val current = customView ?: return
         customView = null
-        fullscreenContainer.removeView(current)
-        fullscreenContainer.visibility = View.GONE
-        webView.visibility = View.VISIBLE
+        fullscreenContainer?.removeView(current)
+        fullscreenContainer?.visibility = View.GONE
+        webView?.visibility = View.VISIBLE
         try {
             customViewCallback?.onCustomViewHidden()
         } catch (e: Exception) {
@@ -344,13 +550,30 @@ class StudyPlayerActivity : AppCompatActivity() {
         }
     }
 
-    private fun openFallbackInBrowser(rawUrl: String) {
-        val parsed = StudyPlayerLink.parseYouTubeVideoUrl(rawUrl) ?: return
-        val uri = Uri.parse(parsed.canonicalUrl)
+    private fun openOptions(section: String?) {
+        val target = Intent(this, MainActivity::class.java).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            if (!section.isNullOrEmpty()) putExtra(MainActivity.EXTRA_SECTION, section)
+        }
+        mainHandler.post {
+            exitCustomView()
+            window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            try {
+                startActivity(target)
+            } catch (e: Exception) {
+                Log.w(TAG, "Could not open MainActivity", e)
+            }
+            finish()
+        }
+    }
+
+    private fun openFallbackInBrowser(rawUrl: String): Boolean {
+        val safeUrl = StudyPlayerBridgePolicy.validateFallbackUrl(rawUrl) ?: return false
+        val uri = Uri.parse(safeUrl)
         promotedToFallback = true
         activeSessionDomain = ""
         activeVideoId = ""
-        mainHandler.post {
+        val launch = {
             exitCustomView()
             window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
             val browserIntent = Intent(Intent.ACTION_VIEW, uri).apply {
@@ -374,33 +597,11 @@ class StudyPlayerActivity : AppCompatActivity() {
             }
             finish()
         }
-    }
-
-    private inner class StudyPlayerBridge {
-        @JavascriptInterface
-        fun getSharedPayload(): String = sharedPayloadJson
-
-        @JavascriptInterface
-        fun setPlaybackActive(active: Boolean, videoId: String, domain: String) {
-            activeVideoId = if (active) videoId.trim() else ""
-            activeSessionDomain = if (active) domain.trim() else ""
-            mainHandler.post {
-                if (active) {
-                    window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-                } else {
-                    window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-                }
-            }
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            launch()
+        } else {
+            mainHandler.post(launch)
         }
-
-        @JavascriptInterface
-        fun closePlayer() {
-            closePlayerNow()
-        }
-
-        @JavascriptInterface
-        fun openFallbackUrl(url: String) {
-            openFallbackInBrowser(url)
-        }
+        return true
     }
 }

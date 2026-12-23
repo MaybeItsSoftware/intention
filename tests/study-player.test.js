@@ -873,4 +873,147 @@ describe('Stage 4 shared/study-player.js pure helpers & live player lifecycle', 
     expect(h5.byId['sp-iframe-host'].children).toHaveLength(1);
     vi.restoreAllMocks();
   });
+
+  it('supports async getSharedPayload() from WebMessageListener and directs locked Android users to Intention without billing/config calls', async () => {
+    function makeEl(tag, id = '') {
+      const listeners = {};
+      let _text = '';
+      return {
+        tagName: tag.toUpperCase(),
+        id,
+        className: '',
+        hidden: false,
+        disabled: false,
+        value: '',
+        offsetHeight: 80,
+        style: {},
+        children: [],
+        get textContent() { return _text; },
+        set textContent(v) { _text = String(v == null ? '' : v); this.children = []; },
+        classList: {
+          _set: new Set(),
+          add(c) { this._set.add(c); },
+          remove(c) { this._set.delete(c); },
+          toggle(c, force) { if (force) this._set.add(c); else this._set.delete(c); },
+          contains(c) { return this._set.has(c); }
+        },
+        setAttribute(k, v) { this[k] = v; },
+        getAttribute(k) { return this[k]; },
+        appendChild(child) { this.children.push(child); child.parentNode = this; return child; },
+        append(...nodes) { for (const n of nodes) this.appendChild(n); },
+        remove() {},
+        addEventListener(type, fn) { (listeners[type] = listeners[type] || []).push(fn); },
+        dispatch(type, evt = {}) { for (const fn of listeners[type] || []) fn(evt); },
+        click() {
+          if (typeof this.onclick === 'function') this.onclick();
+          this.dispatch('click', { preventDefault() {} });
+        },
+        focus() {}
+      };
+    }
+
+    const byId = {};
+    for (const id of [
+      'sp-gate-shell', 'sp-player-shell', 'int-heading', 'sp-status-card',
+      'sp-video-card', 'sp-video-title', 'sp-video-meta', 'int-focus',
+      'int-intention', 'int-intention-count', 'int-intention-dots', 'int-intention-lede',
+      'int-judge', 'int-intention-actions', 'int-usage', 'int-credit-note',
+      'int-stats-row', 'int-messages', 'int-paywall', 'int-bottom-bar',
+      'sp-composer', 'int-input', 'int-send', 'int-close',
+      'sp-player-title', 'sp-player-badge', 'sp-timer', 'sp-extend-btn',
+      'sp-done-btn', 'sp-warn-strip', 'sp-iframe-host'
+    ]) {
+      byId[id] = makeEl('div', id);
+    }
+    byId['sp-player-shell'].hidden = true;
+    const sentMessages = [];
+    const doc = {
+      hidden: false,
+      activeElement: null,
+      documentElement: { style: { setProperty() {} } },
+      body: makeEl('body'),
+      getElementById: (id) => byId[id] || null,
+      createElement: (tag) => makeEl(tag),
+      addEventListener: () => {}
+    };
+    const win = {
+      // Empty query string: URL and startSeconds must come from async getSharedPayload().
+      location: { search: '', origin: 'https://maybeitssoftware.co.uk', href: '' },
+      addEventListener() {},
+      close() {},
+      intentionStudyPlayer: {
+        getSharedPayload: () => Promise.resolve({
+          parsed: { canonicalUrl: 'https://www.youtube.com/watch?v=asyncVid123', startSeconds: 45 }
+        }),
+        setPlaybackActive() {},
+        closePlayer() {},
+        openFallbackUrl() {}
+      }
+    };
+    const chrome = {
+      runtime: {
+        lastError: null,
+        sendMessage(msg, cb) {
+          sentMessages.push(msg);
+          if (msg.action === 'evaluateStudyPlayerLink') {
+            Promise.resolve().then(() => cb && cb({
+              ok: true,
+              decision: 'gate',
+              targetDomain: 'youtube.com',
+              videoId: 'asyncVid123',
+              canonicalUrl: 'https://www.youtube.com/watch?v=asyncVid123',
+              autoJudgeYouTube: false,
+              studyPassEligible: false,
+              isShort: false,
+              accessRoute: 'locked',
+              intention: { opens: 0, minutesEach: 10, opensUsed: 0 },
+              video: { videoTitle: 'Async Lecture' }
+            }));
+            return;
+          }
+          if (cb) Promise.resolve().then(() => cb({ ok: true }));
+        }
+      }
+    };
+
+    loadSource(filesForContext('study-player'), {
+      chrome,
+      extraGlobals: { window: win, document: doc, navigator: { userAgent: 'Android' } }
+    });
+    await new Promise(r => setTimeout(r, 20));
+
+    // Resolved shared URL from async getSharedPayload().
+    expect(sentMessages.some(m => m.action === 'evaluateStudyPlayerLink' && m.url === 'https://www.youtube.com/watch?v=asyncVid123')).toBe(true);
+
+    // Click "Top up" on locked Android Study Player (no window.intentionBilling).
+    const topUpBtn = byId['int-intention-actions'].children.find(b => b.textContent === 'Top up');
+    expect(topUpBtn).toBeTruthy();
+    topUpBtn.click();
+    await new Promise(r => setTimeout(r, 15));
+
+    // Must NOT call getConfig / saveEntitlement / mergeEntitlement.
+    expect(sentMessages.some(m => ['getConfig', 'saveEntitlement', 'mergeEntitlement'].includes(m.action))).toBe(false);
+    expect(byId['int-heading'].textContent).toBe('Coaching Credit');
+    expect(byId['sp-status-card'].hidden).toBe(false);
+    const bodyText = byId['sp-status-card'].children[0].textContent;
+    expect(bodyText).not.toMatch(/API key/i);
+    const openAppBtn = byId['sp-status-card'].children[1].children[0];
+    expect(openAppBtn.textContent).toBe('Open Intention');
+    openAppBtn.click();
+    expect(sentMessages.some(m => m.action === 'openOptions' && m.section === 'settings')).toBe(true);
+  });
+
+  it('StudyPlayerActivity never uses addJavascriptInterface and uses origin-scoped WebMessageListener', () => {
+    const activity = readFileSync(
+      join(REPO_ROOT, 'Intention Android', 'app', 'src', 'main', 'java',
+        'uk', 'co', 'maybeitssoftware', 'intention', 'StudyPlayerActivity.kt'),
+      'utf8'
+    );
+    const codeOnly = activity.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/[^\n]*/g, '');
+    expect(codeOnly).not.toMatch(/addJavascriptInterface|JavascriptInterface|AndroidInterface|StudyPlayerInterface/);
+    expect(codeOnly).toContain('WebViewCompat.addWebMessageListener');
+    expect(codeOnly).toContain('WebViewFeature.WEB_MESSAGE_LISTENER');
+    expect(codeOnly).toContain('setOf(PLAYER_ORIGIN)');
+    expect(codeOnly).toContain('isTrustedCaller');
+  });
 });
