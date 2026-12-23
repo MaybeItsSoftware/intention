@@ -197,4 +197,16 @@ class StudyPlayerLinkTest {
         val alarms = ForegroundPass.rebase(sessions, jumpMs = 30_000L, now = now)
         assertTrue(alarms.isEmpty())
     }
+
+    @Test
+    fun encodedTraversalAndOtherHostRequestsAreNotServedOrFetched() {
+        val host = "maybeitssoftware.co.uk"
+        assertNull(StudyPlayerLink.assetPathForLocalUrl("https://$host/intention-study-player/%2e%2e/x.js", host))
+        assertNull(StudyPlayerLink.assetPathForLocalUrl("https://$host/intention-study-player/%2E%2E%2Fx.js", host))
+        assertTrue(StudyPlayerLink.isPlayerHost("https://$host/anything", host))
+        assertTrue(StudyPlayerLink.isPlayerHost("https://MAYBEITSSOFTWARE.co.uk/x", host))
+        assertFalse(StudyPlayerLink.isPlayerHost("https://www.youtube-nocookie.com/embed/x", host))
+        assertFalse(StudyPlayerLink.isPlayerHost("http://$host/x", host))
+        assertFalse(StudyPlayerLink.isPlayerHost(null, host))
+    }
 }

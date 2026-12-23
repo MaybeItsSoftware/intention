@@ -245,7 +245,9 @@ object StudyPlayerLink {
         val path = uri.rawPath ?: return null
         if (!path.startsWith(playerPathPrefix)) return null
         val relative = path.removePrefix(playerPathPrefix).trimStart('/')
-        if (relative.isEmpty() || relative.contains("..") || relative.contains('\\') || relative.contains('\u0000')) {
+        if (relative.isEmpty() || relative.contains("..") || relative.contains('\\') || relative.contains('\u0000') ||
+            relative.contains('%')
+        ) {
             return null
         }
         val ext = relative.substringAfterLast('.', "").lowercase()
@@ -260,6 +262,21 @@ object StudyPlayerLink {
      * must NEVER unlock the native YouTube app or external browsers unless
      * explicitly promoted via embed-disabled fallback.
      */
+    /**
+     * True for any https request to the player's host. Every such request
+     * that [assetPathForLocalUrl] doesn't serve from the APK must be answered
+     * locally with a 404, never fetched from the live site: the bridge trusts
+     * this origin, so live content there must never load in the player.
+     */
+    fun isPlayerHost(url: String?, playerHost: String): Boolean {
+        val uri = try {
+            URI(url?.trim().orEmpty())
+        } catch (e: Exception) {
+            return false
+        }
+        return uri.scheme.equals("https", ignoreCase = true) && uri.host.equals(playerHost, ignoreCase = true)
+    }
+
     fun isInAppPlayerSession(sessionKey: String?, session: JSONObject?): Boolean {
         if (sessionKey != null && sessionKey.startsWith("study_player:")) return true
         return session?.optString("surface") == "study_player"

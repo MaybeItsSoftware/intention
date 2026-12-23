@@ -169,8 +169,10 @@ class StudyPlayerActivity : AppCompatActivity() {
             ): WebResourceResponse? {
                 val url = request?.url?.toString() ?: return null
                 val assetPath = StudyPlayerLink.assetPathForLocalUrl(url, PLAYER_HOST, PLAYER_PATH_PREFIX)
-                    ?: return null
-                return serveLocalAsset(assetPath)
+                if (assetPath != null) return serveLocalAsset(assetPath) ?: notFound()
+                // Anything else on the trusted origin is answered here, never
+                // fetched from the live site (the bridge trusts this origin).
+                return if (StudyPlayerLink.isPlayerHost(url, PLAYER_HOST)) notFound() else null
             }
 
             override fun shouldOverrideUrlLoading(
@@ -500,6 +502,9 @@ class StudyPlayerActivity : AppCompatActivity() {
             null
         }
     }
+
+    private fun notFound(): WebResourceResponse =
+        WebResourceResponse("text/plain", "UTF-8", 404, "Not Found", mapOf("Cache-Control" to "no-store"), ByteArrayInputStream(ByteArray(0)))
 
     private fun mimeTypeFor(path: String): String = when (path.substringAfterLast('.', "").lowercase()) {
         "html" -> "text/html"
