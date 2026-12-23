@@ -115,7 +115,7 @@ export const config = {
     },
     model: process.env.INTENTION_LLM_MODEL || 'gpt-5.6-terra',
     fastModel: process.env.INTENTION_LLM_FAST_MODEL
-      || ((process.env.INTENTION_LLM_PROVIDER || 'openai') === 'anthropic' ? 'claude-haiku-4.5' : 'gpt-5.6-luna'),
+      || ((process.env.INTENTION_LLM_PROVIDER || 'openai') === 'anthropic' ? 'claude-haiku-4-5' : 'gpt-5.6-luna'),
     maxTokens: Number(process.env.INTENTION_LLM_MAX_TOKENS || 1024),
     fastMaxTokens: Number(process.env.INTENTION_LLM_FAST_MAX_TOKENS || 300),
     // USD per million tokens — approximate published provider pricing,
