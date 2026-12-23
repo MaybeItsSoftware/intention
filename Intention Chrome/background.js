@@ -3264,11 +3264,13 @@ async function removePlannedEvent(id) {
   return { ok: true, plannedEvents: next };
 }
 
-function holdStudyProfileDirection(nextRaw, storedRaw) {
+function holdStudyProfileDirection(nextRaw, storedRaw, { seeded = false } = {}) {
   const cur = sanitizeStudyProfile(storedRaw);
   const next = sanitizeStudyProfile(nextRaw);
-  // First-time setup when no modules/projects exist yet saves directly.
-  if (cur.modules.length === 0 && cur.projects.length === 0) {
+  // First-time setup when no modules/projects have EVER existed saves
+  // directly. `seeded` stops clear-all-then-add from counting as first time,
+  // which would let any topic in at once.
+  if (!seeded && cur.modules.length === 0 && cur.projects.length === 0) {
     if (isQuietHoursLoosening(cur.quietHours, next.quietHours)) {
       return { ...next, quietHours: cur.quietHours };
     }
@@ -3307,7 +3309,13 @@ function holdPlannedEventsDirection(nextRaw, storedRaw, now = Date.now()) {
     }
     // Any new event added through saveSettings must satisfy the 3h lead time
     // relative to NOW (declaredAt stamped here, never trusted from caller).
-    const validated = validateNewPlannedEvent(item, out, now);
+    // Checked against every event already stored as well as those accepted
+    // so far, so listing a new event first can't slip past the weekly cap.
+    const kept = list
+      .map(other => (other && other.id ? curById.get(other.id) : null))
+      .filter(Boolean);
+    const known = [...kept, ...out.filter(ev => !kept.includes(ev))];
+    const validated = validateNewPlannedEvent(item, known, now);
     if (validated.ok) out.push(validated.event);
   }
   return sanitizePlannedEvents(out, { now });
@@ -3501,6 +3509,12 @@ async function saveSetup(config) {
 }
 
 async function saveSettings(partial) {
+  // Written only by this function (see the studyProfile hold below); a caller
+  // must not be able to clear it and reopen first-time study-profile setup.
+  if (partial && 'studyProfileSeeded' in partial) {
+    partial = { ...partial };
+    delete partial.studyProfileSeeded;
+  }
   // The one key that must never be written through raw: it is user free text
   // that ends up in a system prompt.
   if (partial && partial.serviceReasons) {
@@ -3561,13 +3575,17 @@ async function saveSettings(partial) {
     partial = { ...partial, reasonFreeMinutes: Math.min(current, next) };
   }
   if (partial && 'studyProfile' in partial) {
-    const { setupComplete: isSetup = false, studyProfile: storedProfile } = await getStorage(['setupComplete', 'studyProfile']);
+    const { setupComplete: isSetup = false, studyProfile: storedProfile, studyProfileSeeded } = await getStorage(['setupComplete', 'studyProfile', 'studyProfileSeeded']);
+    const storedClean = sanitizeStudyProfile(storedProfile);
+    const seeded = studyProfileSeeded === true ||
+      storedClean.modules.length > 0 || storedClean.projects.length > 0;
     partial = {
       ...partial,
       studyProfile: isSetup
-        ? holdStudyProfileDirection(partial.studyProfile, storedProfile)
+        ? holdStudyProfileDirection(partial.studyProfile, storedProfile, { seeded })
         : sanitizeStudyProfile(partial.studyProfile)
     };
+    if (isSetup && seeded && studyProfileSeeded !== true) partial.studyProfileSeeded = true;
   }
   if (partial && 'plannedEvents' in partial) {
     const { setupComplete: isSetup = false, plannedEvents: storedEvents } = await getStorage(['setupComplete', 'plannedEvents']);
@@ -3600,16 +3618,16 @@ async function saveSettings(partial) {
     // it back ON once off is a loosening (must wait until tomorrow or go via coach).
     partial = { ...partial, studyPlayerEnabled: (isSetup && !cur && next) ? false : next };
   }
-  // An active Focus work session cannot be silently cleared or shortened via
-  // saveSettings; ending early must go through stopFocusSession's honest pause.
+  // A running Focus session (work OR break) is read-only here. Clearing it,
+  // shortening it, dropping Pomodoro rounds, switching allowlist->blocklist or
+  // adding allowed sites are all loosenings; ending early must go through
+  // stopFocusSession's honest pause and history entry, and the break through
+  // skipFocusBreak. No UI writes focusSession via saveSettings.
   if (partial && 'focusSession' in partial) {
     const { focusSession: storedFocus } = await getStorage(['focusSession']);
     const live = getFocusState(storedFocus, Date.now());
-    if (live && live.phase === 'work') {
-      const candidate = getFocusState(partial.focusSession, Date.now());
-      if (!candidate || candidate.phase !== 'work' || candidate.endsAt < live.endsAt) {
-        partial = { ...partial, focusSession: live };
-      }
+    if (live) {
+      partial = { ...partial, focusSession: storedFocus };
     } else {
       partial = { ...partial, focusSession: sanitizeFocusSession(partial.focusSession) };
     }

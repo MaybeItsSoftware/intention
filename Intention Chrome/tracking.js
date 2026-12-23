@@ -433,14 +433,17 @@ async function recordGrant(domain, minutes, reason, options) {
 function stampSessionOutcome(daySites, domain, outcome, usedMinutes, category) {
   const sessions = daySites?.[domain]?.sessions;
   if (!Array.isArray(sessions)) return normalizeTrackingCategory(category);
-  const wantedCat = category ? normalizeTrackingCategory(category) : null;
+  // A pass with no category is an ordinary (waste) pass: grantSession writes
+  // `category` only for worthwhile/leisure passes. So a missing category must
+  // look for a waste grant, never take whichever grant is newest, or a study
+  // pass opened later on the same site would swallow distraction minutes and
+  // they would escape the daily limit and the all-time stats.
+  const wantedCat = normalizeTrackingCategory(category);
   let idx = -1;
-  if (wantedCat) {
-    for (let i = sessions.length - 1; i >= 0; i--) {
-      if (sessions[i] && !sessions[i].outcome && normalizeTrackingCategory(sessions[i].category) === wantedCat) {
-        idx = i;
-        break;
-      }
+  for (let i = sessions.length - 1; i >= 0; i--) {
+    if (sessions[i] && !sessions[i].outcome && normalizeTrackingCategory(sessions[i].category) === wantedCat) {
+      idx = i;
+      break;
     }
   }
   if (idx === -1) {
@@ -452,7 +455,7 @@ function stampSessionOutcome(daySites, domain, outcome, usedMinutes, category) {
     }
   }
   const found = idx >= 0 ? sessions[idx] : null;
-  const resolvedCategory = category ? normalizeTrackingCategory(category) : normalizeTrackingCategory(found && found.category);
+  const resolvedCategory = wantedCat;
   if (outcome && found) {
     found.outcome = outcome;
     found.usedMinutes = Math.round(usedMinutes * 10) / 10;
