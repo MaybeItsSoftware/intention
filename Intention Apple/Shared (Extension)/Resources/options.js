@@ -1037,7 +1037,7 @@ function buildExportPayload(state) {
     contextReasons: state.contextReasons || '',
     studyProfile: sanitizeStudyProfile(state.studyProfile),
     plannedEvents: sanitizePlannedEvents(state.plannedEvents),
-    autoJudgeYouTube: state.autoJudgeYouTube !== false,
+    autoJudgeYouTube: state.autoJudgeYouTube === true,
     studyPassCapMinutes: normalizeStudyPassCap(state.studyPassCapMinutes),
     studyPlayerEnabled: state.studyPlayerEnabled !== false,
     focusPresets: sanitizeFocusPresets(state.focusPresets),
@@ -1539,7 +1539,7 @@ function describePendingChange(p, labels) {
     case 'decrease_leave_delay': return `Cool-off: ${formatLeaveDelay(p.newValue) || 'none'}`;
     case 'increase_reason_free_minutes': return `Visits up to ${normalizeReasonFreeMinutes(p.newValue)} min open without a reason`;
     case 'loosen_study_profile': return `Study profile: ${describeStudyProfileForHuman(p.newValue)}`;
-    case 'enable_auto_judge_youtube': return 'Turn automatic YouTube checking back on';
+    case 'enable_auto_judge_youtube': return 'Turn on automatic YouTube checking';
     case 'enable_study_player': return 'Turn Watch with Intention back on';
     case 'increase_study_pass_cap': return `Maximum study pass length: ${normalizeStudyPassCap(p.newValue)} min`;
     default: return 'A change to your rules';
@@ -3025,7 +3025,7 @@ function renderAutoJudgeCard(state) {
   const btn = document.getElementById('auto-judge-yt-btn');
   const capSelect = document.getElementById('study-pass-cap-select');
   const spBtn = document.getElementById('study-player-enabled-btn');
-  if (btn) btn.setAttribute('aria-checked', String(state?.autoJudgeYouTube !== false));
+  if (btn) btn.setAttribute('aria-checked', String(state?.autoJudgeYouTube === true));
   if (capSelect) {
     const cap = normalizeStudyPassCap(state?.studyPassCapMinutes);
     const match = [...capSelect.options].some(o => Number(o.value) === cap);
@@ -3063,7 +3063,7 @@ function wireAutoJudgeCard() {
 
   bindOnce('auto-judge-yt-btn', 'click', async () => {
     const state = await getConfig();
-    const cur = state?.autoJudgeYouTube !== false;
+    const cur = state?.autoJudgeYouTube === true;
     if (cur) {
       await sendBg({ action: 'saveSettings', config: { autoJudgeYouTube: false } });
       renderAutoJudgeCard(await getConfig());
@@ -3075,8 +3075,8 @@ function wireAutoJudgeCard() {
       domain: null,
       currentValue: false,
       newValue: true,
-      title: 'Turn automatic YouTube checking back on?',
-      subtitle: 'Re-enabling automatic checking lets lectures open with a 1-tap study pass without talking to the coach first.',
+      title: 'Turn on automatic YouTube checking?',
+      subtitle: 'Blocked YouTube videos\u2019 details and your study notes will be sent to an AI model, so lectures can open with a 1-tap study pass without talking to the coach first.',
       onApproved: async () => {
         renderAutoJudgeCard(await getConfig());
         setStatus('auto-judge-status', 'Automatic YouTube checking turned on.', 'success');

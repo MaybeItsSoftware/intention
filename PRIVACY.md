@@ -1,6 +1,6 @@
 # Privacy Policy — Intention
 
-_Last updated: 2026-12-21_
+_Last updated: 2026-12-24_
 
 _Published at <https://maybeitssoftware.co.uk/intention/privacy> — that URL is what the App Store and Google Play listings point at, so this file is the source of it and any change here is a change to the published policy._
 
@@ -67,7 +67,7 @@ When you open a blocked site or app and talk to your coach, Intention sends an H
 - The reasons you gave for earlier visits to that same site or app, so the coach can notice when one keeps coming back: today's and the past week's day by day, and the three months before that grouped by repeats (how many times, first and last date, how those visits ended). Reasons for other sites and apps are not included.
 - A short description of the specific thing you were opening, so the coach can talk about it rather than about "a website": the address, the page title, and where one exists a summary — for a YouTube video, its title, channel, channel ID, length, category, playlist title, live status, chapters, and a truncated excerpt of its description; for a thread, its title and forum; for a search, what you typed. Each field is truncated (the address to 500 characters, titles to 200, descriptions/summaries to 400–500).
 
-**Automatic YouTube checking (on by default, switchable off under Settings → Coach → Automatic YouTube check):** when you open a blocked YouTube video (never Shorts or home feeds) and have AI access configured, Intention automatically sends that video's metadata (the fields listed above) together with your saved modules, projects, and "about you" context to a fast model so lectures and study material can open with a 1-tap study pass. That request goes to Intention's backend (`POST /v1/classify`) and its LLM provider on the coaching-credit path, or directly to your chosen provider on the Custom API key path. It does not send your conversation history, usage history, or cookies. Switching it off under Settings → Coach stops these automatic checks immediately; when you are offline or have no credit/key active, no automatic check is sent and the normal gate applies.
+**Automatic YouTube checking (off by default; offered as an unticked option during setup, and changeable any time under Settings → Coach → Automatic YouTube check):** nothing described here is sent unless you turn it on. When it is on and you open a blocked YouTube video (never Shorts or home feeds) and have AI access configured, Intention automatically sends that video's metadata (the fields listed above) together with your saved modules, projects, and "about you" context to a fast model so lectures and study material can open with a 1-tap study pass. That request goes to Intention's backend (`POST /v1/classify`) and its LLM provider on the coaching-credit path, or directly to your chosen provider on the Custom API key path. It does not send your conversation history, usage history, or cookies. Switching it off under Settings → Coach stops these automatic checks immediately; when you are offline or have no credit/key active, no automatic check is sent and the normal gate applies.
 
 Where that request goes depends on which path you're on:
 

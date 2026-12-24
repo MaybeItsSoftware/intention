@@ -1528,7 +1528,7 @@ function applyCheckResult(response) {
   matchedDomain = response.matchedDomain;
   matchedIntention = response.intention || null;
   matchedAccessRoute = response.accessRoute || null;
-  matchedAutoJudgeYouTube = response.autoJudgeYouTube !== false;
+  matchedAutoJudgeYouTube = response.autoJudgeYouTube === true;
   matchedTrustedAllowed = false;
   // Set before any of the branches below render: the gate's subtitle reads it.
   matchedPartId = response.partId || null;

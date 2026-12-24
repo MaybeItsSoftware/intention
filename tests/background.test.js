@@ -6750,6 +6750,7 @@ describe('Stage 2 background: study passes, UC channel IDs, verified playlists, 
       seed: {
         ...CONFIGURED,
         setupComplete: true,
+        autoJudgeYouTube: true, // opt-in: off unless chosen
         blockedDomains: ['youtube.com'],
         domainLimits: { 'youtube.com': { maxGrants: 0, passMinutes: 10 } },
         studyProfile: { modules: [{ name: 'COMP301 Operating Systems' }], projects: [] }
@@ -6816,6 +6817,7 @@ describe('Stage 2 background: study passes, UC channel IDs, verified playlists, 
     const { ctx: lockedCtx } = loadBackground({
       seed: {
         setupComplete: true,
+        autoJudgeYouTube: true,
         provider: '',
         apiKey: '',
         entitlement: { active: false, balanceCredits: 0 },
@@ -6837,6 +6839,7 @@ describe('Stage 2 background: study passes, UC channel IDs, verified playlists, 
       seed: {
         ...CONFIGURED,
         setupComplete: true,
+        autoJudgeYouTube: true,
         blockedDomains: ['youtube.com'],
         domainLimits: { 'youtube.com': { maxGrants: 0 } }
       },
@@ -7254,5 +7257,109 @@ describe('Stage 3 P1.7: multi-window per-weekday schedules in checkPageMatch, sa
     // Approved loosening via applySettingChange persists multi-window schedule cleanly
     await ctx.applySettingChange({ changeType: 'loosen_schedule', domain: 'youtube.com', newValue: weekdaysOnly });
     expect(chrome.storage._store.domainLimits['youtube.com'].schedule.windows).toHaveLength(2);
+  });
+});
+
+describe('Automatic YouTube check is opt-in (off unless explicitly chosen)', () => {
+  const WATCH_URL = 'https://www.youtube.com/watch?v=vidOS010001';
+  const judge = (ctx) => ctx.handleMessage({
+    action: 'judgeYouTubeVideo',
+    domain: 'youtube.com',
+    url: WATCH_URL,
+    pageContext: { url: WATCH_URL, videoTitle: 'Lecture 7: Page Tables', durationSeconds: 3600 }
+  }, { tab: { id: 90 }, url: WATCH_URL });
+  const countingFetch = () => {
+    const calls = { llm: 0 };
+    const fetch = makeMockFetch((url) => {
+      if (String(url).includes('youtube.com/oembed')) return { json: { title: 'Lecture 7: Page Tables', author_name: 'MIT OCW' } };
+      if (String(url).includes('youtube.com/watch')) return { json: '<html></html>' };
+      calls.llm++;
+      return { content: [{ type: 'tool_use', id: 'c', name: 'classify_video', input: { category: 'worthwhile', confidence: 0.94, matchedTopic: 'COMP301', rationale: 'Lecture.' } }] };
+    });
+    return { fetch, calls };
+  };
+  const BASE = {
+    ...CONFIGURED,
+    setupComplete: true,
+    blockedDomains: ['youtube.com'],
+    domainLimits: { 'youtube.com': { maxGrants: 0, passMinutes: 10 } },
+    studyProfile: { modules: [{ name: 'COMP301 Operating Systems' }], projects: [] }
+  };
+
+  it('treats an existing install that never chose as off, and sends nothing', async () => {
+    const { fetch, calls } = countingFetch();
+    const { ctx } = loadBackground({ seed: { ...BASE }, fetch });
+    const cfg = await ctx.handleMessage({ action: 'getConfig' }, EXT_PAGE);
+    expect(cfg.autoJudgeYouTube).toBe(false);
+    const match = await ctx.checkPageMatch('www.youtube.com', 1, null, WATCH_URL);
+    expect(match.autoJudgeYouTube).toBe(false);
+    const res = await judge(ctx);
+    expect(res.status).toBe('disabled');
+    expect(calls.llm).toBe(0);
+  });
+
+  it('keeps an explicit earlier yes', async () => {
+    const { fetch, calls } = countingFetch();
+    const { ctx } = loadBackground({ seed: { ...BASE, autoJudgeYouTube: true }, fetch });
+    const cfg = await ctx.handleMessage({ action: 'getConfig' }, EXT_PAGE);
+    expect(cfg.autoJudgeYouTube).toBe(true);
+    const res = await judge(ctx);
+    expect(res.status).toBe('judged');
+    expect(calls.llm).toBe(1);
+  });
+
+  it('only an explicit true counts: truthy junk stays off', async () => {
+    const { fetch } = countingFetch();
+    const { ctx } = loadBackground({ seed: { ...BASE, autoJudgeYouTube: 'yes' }, fetch });
+    expect((await judge(ctx)).status).toBe('disabled');
+  });
+
+  it('saveSetup on first run writes the wizard choice; absent or unticked stays off', async () => {
+    const first = { ...CONFIGURED, blockedDomains: ['youtube.com'] };
+    const setup = (extra) => ({ action: 'saveSetup', config: { blockedDomains: ['youtube.com'], domainLimits: {}, blockedApps: [], appLimits: {}, ...extra } });
+
+    const { ctx: yesCtx, chrome: yesChrome } = loadBackground({ seed: { ...first } });
+    await yesCtx.handleMessage(setup({ autoJudgeYouTube: true }), EXT_PAGE);
+    expect(yesChrome.storage._store.setupComplete).toBe(true);
+    expect(yesChrome.storage._store.autoJudgeYouTube).toBe(true);
+
+    const { ctx: noCtx, chrome: noChrome } = loadBackground({ seed: { ...first } });
+    await noCtx.handleMessage(setup({ autoJudgeYouTube: false }), EXT_PAGE);
+    expect(noChrome.storage._store.autoJudgeYouTube).toBe(false);
+
+    const { ctx: absentCtx, chrome: absentChrome } = loadBackground({ seed: { ...first } });
+    await absentCtx.handleMessage(setup({}), EXT_PAGE);
+    expect(absentChrome.storage._store.autoJudgeYouTube).toBeUndefined();
+    expect((await absentCtx.handleMessage({ action: 'getConfig' }, EXT_PAGE)).autoJudgeYouTube).toBe(false);
+
+    const { ctx: junkCtx, chrome: junkChrome } = loadBackground({ seed: { ...first } });
+    await junkCtx.handleMessage(setup({ autoJudgeYouTube: 'on' }), EXT_PAGE);
+    expect(junkChrome.storage._store.autoJudgeYouTube).toBe(false);
+  });
+
+  it('re-running setup can switch it off but never on (turning on is a Settings loosening)', async () => {
+    const setup = (v) => ({ action: 'saveSetup', config: { blockedDomains: ['youtube.com'], domainLimits: {}, blockedApps: [], appLimits: {}, autoJudgeYouTube: v } });
+
+    const { ctx: offCtx, chrome: offChrome } = loadBackground({ seed: { ...BASE } });
+    await offCtx.handleMessage(setup(true), EXT_PAGE);
+    expect(offChrome.storage._store.autoJudgeYouTube).toBe(false);
+
+    const { ctx: onCtx, chrome: onChrome } = loadBackground({ seed: { ...BASE, autoJudgeYouTube: true } });
+    await onCtx.handleMessage(setup(true), EXT_PAGE);
+    expect(onChrome.storage._store.autoJudgeYouTube).toBe(true);
+    await onCtx.handleMessage(setup(false), EXT_PAGE);
+    expect(onChrome.storage._store.autoJudgeYouTube).toBe(false);
+  });
+
+  it('after setup, Settings cannot switch a never-chosen install on directly; it is held as a loosening', async () => {
+    const { ctx, chrome } = loadBackground({ seed: { ...BASE } });
+    await ctx.handleMessage({ action: 'saveSettings', config: { autoJudgeYouTube: true } }, EXT_PAGE);
+    expect(chrome.storage._store.autoJudgeYouTube).toBe(false);
+  });
+
+  it('import into a fresh install only turns it on for an explicit true', async () => {
+    const { ctx, chrome } = loadBackground({ seed: { ...CONFIGURED } });
+    await ctx.handleMessage({ action: 'importBlocklist', config: { blockedDomains: ['youtube.com'], blockedApps: [], autoJudgeYouTube: 1 } }, EXT_PAGE);
+    expect(chrome.storage._store.autoJudgeYouTube).toBe(false);
   });
 });

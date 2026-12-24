@@ -33,6 +33,10 @@ let setupServiceAnswers = {};
 // Whether they said yes to telling the coach what each service is for. null
 // until they answer: the per-service pages only exist once it is true.
 let setupWantsReasons = null;
+// The automatic YouTube check opt-in on the access page. null until the user
+// touches the box: the box then shows the stored choice (unticked for anyone
+// who never chose), and Finish sends whatever the box shows.
+let setupAutoJudgeYouTube = null;
 let setupStep = 1;
 let setupStepOrder = [];
 // 'full' is the wizard. 'mac-tour' is the Mac app's short welcome for someone
@@ -169,6 +173,13 @@ function showSetupView(mode = 'full') {
     setupWantsReasons = false;
     showStep(setupStep + 1);
   };
+  const autoJudgeBox = document.getElementById('setup-auto-judge-yt');
+  if (autoJudgeBox) {
+    autoJudgeBox.onchange = () => {
+      setupAutoJudgeYouTube = autoJudgeBox.checked === true;
+      saveSetupDraft();
+    };
+  }
   document.getElementById('setup-purpose-skip-btn').onclick = () => {
     const at = setupStepOrder.indexOf('setup-step-access');
     showStep(at === -1 ? setupStep + 1 : at + 1);
@@ -249,6 +260,7 @@ function computeStepOrder() {
 // finding out on a blocked page, which is the worst moment to buy anything.
 // Buying stays optional: Continue works either way.
 function renderAccessStep() {
+  renderAutoJudgeOptIn();
   const offerEl = document.getElementById('setup-access-offer');
   const how = document.getElementById('setup-access-how');
   const offer = BILLING_MODE === 'store' && setupWantsReasons === true;
@@ -261,6 +273,25 @@ function renderAccessStep() {
   }
   how.textContent = 'The coach runs on coaching credit. Add some now so it\'s ready when you need it, or later from Settings.';
   refreshAccessUI('setup-access-paywall', { compact: true }).catch(() => {});
+}
+
+// Unticked unless the user ticked it here or chose it before. Where the data
+// goes depends on the build: own-key builds talk to the user's provider directly.
+async function renderAutoJudgeOptIn() {
+  const box = document.getElementById('setup-auto-judge-yt');
+  if (!box) return;
+  if (BYOK_IS_PRIMARY) {
+    const sub = document.getElementById('setup-auto-judge-yt-sub');
+    if (sub) sub.textContent = 'If you tick this, whenever you open a blocked YouTube video Intention sends its title, channel, length, category and description, with your modules, projects and “about you” notes, straight to your own AI provider. If it looks like a lecture or study video, you get a 1-tap study pass. Nothing is sent if you leave it unticked. You can change this later in Settings → Coach.';
+  }
+  if (setupAutoJudgeYouTube === null) {
+    let stored = false;
+    try { stored = (await getConfig())?.autoJudgeYouTube === true; } catch (e) {}
+    // The user may have ticked the box while the read was in flight.
+    if (setupAutoJudgeYouTube === null) box.checked = stored;
+    return;
+  }
+  box.checked = setupAutoJudgeYouTube === true;
 }
 
 // Finishing with an empty blocklist produces an install that does nothing at
@@ -394,7 +425,8 @@ function saveSetupDraft() {
     appLimits: setupAppLimits,
     appLabels: setupAppLabels,
     serviceAnswers: setupServiceAnswers,
-    wantsReasons: setupWantsReasons
+    wantsReasons: setupWantsReasons,
+    autoJudgeYouTube: setupAutoJudgeYouTube
   };
   try { chrome.storage.local.set({ [SETUP_DRAFT_KEY]: draft }); } catch (e) {}
 }
@@ -434,6 +466,7 @@ async function restoreSetupDraft() {
   // which is the exact situation the draft exists for.
   setupServiceAnswers = draft.serviceAnswers || migrateLegacyServiceReasons(draft.serviceReasons);
   if (typeof draft.wantsReasons === 'boolean') setupWantsReasons = draft.wantsReasons;
+  if (typeof draft.autoJudgeYouTube === 'boolean') setupAutoJudgeYouTube = draft.autoJudgeYouTube;
 
   // draft.projects / draft.reasons may still be present in a draft written
   // before the general questions were dropped. Nothing reads them now; they go
@@ -1167,7 +1200,12 @@ async function finishSetup() {
       // Only services still on the list, and only where something was written.
       // A blank answer and no answer mean the same thing to the coach, so
       // storing the difference would buy a falsy check and nothing else.
-      serviceReasons: collectServiceReasons()
+      serviceReasons: collectServiceReasons(),
+      // Opt-in: an untouched box keeps whatever was stored (off for anyone who
+      // never chose); background.js only ever turns it on for an explicit true.
+      autoJudgeYouTube: setupAutoJudgeYouTube === null
+        ? existing?.autoJudgeYouTube === true
+        : setupAutoJudgeYouTube === true
     }
   });
 

@@ -152,6 +152,15 @@
              credit for it here rather than discovering it on a blocked page.
              Filled by renderAccessStep in options-wizard.js. -->
         <div id="setup-access-offer" class="setup-scroll" hidden><div id="setup-access-paywall"></div></div>
+        <!-- Opt-in, unticked by default. Plain-language disclosure of what is
+             sent and where; also in Settings → Coach → Automatic YouTube check. -->
+        <label class="setup-optin" for="setup-auto-judge-yt">
+          <input type="checkbox" id="setup-auto-judge-yt">
+          <span class="setup-optin-text">
+            <span class="setup-optin-title">Let AI check blocked YouTube videos for study (optional)</span>
+            <span class="setup-optin-sub" id="setup-auto-judge-yt-sub">If you tick this, whenever you open a blocked YouTube video Intention sends its title, channel, length, category and description, with your modules, projects and “about you” notes, to an AI model through Intention’s server. If it looks like a lecture or study video, you get a 1-tap study pass. Nothing is sent if you leave it unticked. You can change this later in Settings → Coach.</span>
+          </span>
+        </label>
       </section>
 
       <!-- Mac app only. Blocking never depends on the app running — Safari
@@ -454,10 +463,10 @@
                 <h2>Automatic YouTube check</h2>
                 <span class="micro-label">Lectures &amp; study passes</span>
               </div>
-              <button type="button" class="setup-switch" id="auto-judge-yt-btn" role="switch" aria-checked="true">
+              <button type="button" class="setup-switch" id="auto-judge-yt-btn" role="switch" aria-checked="false">
                 <span class="setup-switch-text">
                   <span class="setup-switch-title">Check YouTube videos automatically</span>
-                  <span class="setup-switch-sub">When you open a blocked YouTube video, Intention checks its title, channel, length, category and description against your modules and projects using a fast model, so lectures open with a 1-tap study pass that never counts against your distraction limits or streak. Shorts and feeds are never auto-allowed. Turning this off saves now; turning it back on waits until tomorrow.</span>
+                  <span class="setup-switch-sub">Off unless you turn it on. When it’s on and you open a blocked YouTube video, Intention sends that video’s title, channel, length, category and description, with your modules, projects and “about you” notes, to an AI model: through Intention’s server on coaching credit, or straight to your own AI provider if you use your own key. Lectures then open with a 1-tap study pass that never counts against your distraction limits or streak. Shorts and feeds are never auto-allowed. Turning this off saves now; turning it on waits until tomorrow.</span>
                 </span>
                 <span class="setup-switch-track" aria-hidden="true"><span class="setup-switch-knob"></span></span>
               </button>

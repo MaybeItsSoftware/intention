@@ -1314,6 +1314,10 @@ describe('Stage 2 options UI: YouTube UC... channel IDs, verified playlists, exp
     expect(imported.studyProfile.modules[0].name).toBe('COMP301');
     expect(imported.autoJudgeYouTube).toBe(false);
     expect(imported.studyPassCapMinutes).toBe(120);
+
+    // Opt-in: a backup from someone who never chose says off, an explicit yes survives.
+    expect(ctx.buildExportPayload({ blockedDomains: [] }).autoJudgeYouTube).toBe(false);
+    expect(ctx.buildExportPayload({ blockedDomains: [], autoJudgeYouTube: true }).autoJudgeYouTube).toBe(true);
   });
 
   it('toggles hideUi immediately when turning on and gates turning off via loosen_hide_ui (P2.1)', async () => {

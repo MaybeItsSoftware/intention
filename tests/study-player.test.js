@@ -338,6 +338,7 @@ describe('Stage 4 Study Player passes, judging, extensions, fallback & loosening
       fetch,
       seed: {
         setupComplete: true,
+        autoJudgeYouTube: true, // opt-in: off unless chosen
         provider: 'anthropic',
         apiKey: 'sk-test-key',
         blockedDomains: [],
@@ -409,6 +410,7 @@ describe('Stage 4 Study Player passes, judging, extensions, fallback & loosening
       fetch,
       seed: {
         setupComplete: true,
+        autoJudgeYouTube: true, // opt-in: off unless chosen
         provider: 'anthropic',
         apiKey: 'sk-test',
         blockedDomains: ['youtube.com'],

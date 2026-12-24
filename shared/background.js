@@ -2162,7 +2162,7 @@ async function checkPageMatch(host, tabId, pageContext, url) {
     hideUi,
     setupComplete: !!setupComplete,
     accessRoute: access.route,
-    autoJudgeYouTube: stored.autoJudgeYouTube !== false,
+    autoJudgeYouTube: stored.autoJudgeYouTube === true,
     session,
     intention
   };
@@ -2537,7 +2537,7 @@ async function getFullConfig() {
     contextReasons: stored.contextReasons || '',
     studyProfile: sanitizeStudyProfile(stored.studyProfile),
     plannedEvents: sanitizePlannedEvents(stored.plannedEvents),
-    autoJudgeYouTube: stored.autoJudgeYouTube !== false,
+    autoJudgeYouTube: stored.autoJudgeYouTube === true,
     studyPassCapMinutes: normalizeStudyPassCap(stored.studyPassCapMinutes),
     studyPlayerEnabled: stored.studyPlayerEnabled !== false,
     focusSession,
@@ -3458,8 +3458,8 @@ async function saveSetup(config) {
   // which is what the wizard writes anyway — it has never offered a part rule.
   // On a re-run it is the guard that stops finishing setup a second time from
   // being the way to widen a rule the coach refused an hour ago.
-  const { setupComplete: alreadyComplete = false, blockedDomains: storedDomains = [], blockedApps: storedApps = [] } =
-    await getStorage(['setupComplete', 'blockedDomains', 'blockedApps']);
+  const { setupComplete: alreadyComplete = false, blockedDomains: storedDomains = [], blockedApps: storedApps = [], autoJudgeYouTube: storedAuto } =
+    await getStorage(['setupComplete', 'blockedDomains', 'blockedApps', 'autoJudgeYouTube']);
   const cleanDomainLimits = await limitsForWrite('domainLimits', domainLimits || {});
   const cleanAppLimits = await limitsForWrite('appLimits', appLimits || {});
 
@@ -3486,6 +3486,14 @@ async function saveSetup(config) {
   // direction guard above still runs on whatever WAS sent, regardless.
   put('domainLimits', cleanDomainLimits);
   put('appLimits', cleanAppLimits);
+  // Automatic YouTube check is opt-in: the wizard's box is unticked unless the
+  // user ticks it, and only an explicit `true` turns it on. On a re-run it may
+  // only be switched off here; switching it back on is a loosening and goes
+  // through Settings like every other one.
+  if (given('autoJudgeYouTube')) {
+    const wantsAuto = config.autoJudgeYouTube === true;
+    write.autoJudgeYouTube = alreadyComplete ? (storedAuto === true && wantsAuto) : wantsAuto;
+  }
   // The one thing finishing setup always asserts.
   write.setupComplete = true;
 
@@ -3598,8 +3606,10 @@ async function saveSettings(partial) {
   }
   if (partial && 'autoJudgeYouTube' in partial) {
     const { setupComplete: isSetup = false, autoJudgeYouTube: currentAuto } = await getStorage(['setupComplete', 'autoJudgeYouTube']);
-    const cur = currentAuto !== false;
-    const next = partial.autoJudgeYouTube !== false;
+    // Opt-in: only an explicit `true` is on. Never-chosen (undefined) is off,
+    // so an install that predates the setup question is treated as off too.
+    const cur = currentAuto === true;
+    const next = partial.autoJudgeYouTube === true;
     // Turning auto-judge OFF is tightening (immediate); turning it back ON
     // once off is a loosening (must go through applySettingChange).
     partial = { ...partial, autoJudgeYouTube: (isSetup && !cur && next) ? false : next };
@@ -3776,7 +3786,7 @@ async function importBlocklist(config) {
     }
     if ('studyProfile' in config) write.studyProfile = sanitizeStudyProfile(config.studyProfile);
     if ('plannedEvents' in config) write.plannedEvents = sanitizePlannedEvents(config.plannedEvents);
-    if ('autoJudgeYouTube' in config) write.autoJudgeYouTube = config.autoJudgeYouTube !== false;
+    if ('autoJudgeYouTube' in config) write.autoJudgeYouTube = config.autoJudgeYouTube === true;
     if ('studyPassCapMinutes' in config) write.studyPassCapMinutes = normalizeStudyPassCap(config.studyPassCapMinutes);
     if ('studyPlayerEnabled' in config) write.studyPlayerEnabled = config.studyPlayerEnabled !== false;
     if ('focusPresets' in config) write.focusPresets = sanitizeFocusPresets(config.focusPresets);
@@ -3952,8 +3962,8 @@ async function importBlocklist(config) {
     patch.plannedEvents = holdPlannedEventsDirection(config.plannedEvents, stored.plannedEvents, Date.now());
   }
   if ('autoJudgeYouTube' in config) {
-    const curAuto = stored.autoJudgeYouTube !== false;
-    const nextAuto = config.autoJudgeYouTube !== false;
+    const curAuto = stored.autoJudgeYouTube === true;
+    const nextAuto = config.autoJudgeYouTube === true;
     patch.autoJudgeYouTube = nextAuto;
     if (!curAuto && nextAuto) {
       deferred.push({ changeType: 'enable_auto_judge_youtube', domain: null, newValue: true });
@@ -4422,7 +4432,7 @@ async function evaluateStudyPlayerLink({ tabId, url }) {
     ok: true,
     decision: 'gate',
     targetDomain,
-    autoJudgeYouTube: stored.autoJudgeYouTube !== false,
+    autoJudgeYouTube: stored.autoJudgeYouTube === true,
     studyPassCapMinutes: normalizeStudyPassCap(stored.studyPassCapMinutes),
     accessRoute: access.route,
     intention,
@@ -4486,7 +4496,7 @@ async function judgeYouTubeVideo({ tabId, domain, url, pageContext, manual = fal
     'autoJudgeYouTube', 'studyProfile', 'studyPassCapMinutes', 'contextProjects',
     'userContext', 'fastModel', 'focusSession'
   ]);
-  const autoEnabled = stored.autoJudgeYouTube !== false;
+  const autoEnabled = stored.autoJudgeYouTube === true;
   if (!manual && !autoEnabled) {
     return { status: 'disabled' };
   }
@@ -5399,7 +5409,7 @@ async function handleChat({ tabId, mode, domain, isApp, appLabel, userMessage, c
       else if (changeType === 'allow_channel_ids') acceptanceFallback = `Alright, that channel stays open on ${displayName} from now on.`;
       else if (changeType === 'allow_playlists') acceptanceFallback = `Alright, that verified playlist stays open on ${displayName} from now on.`;
       else if (changeType === 'loosen_study_profile') acceptanceFallback = `Okay, I've updated your study modules and projects.`;
-      else if (changeType === 'enable_auto_judge_youtube') acceptanceFallback = `Alright, automatic YouTube checking is back on.`;
+      else if (changeType === 'enable_auto_judge_youtube') acceptanceFallback = `Alright, automatic YouTube checking is on.`;
       else if (changeType === 'enable_study_player') acceptanceFallback = `Alright, Watch with Intention is back on.`;
       else if (changeType === 'increase_study_pass_cap') acceptanceFallback = `Alright, I've raised the maximum study pass length.`;
       else if (changeType === 'allow_reddit') acceptanceFallback = 'Alright, those Reddit pages stay open from now on.';

@@ -363,6 +363,13 @@ async function main() {
     step = await visibleStep(page);
     record('explains what happens past an intention',
       step.ids.join() === 'setup-step-access', JSON.stringify(step));
+    record('offers the automatic YouTube check as an option',
+      await page.locator('#setup-auto-judge-yt').isVisible());
+    record('and leaves it unticked by default',
+      !(await page.locator('#setup-auto-judge-yt').isChecked()));
+    record('and says what is sent where',
+      /sends its title.*AI model/s.test(await page.locator('#setup-auto-judge-yt-sub').textContent()));
+    await page.locator('#setup-auto-judge-yt').check();
 
     await next(page);
     step = await visibleStep(page);
@@ -382,6 +389,7 @@ async function main() {
     step = await visibleStep(page);
     record('"Skip the rest" goes past the purpose pages',
       step.ids.join() === 'setup-step-access', JSON.stringify(step));
+    record('the YouTube check box remembers the tick', await page.locator('#setup-auto-judge-yt').isChecked());
     await next(page);
 
     await page.click('#setup-save-btn');
@@ -406,6 +414,11 @@ async function main() {
     record('the hand-typed domain kept its own answer',
       stored.serviceReasons?.['some-blog.example']?.purpose === 'Reading one author.');
     record('the draft was cleared on finish', stored.setupDraft === undefined);
+    const auto = await page.evaluate(() => new Promise(done =>
+      chrome.storage.local.get('autoJudgeYouTube', r => done(r.autoJudgeYouTube))));
+    record('a ticked YouTube check reached storage as an explicit yes', auto === true, String(auto));
+    record('and Settings shows it on',
+      (await page.locator('#auto-judge-yt-btn').getAttribute('aria-checked')) === 'true');
 
     // ── The settings row shows it back, and says nothing false about sharing.
     await page.waitForTimeout(200);
