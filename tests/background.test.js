@@ -7536,3 +7536,65 @@ describe('the wait and the line at the gate', () => {
     expect(chrome.storage._store.pendingChanges.map(p => p.changeType)).toEqual(['shorten_gate_pause']);
   });
 });
+
+describe('a site that never opens', () => {
+  const X = { maxGrants: 3, passMinutes: 5, noPasses: true };
+  const seed = (extra = {}) => ({ ...CONFIGURED, setupComplete: true, reasonFreeMinutes: 5, blockedDomains: ['x.com'], domainLimits: { 'x.com': X }, ...extra });
+  const sender = tab(1, 'x.com');
+
+  it('says so to the gate, and refuses a visit with opens still unused', async () => {
+    const { ctx, chrome } = loadBackground({ seed: seed() });
+    expect(await ctx.getIntention('x.com')).toMatchObject({ opens: 0, opensLeft: 0, noPasses: true });
+    const res = await ctx.handleMessage({ action: 'intentionGrant', domain: 'x.com', minutes: 3 }, sender);
+    expect(res.grantedSession).toBeUndefined();
+    expect(res.denied).toBe('blocked');
+    expect(chrome.storage._store.activeSessions || {}).toEqual({});
+  });
+
+  it('refuses the longer allowance as well', async () => {
+    const longerAllowance = { minutes: 60, cadence: 'everyDays', everyDays: 7 };
+    const { ctx } = loadBackground({ seed: seed({ domainLimits: { 'x.com': { ...X, longerAllowance } } }) });
+    const res = await ctx.intentionGrant({ tabId: 1, domain: 'x.com', minutes: 30, useLongerAllowance: true, reason: 'watching the whole of the conference keynote for work' });
+    expect(res.denied).toBe('blocked');
+  });
+
+  it('never reaches the coach, so spends no credit', async () => {
+    const fetch = grantingFetch(5);
+    const { ctx, chrome } = loadBackground({ seed: seed(), fetch });
+    const res = await ctx.handleMessage({ action: 'chat', mode: 'gate', domain: 'x.com', userMessage: 'please' }, sender);
+    expect(res.error).toContain('never open');
+    expect(fetch.calls).toHaveLength(0);
+    expect(chrome.storage._store.activeSessions || {}).toEqual({});
+  });
+
+  it('holds even where a caller forgot to ask', async () => {
+    const { ctx } = loadBackground({ seed: seed() });
+    await expect(ctx.grantSession({ sessionKey: 'tab:1:x.com', tabId: 1, domain: 'x.com', minutes: 5, reason: 'x' })).rejects.toThrow('never opens');
+  });
+
+  it('is not opened by a planned event', async () => {
+    const now = Date.now();
+    const plannedEvents = [{ id: 'e1', title: 'Film night', targets: ['x.com'], startAt: now - 60000, endAt: now + 3600000, declaredAt: now - 5 * 3600000 }];
+    const open = loadBackground({ seed: seed({ plannedEvents, domainLimits: { 'x.com': { maxGrants: 3 } } }) });
+    expect((await open.ctx.checkPageMatch('x.com', 1, null, 'https://x.com/')).plannedEvent).toBeTruthy();
+    const shut = loadBackground({ seed: seed({ plannedEvents }) });
+    expect(await shut.ctx.checkPageMatch('x.com', 1, null, 'https://x.com/')).toMatchObject({ isBlocked: true });
+  });
+
+  it('goes on at once; coming off waits, whether edited, left out or restored from a file', async () => {
+    const { ctx, chrome } = loadBackground({ seed: seed({ domainLimits: { 'x.com': { maxGrants: 3, passMinutes: 5 } } }) });
+    const never = () => chrome.storage._store.domainLimits['x.com'].noPasses === true;
+    await ctx.saveSettings({ domainLimits: { 'x.com': X } });
+    expect(never()).toBe(true);
+    await ctx.saveSettings({ domainLimits: { 'x.com': { maxGrants: 3, passMinutes: 5 } } });
+    expect(never()).toBe(true);
+    await ctx.saveSettings({ domainLimits: {} });
+    expect(never()).toBe(true);
+    await ctx.importBlocklist({ blockedDomains: ['x.com'], blockedApps: [], domainLimits: { 'x.com': { maxGrants: 3, passMinutes: 5 } } });
+    expect(never()).toBe(true);
+    expect(chrome.storage._store.pendingChanges.map(p => p.changeType)).toEqual(['allow_passes']);
+
+    await ctx.applyDuePendingChanges(Date.now() + 2 * 86400000);
+    expect(chrome.storage._store.domainLimits['x.com']).toEqual({ maxGrants: 3, passMinutes: 5 });
+  });
+});

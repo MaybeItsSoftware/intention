@@ -633,6 +633,13 @@ function renderIntentionUI(intention) {
     return;
   }
 
+  // The bottom bar's Leave is the only thing to do here.
+  if (intention.noPasses) {
+    countEl.textContent = 'Never opens';
+    ledeEl.textContent = ownLine || 'You set this site to stay closed.';
+    return;
+  }
+
   countEl.textContent = isDailyTime
     ? intention.visitMinutesMax === 0 && intention.minutesLeft > 0
       ? 'No time left for a visit today'

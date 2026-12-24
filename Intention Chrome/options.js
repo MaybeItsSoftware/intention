@@ -1621,6 +1621,7 @@ function describePendingChange(p, labels) {
       const value = p.newValue || {};
       return `Reddit: ${describeRedditAllowForHuman(value)}`;
     }
+    case 'allow_passes': return `${name} can be opened again`;
     case 'loosen_grayscale': return `${name}: ${describeGrayscale(p.newValue)}`;
     case 'loosen_hide_ui': return `${name}: ${describeHideUiForHuman(p.newValue, name, p.domain)}`;
     case 'disable_all': return 'Clear all blocking rules';
@@ -1743,7 +1744,7 @@ function todayTargets(config) {
   }
   return targets.map(t => {
     const entry = limitEntryFor(t.id, config);
-    return { ...t, entry, intention: resolveIntention(entry) };
+    return { ...t, entry, intention: intentionInForce(entry) };
   });
 }
 
@@ -2007,7 +2008,7 @@ function renderTodayTargets(summary, config) {
       foot.appendChild(extraNote);
     }
 
-    const quickStep = typeof tightenStepFor === 'function' ? tightenStepFor(t.entry) : null;
+    const quickStep = !neverOpens(t.entry) && typeof tightenStepFor === 'function' ? tightenStepFor(t.entry) : null;
     if (quickStep) {
       const lessBtn = document.createElement('button');
       lessBtn.type = 'button';
@@ -2044,7 +2045,7 @@ function renderTodayTargets(summary, config) {
       for (const t of targets) {
         if (dismissedStepDownTargets.has(t.id)) continue;
         const series = perTargetWeek[t.id] || Array(completedDays).fill(0);
-        const suggestion = stepDownSuggestion(t.entry, series);
+        const suggestion = !neverOpens(t.entry) && stepDownSuggestion(t.entry, series);
         if (suggestion) nudges.push({ target: t, suggestion });
       }
     }

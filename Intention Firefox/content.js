@@ -1731,7 +1731,7 @@ async function checkFromStorage(host) {
     }
     return;
   }
-  if (typeof activePlannedEventFor === "function" && activePlannedEventFor(matched, stored.plannedEvents, Date.now(), { focusSession: stored.focusSession })) {
+  if (!neverOpens(partEntry) && activePlannedEventFor(matched, stored.plannedEvents, Date.now(), { focusSession: stored.focusSession })) {
     if (!setupIncomplete) {
       applyPageEnvironment({ rule: partEntry, host: matched });
       subscribePartRuleChanges();
@@ -1741,7 +1741,7 @@ async function checkFromStorage(host) {
   // Opens used today live in dailyStats, which this path deliberately does
   // not read (it is a year of history). The gate asks the background for the
   // live count when it renders; until then it paints the intention alone.
-  matchedIntention = { ...resolveIntention(partEntry), ...gateExtras(stored) };
+  matchedIntention = { ...intentionInForce(partEntry), ...gateExtras(stored) };
   // Likewise minutes: unknown here, so painted as the whole day's, just as
   // opens paint as none used. Left undefined, the gate read a daily budget as
   // spent and sent them to the coach; the grant itself is checked by the
@@ -2960,6 +2960,13 @@ function renderIntentionGateUI({ mode, domain }) {
       );
       choices.appendChild(take);
       holdForGatePause(take, pause, () => paintTake(form.read()));
+      return;
+    }
+
+    if (intention.noPasses) {
+      countEl.textContent = "Never opens";
+      ledeEl.textContent = ownLine || "You set this site to stay closed.";
+      button("Close", "int-solid-btn", leave);
       return;
     }
 

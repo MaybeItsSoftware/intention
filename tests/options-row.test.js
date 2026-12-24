@@ -1436,3 +1436,22 @@ describe('the black and white control', () => {
     expect(on.value).toBe('always');
   });
 });
+
+describe('the never-open switch', () => {
+  const build = (entry) => {
+    config.blockedDomains = ['x.com'];
+    config.domainLimits = { 'x.com': entry };
+    return ctx.buildRowNoPassesField('x.com', 'x.com', entry, async () => {}).children[0];
+  };
+
+  it('saves at once when switched on, and asks before it comes off', async () => {
+    await fire(build({ maxGrants: 2 }), 'change');
+    expect(saved[0].domainLimits['x.com']).toEqual({ maxGrants: 2, noPasses: true });
+    const on = build({ maxGrants: 2, noPasses: true });
+    on.checked = false;
+    await fire(on, 'change');
+    expect(saved).toHaveLength(1);
+    expect(gates[0]).toMatchObject({ changeType: 'allow_passes', domain: 'x.com', newValue: null });
+    expect(on.checked).toBe(true);
+  });
+});

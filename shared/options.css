@@ -2969,6 +2969,9 @@ button.history-more:hover { background: none; color: var(--ink); }
   font-size: 12px;
 }
 
+.row-never-opens { margin: 0; color: var(--text-muted); }
+.row-no-passes { display: flex; margin: 12px 0; }
+
 .row-checkbox {
   display: inline-flex;
   align-items: center;

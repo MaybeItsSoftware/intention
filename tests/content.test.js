@@ -2569,3 +2569,23 @@ describe('the wait and the line at the gate', () => {
     expect(says(dom, 'Go outside.')).toBe(true);
   });
 });
+
+describe('the gate of a site that never opens', () => {
+  afterEach(() => { vi.useRealTimers(); });
+  it('offers the way out and nothing else, with or without the background', async () => {
+    vi.useFakeTimers();
+    const storage = { setupComplete: true, blockedDomains: ['x.com'], domainLimits: { 'x.com': { maxGrants: 3, noPasses: true } } };
+    const answers = {
+      worker(msg, cb) {
+        if (msg.action === 'checkPageMatch') cb({ setupComplete: true, isBlocked: true, matchedDomain: 'x.com', accessRoute: 'hosted', session: null, intention: { opens: 0, opensUsed: 0, noPasses: true } });
+      },
+      storage() {}
+    };
+    for (const [name, sendMessage] of Object.entries(answers)) {
+      const dom = loadContent({ storage, dom: { href: 'https://x.com/home' }, sendMessage });
+      await vi.advanceTimersByTimeAsync(20000);
+      expect(gated(dom), name).toBe(true);
+      expect(dom.created.filter(el => el.tagName === 'button').map(el => el.textContent), name).toEqual(['Close']);
+    }
+  });
+});

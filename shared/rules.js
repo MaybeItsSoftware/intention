@@ -91,6 +91,27 @@ function resolveIntention(entry) {
   return { opens, minutesEach };
 }
 
+// NO PASSES — a site that never opens, whatever its allowance says.
+//
+// Kept beside the allowance rather than written into it as zero opens: zero
+// opens still leaves the coach as a way through, and the allowance is still
+// there when this is switched off. It closes every way of being granted time,
+// planned events included, or "never" could be undone from the gate by
+// planning something for three hours' time. What the user has marked as never
+// blocked (a part, an account, a subreddit) is not a pass and stays open.
+// Sites only: iOS and Android enforce app limits from their own copy of the
+// allowance and do not know this key.
+function neverOpens(entry) {
+  return !!entry && entry.noPasses === true;
+}
+
+// The intention a target is actually held to.
+function intentionInForce(entry) {
+  return neverOpens(entry)
+    ? { opens: 0, minutesEach: INTENTION_DEFAULTS.passMinutes, noPasses: true }
+    : resolveIntention(entry);
+}
+
 // Whether moving a target's base daily intention (ignoring longerAllowance and
 // schedule) gives the user more time.
 function isBaseIntentionLoosening(current, next) {
