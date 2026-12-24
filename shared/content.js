@@ -1633,6 +1633,8 @@ function readGateStorage() {
         "domainLimits",
         "plannedEvents",
         "focusSession",
+        "gatePauseSeconds",
+        "gateLine",
       ],
       (items) => {
         if (chrome.runtime.lastError) {
@@ -1739,7 +1741,7 @@ async function checkFromStorage(host) {
   // Opens used today live in dailyStats, which this path deliberately does
   // not read (it is a year of history). The gate asks the background for the
   // live count when it renders; until then it paints the intention alone.
-  matchedIntention = resolveIntention(partEntry);
+  matchedIntention = { ...resolveIntention(partEntry), ...gateExtras(stored) };
   // Likewise minutes: unknown here, so painted as the whole day's, just as
   // opens paint as none used. Left undefined, the gate read a daily budget as
   // spent and sent them to the coach; the grant itself is checked by the
@@ -2901,6 +2903,8 @@ function renderIntentionGateUI({ mode, domain }) {
       return;
     }
 
+    const pause = mode === "checkin" ? 0 : intention.gatePauseSeconds;
+    const ownLine = mode === "checkin" ? "" : fillGateLine(intention.gateLine, intention);
     const longerAvailable = !!(intention.longerAllowance && intention.longerAllowance.available);
     if (left > 0 || longerAvailable) {
       countEl.textContent = left <= 0 && longerAvailable
@@ -2912,13 +2916,14 @@ function renderIntentionGateUI({ mode, domain }) {
             : `Open ${used + 1} of ${opens} today · ${minutesEach} min`;
       ledeEl.textContent = mode === "checkin"
         ? isDailyTime ? "Done, or use some of today's remaining time?" : "Done, or another open?"
-        : "You set this intention yourself. Is this one of those times?";
+        : ownLine || "You set this intention yourself. Is this one of those times?";
       let take;
-      const form = createIntentionVisitForm(actionsEl, intention, visitDraft, (state) => {
-        if (!take) return;
+      const paintTake = (state) => {
+        if (!take || gatePauseLeft(pause) > 0) return;
         take.disabled = !state.valid;
         take.textContent = intentionTakeLabel(intention, mode, state.minutes);
-      });
+      };
+      const form = createIntentionVisitForm(actionsEl, intention, visitDraft, paintTake);
       // Leaving is the outcome this tool exists for, so it is the button with
       // the weight, and it comes first. Taking the time is still one tap.
       const choices = document.createElement("div");
@@ -2953,8 +2958,8 @@ function renderIntentionGateUI({ mode, domain }) {
           });
         },
       );
-      take.disabled = !form.read().valid;
       choices.appendChild(take);
+      holdForGatePause(take, pause, () => paintTake(form.read()));
       return;
     }
 
@@ -2976,12 +2981,16 @@ function renderIntentionGateUI({ mode, domain }) {
         chrome.runtime.sendMessage({ action: "openOptions", section: "unlock" });
       });
     } else {
-      ledeEl.textContent = isDailyTime
+      ledeEl.textContent = ownLine ? ownLine : isDailyTime
         ? "Today's time is used. If something genuinely needs more, you can make your case to the coach."
         : opens === 0
         ? "You chose not to open this at all. If something genuinely needs it, you can make your case to the coach."
         : "That was today's intention. If something genuinely needs more, you can make your case to the coach.";
-      button("Ask the coach", "int-solid-btn", () => renderChatUI({ mode, domain }));
+      const ask = button("Ask the coach", "int-solid-btn", () => renderChatUI({ mode, domain }));
+      holdForGatePause(ask, pause, () => {
+        ask.disabled = false;
+        ask.textContent = "Ask the coach";
+      });
     }
     button(mode === "checkin" ? "I'm done after all" : "Close", "int-secondary", leave);
   };

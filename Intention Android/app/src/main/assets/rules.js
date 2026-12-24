@@ -221,6 +221,52 @@ function visitNeedsReason(minutes, reasonFreeMinutes) {
   return Number(minutes) > normalizeReasonFreeMinutes(reasonFreeMinutes);
 }
 
+// ===========================================================================
+// AT THE GATE — a wait, and a line in the user's own words
+// ===========================================================================
+//
+// Both are for the whole install. The wait holds the buttons that open the
+// site for a few seconds; leaving is never held. Shortening it is a loosening
+// ('shorten_gate_pause'). The line has no direction, so it saves as written.
+
+const GATE_PAUSE_CHOICES = [0, 5, 10, 20, 30, 60];
+const GATE_LINE_MAX = 140;
+
+function normalizeGatePause(value) {
+  const n = Number(value);
+  return GATE_PAUSE_CHOICES.filter(choice => choice <= n).pop() || 0;
+}
+
+function sanitizeGateLine(value) {
+  return typeof value === 'string' ? value.replace(/\s+/g, ' ').trim().slice(0, GATE_LINE_MAX) : '';
+}
+
+// Both, as the gate reads them alongside the intention: present only when set.
+function gateExtras(stored) {
+  const extras = {};
+  const pause = normalizeGatePause(stored.gatePauseSeconds);
+  const line = sanitizeGateLine(stored.gateLine);
+  if (pause) extras.gatePauseSeconds = pause;
+  if (line) extras.gateLine = line;
+  return extras;
+}
+
+// What is left of today, as "2 opens" or "12 min".
+function leftTodayLabel(intention) {
+  if (!intention) return '';
+  if (intention.mode === 'dailyTime') return `${Math.max(0, Number(intention.minutesLeft) || 0)} min`;
+  const left = intention.opensLeft != null ? Number(intention.opensLeft) || 0
+    : Math.max(0, (Number(intention.opens) || 0) - (Number(intention.opensUsed) || 0));
+  return `${left} ${left === 1 ? 'open' : 'opens'}`;
+}
+
+// The line with today's numbers put in. Anything else in braces is theirs.
+function fillGateLine(line, intention) {
+  return sanitizeGateLine(line)
+    .replace(/\{used_today\}/gi, `${Math.round(Number(intention && intention.minutesUsed) || 0)} min`)
+    .replace(/\{left_today\}/gi, leftTodayLabel(intention));
+}
+
 // Things people type when they have no reason and know it. Matched against
 // the whole answer, not words inside it: "bored of revising, need a break"
 // is a reason; "bored" is not.

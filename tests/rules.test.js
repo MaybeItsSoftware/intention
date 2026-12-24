@@ -970,3 +970,23 @@ describe('grayscale', () => {
     expect(R.isGrayscaleOn({}, now)).toBe(false);
   });
 });
+
+describe('the wait and the line at the gate', () => {
+  it('snaps a wait down to one that is offered, and reads nonsense as none', () => {
+    expect([undefined, null, 'x', -5, 4].map(R.normalizeGatePause)).toEqual([0, 0, 0, 0, 0]);
+    expect([5, '10', 25, 9999].map(R.normalizeGatePause)).toEqual([5, 10, 20, 60]);
+  });
+
+  it('keeps the line to one short line', () => {
+    expect(R.sanitizeGateLine('  Ring\n Mum   instead ')).toBe('Ring Mum instead');
+    expect(R.sanitizeGateLine('x'.repeat(500))).toHaveLength(R.GATE_LINE_MAX);
+    expect(R.sanitizeGateLine({})).toBe('');
+  });
+
+  it("puts today's numbers in, and leaves other braces alone", () => {
+    const line = '{used_today} gone, {left_today} left {today}';
+    expect(R.fillGateLine(line, { opens: 3, opensUsed: 2, minutesUsed: 18 })).toBe('18 min gone, 1 open left {today}');
+    expect(R.fillGateLine(line, { mode: 'dailyTime', minutesUsed: 21, minutesLeft: 9 })).toBe('21 min gone, 9 min left {today}');
+    expect(R.fillGateLine('{used_today}', null)).toBe('0 min');
+  });
+});

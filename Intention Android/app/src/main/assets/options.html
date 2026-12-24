@@ -562,6 +562,22 @@
               <div id="reason-free-control"></div>
             </section>
 
+            <section class="card" id="gate-card" data-section="intentions">
+              <h2>At the gate</h2>
+              <div class="gate-fields">
+                <div class="planned-field">
+                  <label for="gate-pause-select" class="micro-label">Wait before a site can be opened</label>
+                  <select id="gate-pause-select"></select>
+                </div>
+                <div class="planned-field">
+                  <label for="gate-line-input" class="micro-label">A line to yourself</label>
+                  <input type="text" id="gate-line-input" maxlength="140" placeholder="e.g. Is this what you sat down to do?" aria-describedby="gate-line-help">
+                  <p class="gate-line-help" id="gate-line-help">{used_today} and {left_today} become today’s numbers.</p>
+                </div>
+              </div>
+              <div id="gate-status" class="status" role="status" aria-live="polite"></div>
+            </section>
+
             <section class="card" id="planned-events-card" data-section="intentions">
               <div class="card-head">
                 <h2>Planned events</h2>

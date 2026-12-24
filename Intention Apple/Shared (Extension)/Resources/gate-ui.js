@@ -803,6 +803,30 @@ function intentionTakeLabel(intention, mode, minutes) {
   return chosen ? `Open for ${length}` : 'Open';
 }
 
+// The wait the user put in front of opening anything (gatePauseSeconds). One
+// deadline for the life of the gate, so a repaint does not start it again.
+let gatePauseEndsAt = 0;
+
+function gatePauseLeft(seconds) {
+  const total = normalizeGatePause(seconds);
+  if (!total) return 0;
+  if (!gatePauseEndsAt) gatePauseEndsAt = Date.now() + total * 1000;
+  return Math.max(0, Math.ceil((gatePauseEndsAt - Date.now()) / 1000));
+}
+
+// Holds `button` until the wait is over, then hands it back to `release`,
+// which gives it its own words and state again.
+function holdForGatePause(button, seconds, release) {
+  const left = gatePauseLeft(seconds);
+  if (left <= 0) {
+    release();
+    return;
+  }
+  button.disabled = true;
+  button.textContent = `Wait ${left} s`;
+  setTimeout(() => holdForGatePause(button, seconds, release), 250);
+}
+
 // The conversation itself: a thinking bubble, a request, and a reply typed
 // into that same bubble — plus everything that can go wrong on the way.
 //

@@ -7504,3 +7504,35 @@ describe('grayscale', () => {
     }
   });
 });
+
+describe('the wait and the line at the gate', () => {
+  const seeded = (extra = {}) => loadBackground({ seed: { ...CONFIGURED, setupComplete: true, ...extra } });
+
+  it('reach the gate with the intention, and only when set', async () => {
+    const plain = await seeded().ctx.getIntention('instagram.com');
+    expect('gatePauseSeconds' in plain || 'gateLine' in plain).toBe(false);
+    const set = await seeded({ gatePauseSeconds: 10, gateLine: 'Ring Mum.' }).ctx.getIntention('instagram.com');
+    expect(set).toMatchObject({ gatePauseSeconds: 10, gateLine: 'Ring Mum.' });
+  });
+
+  it('a longer wait saves at once and a shorter one is held', async () => {
+    const { ctx, chrome } = seeded({ gatePauseSeconds: 10 });
+    await ctx.saveSettings({ gatePauseSeconds: 30 });
+    expect(chrome.storage._store.gatePauseSeconds).toBe(30);
+    await ctx.saveSettings({ gatePauseSeconds: 0 });
+    expect(chrome.storage._store.gatePauseSeconds).toBe(30);
+    await ctx.requestSettingChange({ changeType: 'shorten_gate_pause', newValue: 0 });
+    expect(chrome.storage._store.gatePauseSeconds).toBe(30);
+    await ctx.applyDuePendingChanges(Date.now() + 2 * 86400000);
+    expect(chrome.storage._store.gatePauseSeconds).toBe(0);
+    expect(await ctx.applySettingChange({ changeType: 'shorten_gate_pause', newValue: 5 })).toBe(null);
+  });
+
+  it('a restored backup cannot shorten the wait today', async () => {
+    const { ctx, chrome } = seeded({ gatePauseSeconds: 20, blockedDomains: [], blockedApps: [] });
+    await ctx.importBlocklist({ blockedDomains: [], blockedApps: [], gatePauseSeconds: 0, gateLine: ' From  a file ' });
+    expect(chrome.storage._store.gatePauseSeconds).toBe(20);
+    expect(chrome.storage._store.gateLine).toBe('From a file');
+    expect(chrome.storage._store.pendingChanges.map(p => p.changeType)).toEqual(['shorten_gate_pause']);
+  });
+});

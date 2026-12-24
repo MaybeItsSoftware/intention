@@ -585,6 +585,8 @@ function renderIntentionUI(intention) {
     return;
   }
 
+  const pause = mode === 'checkin' ? 0 : intention.gatePauseSeconds;
+  const ownLine = mode === 'checkin' ? '' : fillGateLine(intention.gateLine, intention);
   const longerAvailable = !!(intention.longerAllowance && intention.longerAllowance.available);
   if (left > 0 || longerAvailable) {
     countEl.textContent = left <= 0 && longerAvailable
@@ -596,13 +598,14 @@ function renderIntentionUI(intention) {
           : `Open ${used + 1} of ${opens} today \u00b7 ${minutesEach} min`;
     ledeEl.textContent = mode === 'checkin'
       ? isDailyTime ? "Done, or use some of today's remaining time?" : 'Done, or another open?'
-      : 'You set this intention yourself. Is this one of those times?';
+      : ownLine || 'You set this intention yourself. Is this one of those times?';
     let take;
-    const form = createIntentionVisitForm(actionsEl, intention, intentionVisitDraft, (state) => {
-      if (!take) return;
+    const paintTake = (state) => {
+      if (!take || gatePauseLeft(pause) > 0) return;
       take.disabled = !state.valid;
       take.textContent = intentionTakeLabel(intention, mode, state.minutes);
-    });
+    };
+    const form = createIntentionVisitForm(actionsEl, intention, intentionVisitDraft, paintTake);
     // The bottom bar's Leave is the weighted button on this page; taking the
     // time is the quieter one, as it is on the browser gate.
     take = button(intentionTakeLabel(intention, mode, form.read().minutes), 'int-outline-btn', async () => {
@@ -626,7 +629,7 @@ function renderIntentionUI(intention) {
       take.disabled = !form.read().valid;
       ledeEl.textContent = "Couldn't open a pass. Please try again.";
     });
-    take.disabled = !form.read().valid;
+    holdForGatePause(take, pause, () => paintTake(form.read()));
     return;
   }
 
@@ -652,17 +655,21 @@ function renderIntentionUI(intention) {
       });
       return;
     }
-    ledeEl.textContent = isDailyTime
+    ledeEl.textContent = ownLine ? ownLine : isDailyTime
       ? "Today's time is used. If something genuinely needs more, you can make your case to the coach."
       : opens === 0
       ? 'You chose not to open this at all. If something genuinely needs it, you can make your case to the coach.'
       : "That was today's intention. If something genuinely needs more, you can make your case to the coach.";
-    button('Ask the coach', 'int-solid-btn', () => {
+    const ask = button('Ask the coach', 'int-solid-btn', () => {
       panel.hidden = true;
       heading.textContent = mode === 'checkin' ? "Time's up." : 'Why are you here?';
       if (composer) composer.style.display = '';
       document.getElementById('int-stats-row').style.display = '';
       renderCoachUI();
+    });
+    holdForGatePause(ask, pause, () => {
+      ask.disabled = false;
+      ask.textContent = 'Ask the coach';
     });
   });
 }

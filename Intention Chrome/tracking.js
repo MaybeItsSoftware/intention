@@ -99,6 +99,7 @@ const CONFIG_KEYS = [
   // When the gate starts asking for a reason. Same argument: set in the app,
   // enforced by Safari's gate too.
   'reasonFreeMinutes',
+  'gatePauseSeconds', 'gateLine',
   // Smart coaching & classification settings (Stage 2).
   'studyProfile',
   'plannedEvents',

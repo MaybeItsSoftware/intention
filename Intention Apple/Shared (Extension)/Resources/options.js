@@ -116,7 +116,7 @@ const BOOT_STORAGE_KEYS = [
   'appLimits', 'appLabels', 'serviceReasons', 'pendingChanges', 'userContext',
   'contextProjects', 'contextReasons', 'studyProfile', 'plannedEvents', 'autoJudgeYouTube',
   'studyPassCapMinutes', 'studyPlayerEnabled', 'coachInstructions', 'coachPersonality', 'provider', 'model',
-  'apiKey', 'entitlement', 'leaveDelayMinutes', 'reasonFreeMinutes', 'promptNewApps',
+  'apiKey', 'entitlement', 'leaveDelayMinutes', 'reasonFreeMinutes', 'gatePauseSeconds', 'gateLine', 'promptNewApps',
   'coachReadsScreen'
 ];
 
@@ -894,6 +894,7 @@ function renderCoachPersonalityCard(currentPersonality) {
   renderDomains(state.blockedDomains || [], state.domainLimits || {}, state.serviceReasons || {});
   renderPendingChanges(state);
   renderReasonFreeMinutes(state);
+  renderGateCard(state);
   renderPlannedEventsCard(state);
   wirePlannedEventsCard();
   renderFocusCard(state);
@@ -1020,7 +1021,7 @@ const IMPORTABLE_LIST_KEYS = [
   'blockedDomains', 'domainLimits', 'blockedApps', 'appLimits', 'appLabels',
   'serviceReasons', 'userContext', 'contextProjects', 'contextReasons',
   'studyProfile', 'plannedEvents', 'autoJudgeYouTube', 'studyPassCapMinutes', 'studyPlayerEnabled',
-  'focusPresets', 'coachInstructions', 'coachPersonality', 'leaveDelayMinutes'
+  'focusPresets', 'coachInstructions', 'coachPersonality', 'leaveDelayMinutes', 'gatePauseSeconds', 'gateLine'
 ];
 
 function buildExportPayload(state) {
@@ -1044,7 +1045,9 @@ function buildExportPayload(state) {
     focusPresets: sanitizeFocusPresets(state.focusPresets),
     coachInstructions: state.coachInstructions || '',
     coachPersonality: normalizeCoachPersonality(state.coachPersonality),
-    leaveDelayMinutes: normalizeLeaveDelay(state.leaveDelayMinutes)
+    leaveDelayMinutes: normalizeLeaveDelay(state.leaveDelayMinutes),
+    gatePauseSeconds: normalizeGatePause(state.gatePauseSeconds),
+    gateLine: sanitizeGateLine(state.gateLine)
   };
 }
 
@@ -1510,6 +1513,47 @@ function renderReasonFreeMinutes(state) {
   }));
 }
 
+// The wait and the user's own line, both shown by every gate.
+function renderGateCard(state) {
+  const select = document.getElementById('gate-pause-select');
+  const line = document.getElementById('gate-line-input');
+  if (!select || !line || !state) return;
+  const current = normalizeGatePause(state.gatePauseSeconds);
+  select.textContent = '';
+  for (const seconds of GATE_PAUSE_CHOICES) {
+    const option = document.createElement('option');
+    option.value = String(seconds);
+    option.textContent = seconds ? `${seconds} seconds` : 'No wait';
+    select.appendChild(option);
+  }
+  select.value = String(current);
+  select.onchange = async () => {
+    const next = normalizeGatePause(select.value);
+    const repaint = async () => renderGateCard(await getConfig());
+    if (next > current) {
+      await sendBg({ action: 'saveSettings', config: { gatePauseSeconds: next } });
+      await repaint();
+      return;
+    }
+    select.value = String(current);
+    requestLoosening({
+      changeType: 'shorten_gate_pause',
+      domain: null,
+      currentValue: current,
+      newValue: next,
+      title: next ? `Shorten the wait to ${next} seconds?` : 'Take away the wait?',
+      subtitle: `It is ${current} seconds now, on every site and app.`,
+      onApproved: repaint
+    });
+  };
+  if (document.activeElement !== line) line.value = state.gateLine || '';
+  line.onchange = async () => {
+    line.value = sanitizeGateLine(line.value);
+    await sendBg({ action: 'saveSettings', config: { gateLine: line.value } });
+    setStatus('gate-status', 'Saved.', 'success');
+  };
+}
+
 // What is waiting for tomorrow, and a way to take it back. Taking one back is
 // a tightening, so it is free and immediate.
 function renderPendingChanges(state) {
@@ -1581,6 +1625,8 @@ function describePendingChange(p, labels) {
     case 'loosen_hide_ui': return `${name}: ${describeHideUiForHuman(p.newValue, name, p.domain)}`;
     case 'disable_all': return 'Clear all blocking rules';
     case 'decrease_leave_delay': return `Cool-off: ${formatLeaveDelay(p.newValue) || 'none'}`;
+    case 'shorten_gate_pause': return normalizeGatePause(p.newValue)
+      ? `Wait ${normalizeGatePause(p.newValue)} seconds at the gate` : 'No wait at the gate';
     case 'increase_reason_free_minutes': return `Visits up to ${normalizeReasonFreeMinutes(p.newValue)} min open without a reason`;
     case 'loosen_study_profile': return `Study profile: ${describeStudyProfileForHuman(p.newValue)}`;
     case 'enable_auto_judge_youtube': return 'Turn on automatic YouTube checking';

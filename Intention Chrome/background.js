@@ -2445,11 +2445,12 @@ async function getAccess(sender) {
 // yesterday rather than the one it replaced.
 async function getIntention(domain) {
   await applyDuePendingChanges();
-  const stored = await getStorage(['domainLimits', 'appLimits', 'activeSessions', 'reasonFreeMinutes', 'longerAllowanceUses']);
+  const stored = await getStorage(['domainLimits', 'appLimits', 'activeSessions', 'reasonFreeMinutes', 'longerAllowanceUses', 'gatePauseSeconds', 'gateLine']);
   const entry = limitEntryFor(domain, stored);
   const resolved = {
     ...resolveIntention(entry),
-    reasonFreeMinutes: normalizeReasonFreeMinutes(stored.reasonFreeMinutes)
+    reasonFreeMinutes: normalizeReasonFreeMinutes(stored.reasonFreeMinutes),
+    ...gateExtras(stored)
   };
   const longerAvail = longerAllowanceAvailability(entry, (stored.longerAllowanceUses || {})[domain], Date.now());
   const longerExtra = longerAvail.enabled ? { longerAllowance: longerAvail } : {};
@@ -2488,7 +2489,7 @@ async function getIntention(domain) {
       ))
     };
   }
-  const { opens, minutesEach, reasonFreeMinutes } = resolved;
+  const { opens, minutesEach } = resolved;
   // Opens are counted by grants, but a day can also have been spent in
   // minutes: a target switched from a daily budget to opens after its 30
   // minutes were used had one grant on the books, and so two "free" opens
@@ -2506,7 +2507,7 @@ async function getIntention(domain) {
   const byMinutes = minutesEach > 0 ? Math.ceil(Math.round(freeMinutes * 10) / 10 / minutesEach) : 0;
   const byGrants = Math.max(0, stats.grantsToday - (stats.negotiatedToday || 0));
   const opensUsed = Math.min(opens, Math.max(byGrants, byMinutes));
-  return { opens, minutesEach, reasonFreeMinutes, opensUsed, opensLeft: Math.max(0, opens - opensUsed), ...longerExtra,
+  return { ...resolved, opensUsed, minutesUsed: Math.round(Number(display.dailyStats?.[dateKey()]?.[domain]?.minutes) || 0), opensLeft: Math.max(0, opens - opensUsed), ...longerExtra,
     ...lastVisitFor(display.dailyStats, domain) };
 }
 
@@ -2566,7 +2567,7 @@ function sanitizeServiceReasons(raw) {
 async function getFullConfig() {
   await applyDuePendingChanges();
   await reconcileFocusSession(Date.now());
-  const keys = ['provider', 'apiKey', 'model', 'fastModel', 'userContext', 'contextProjects', 'contextReasons', 'studyProfile', 'plannedEvents', 'autoJudgeYouTube', 'studyPassCapMinutes', 'studyPlayerEnabled', 'coachInstructions', 'coachPersonality', 'blockedDomains', 'domainLimits', 'blockedApps', 'appLimits', 'appLabels', 'serviceReasons', 'setupComplete', 'entitlement', 'backendUrl', 'leaveDelayMinutes', 'reasonFreeMinutes', 'setupCompletedAt', 'pendingChanges', 'screenTimeClearPending', 'promptNewApps', 'coachReadsScreen', 'focusSession', 'focusHistory', 'focusPresets'];
+  const keys = ['provider', 'apiKey', 'model', 'fastModel', 'userContext', 'contextProjects', 'contextReasons', 'studyProfile', 'plannedEvents', 'autoJudgeYouTube', 'studyPassCapMinutes', 'studyPlayerEnabled', 'coachInstructions', 'coachPersonality', 'blockedDomains', 'domainLimits', 'blockedApps', 'appLimits', 'appLabels', 'serviceReasons', 'setupComplete', 'entitlement', 'backendUrl', 'leaveDelayMinutes', 'reasonFreeMinutes', 'gatePauseSeconds', 'gateLine', 'setupCompletedAt', 'pendingChanges', 'screenTimeClearPending', 'promptNewApps', 'coachReadsScreen', 'focusSession', 'focusHistory', 'focusPresets'];
   const stored = await getStorage(keys);
   const access = await resolveAIRoute();
   const now = Date.now();
@@ -2608,6 +2609,8 @@ async function getFullConfig() {
     // nothing selected. normalizeLeaveDelay only ever snaps down.
     leaveDelayMinutes: normalizeLeaveDelay(stored.leaveDelayMinutes),
     reasonFreeMinutes: normalizeReasonFreeMinutes(stored.reasonFreeMinutes),
+    gatePauseSeconds: normalizeGatePause(stored.gatePauseSeconds),
+    gateLine: sanitizeGateLine(stored.gateLine),
     setupCompletedAt: Number(stored.setupCompletedAt) || 0,
     screenTimeClearPending: stored.screenTimeClearPending === true,
     promptNewApps: stored.promptNewApps !== false,
@@ -3656,6 +3659,14 @@ async function saveSettings(partial) {
     const next = normalizeReasonFreeMinutes(partial.reasonFreeMinutes);
     partial = { ...partial, reasonFreeMinutes: Math.min(current, next) };
   }
+  // A longer wait at the gate is free; a shorter one is 'shorten_gate_pause'.
+  if (partial && 'gatePauseSeconds' in partial) {
+    const { gatePauseSeconds: currentPause } = await getStorage(['gatePauseSeconds']);
+    partial = { ...partial, gatePauseSeconds: Math.max(normalizeGatePause(currentPause), normalizeGatePause(partial.gatePauseSeconds)) };
+  }
+  if (partial && 'gateLine' in partial) {
+    partial = { ...partial, gateLine: sanitizeGateLine(partial.gateLine) };
+  }
   if (partial && 'studyProfile' in partial) {
     const { setupComplete: isSetup = false, studyProfile: storedProfile, studyProfileSeeded } = await getStorage(['setupComplete', 'studyProfile', 'studyProfileSeeded']);
     const storedClean = sanitizeStudyProfile(storedProfile);
@@ -3831,7 +3842,7 @@ async function importBlocklist(config) {
 
   const stored = await getStorage([
     'setupComplete', 'blockedDomains', 'domainLimits', 'blockedApps', 'appLimits',
-    'appLabels', 'serviceReasons', 'leaveDelayMinutes', 'reasonFreeMinutes',
+    'appLabels', 'serviceReasons', 'leaveDelayMinutes', 'reasonFreeMinutes', 'gatePauseSeconds',
     'studyProfile', 'plannedEvents', 'autoJudgeYouTube', 'studyPassCapMinutes', 'studyPlayerEnabled', 'userContext'
   ]);
 
@@ -3869,6 +3880,8 @@ async function importBlocklist(config) {
     if ('focusPresets' in config) write.focusPresets = sanitizeFocusPresets(config.focusPresets);
     if ('coachPersonality' in config) write.coachPersonality = normalizeCoachPersonality(config.coachPersonality);
     if ('leaveDelayMinutes' in config) write.leaveDelayMinutes = normalizeLeaveDelay(config.leaveDelayMinutes);
+    if ('gatePauseSeconds' in config) write.gatePauseSeconds = normalizeGatePause(config.gatePauseSeconds);
+    if ('gateLine' in config) write.gateLine = sanitizeGateLine(config.gateLine);
     if ('reasonFreeMinutes' in config) write.reasonFreeMinutes = normalizeReasonFreeMinutes(config.reasonFreeMinutes);
     await setStorage(write);
     await syncBlockingRules();
@@ -4032,6 +4045,13 @@ async function importBlocklist(config) {
     patch.reasonFreeMinutes = nextFree;
     if (nextFree > curFree) {
       deferred.push({ changeType: 'increase_reason_free_minutes', domain: null, newValue: nextFree });
+    }
+  }
+  if ('gateLine' in config) patch.gateLine = config.gateLine;
+  if ('gatePauseSeconds' in config) {
+    patch.gatePauseSeconds = normalizeGatePause(config.gatePauseSeconds);
+    if (patch.gatePauseSeconds < normalizeGatePause(stored.gatePauseSeconds)) {
+      deferred.push({ changeType: 'shorten_gate_pause', domain: null, newValue: patch.gatePauseSeconds });
     }
   }
   if ('studyProfile' in config) {
@@ -4250,7 +4270,7 @@ const APP_CHANGE_TYPES = [
 // render a per-domain usage line, and that nothing may look them up in
 // appLabels.
 const GLOBAL_CHANGE_TYPES = [
-  'disable_all', 'uninstall', 'decrease_leave_delay', 'increase_reason_free_minutes',
+  'disable_all', 'uninstall', 'decrease_leave_delay', 'increase_reason_free_minutes', 'shorten_gate_pause',
   'loosen_study_profile', 'enable_auto_judge_youtube', 'enable_study_player', 'increase_study_pass_cap'
 ];
 
@@ -5514,6 +5534,7 @@ async function handleChat({ tabId, mode, domain, isApp, appLabel, userMessage, c
           : `Understood. I've stepped out of the way. Go ahead and remove it. Look after yourself.`;
       }
       else if (changeType === 'decrease_leave_delay') acceptanceFallback = `Alright, I've shortened the wait on removing Intention.`;
+      else if (changeType === 'shorten_gate_pause') acceptanceFallback = `Alright, the wait at the gate is shorter from now on.`;
       else if (changeType === 'increase_reason_free_minutes') acceptanceFallback = `Alright, short visits can run longer before I ask why.`;
       else acceptanceFallback = `Okay, I'm convinced. I've made that change.`;
     }
@@ -6052,6 +6073,14 @@ async function applySettingChange({ domain, changeType, newValue }) {
     return { changeType, leaveDelayMinutes: next, previousLeaveDelayMinutes: current };
   }
 
+  if (changeType === 'shorten_gate_pause') {
+    const { gatePauseSeconds } = await getStorage(['gatePauseSeconds']);
+    const next = normalizeGatePause(newValue);
+    if (next >= normalizeGatePause(gatePauseSeconds)) return null;
+    await setStorage({ gatePauseSeconds: next });
+    return { changeType, gatePauseSeconds: next };
+  }
+
   // Letting longer visits through without a reason. Refused unless it really
   // is a raise, for the same no-op-approval reason as the branch above.
   if (changeType === 'increase_reason_free_minutes') {
@@ -6374,7 +6403,7 @@ const DEFERRED_CHANGE_TYPES = [
   'loosen_schedule', 'loosen_app_schedule',
   'narrow_block_scope', 'narrow_app_block_scope', 'allow_accounts', 'allow_channel_ids', 'allow_playlists',
   'allow_reddit', 'loosen_hide_ui', 'loosen_grayscale', 'disable_all', 'decrease_leave_delay',
-  'increase_reason_free_minutes', 'loosen_study_profile', 'enable_auto_judge_youtube', 'enable_study_player', 'increase_study_pass_cap'
+  'increase_reason_free_minutes', 'shorten_gate_pause', 'loosen_study_profile', 'enable_auto_judge_youtube', 'enable_study_player', 'increase_study_pass_cap'
 ];
 
 async function requestSettingChange({ changeType, domain, newValue }) {

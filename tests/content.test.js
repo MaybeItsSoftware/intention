@@ -2516,3 +2516,56 @@ describe('grayscale on the page', () => {
     expect(styles(dom)).toHaveLength(0);
   });
 });
+
+describe('the wait and the line at the gate', () => {
+  afterEach(() => { vi.useRealTimers(); });
+  const open = (intention, accessRoute = 'hosted') => loadContent({
+    storage: { setupComplete: true, blockedDomains: ['x.com'] },
+    dom: { href: 'https://x.com/home' },
+    sendMessage(msg, cb) {
+      if (msg.action === 'checkPageMatch') cb({ setupComplete: true, isBlocked: true, matchedDomain: 'x.com', accessRoute, session: null, intention });
+    }
+  });
+  const says = (dom, text) => dom.created.some(el => el.textContent === text);
+
+  it('holds the open button until the wait is over, and never the way out', async () => {
+    vi.useFakeTimers();
+    const dom = open({ opens: 2, minutesEach: 3, opensUsed: 0, reasonFreeMinutes: 3, gatePauseSeconds: 10, gateLine: 'Used {used_today}.', minutesUsed: 7 });
+    await vi.advanceTimersByTimeAsync(1000);
+    const take = dom.created.find(el => el.className === 'int-outline-btn');
+    expect(take.disabled).toBe(true);
+    expect(take.textContent).toMatch(/^Wait \d+ s$/);
+    expect(dom.created.find(el => el.textContent === 'Leave').disabled).toBeFalsy();
+    expect(says(dom, 'Used 7 min.')).toBe(true);
+
+    // Changing the length meanwhile does not hand the button back early.
+    dom.created.filter(el => el.className === 'int-step-btn')[0]._on.click[0]();
+    expect(take.disabled).toBe(true);
+
+    await vi.advanceTimersByTimeAsync(10000);
+    expect(take.disabled).toBe(false);
+    expect(take.textContent).toBe('Open for 2 minutes');
+  });
+
+  it('holds the coach the same way once the day is spent', async () => {
+    vi.useFakeTimers();
+    const dom = open({ opens: 1, minutesEach: 3, opensUsed: 1, gatePauseSeconds: 5 });
+    await vi.advanceTimersByTimeAsync(1000);
+    const ask = dom.created.find(el => el.className === 'int-solid-btn' && /^Wait/.test(el.textContent));
+    expect(ask.disabled).toBe(true);
+    await vi.advanceTimersByTimeAsync(6000);
+    expect(ask).toMatchObject({ disabled: false, textContent: 'Ask the coach' });
+  });
+
+  it('still waits when only storage could answer', async () => {
+    vi.useFakeTimers();
+    const dom = loadContent({
+      storage: { setupComplete: true, blockedDomains: ['x.com'], gatePauseSeconds: 60, gateLine: 'Go outside.' },
+      dom: { href: 'https://x.com/home' }, sendMessage() {}
+    });
+    await vi.advanceTimersByTimeAsync(20000);
+    expect(gated(dom)).toBe(true);
+    expect(dom.created.find(el => el.className === 'int-outline-btn').disabled).toBe(true);
+    expect(says(dom, 'Go outside.')).toBe(true);
+  });
+});

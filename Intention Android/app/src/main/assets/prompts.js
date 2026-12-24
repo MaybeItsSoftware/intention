@@ -1647,6 +1647,9 @@ Judge what they are opening. A specific post with a definite answer or a narrow 
     const fromStr = formatLeaveDelay(currentValue) || 'no delay at all';
     const toStr = formatLeaveDelay(newValue) || 'no delay at all';
     changeDesc = `SHORTEN the cool-off they put in front of removing Intention, from ${fromStr} to ${toStr}. They chose that wait themselves, calmly, for a moment exactly like this one \u2014 it is a promise they made to their future self, and they are the future self. Approving this does not remove anything; it only makes the wait shorter the next time they ask to leave.`;
+  } else if (changeType === 'shorten_gate_pause') {
+    const wait = (v) => normalizeGatePause(v) ? `${normalizeGatePause(v)} seconds` : 'no wait at all';
+    changeDesc = `SHORTEN the wait they put at the gate, from ${wait(currentValue)} to ${wait(newValue)}, for every site and app. The wait is there so an urge has a moment to pass before the button works.`;
   } else if (changeType === 'increase_reason_free_minutes') {
     const fromMin = normalizeReasonFreeMinutes(currentValue);
     const toMin = normalizeReasonFreeMinutes(newValue);
