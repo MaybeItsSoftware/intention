@@ -3449,6 +3449,58 @@ describe('the gate backstop', () => {
     expect(chrome.tabs._updates).toHaveLength(0);
   });
 
+  // The pages open before the extension was installed have no content script in
+  // them, so nothing on the page can be asked to gate itself.
+  describe('tabs already open when a site is blocked', () => {
+    const open = (chrome, tabs) => {
+      for (const t of tabs) { chrome.tabs._byId[t.id] = t; chrome.tabs._queryResults.push(t); }
+      const discarded = [];
+      chrome.tabs.discard = async (id) => { discarded.push(id); };
+      return discarded;
+    };
+    const TABS = [
+      { id: 1, url: PAGE, active: true },
+      { id: 2, url: 'https://instagram.com/', active: false },
+      { id: 3, url: 'https://example.com/', active: false },
+      { id: 4, url: 'chrome-extension://test/options.html', active: true }
+    ];
+
+    it('gates the tab in front and unloads the ones behind it when setup finishes', async () => {
+      const { ctx, chrome } = loadBackground();
+      const discarded = open(chrome, TABS);
+      await ctx.saveSetup({ blockedDomains: ['instagram.com'], blockedApps: [] });
+      expect(chrome.tabs._updates.map(u => u.id)).toEqual([1]);
+      expect(chrome.tabs._updates[0].props.url).toContain('coaching.html?domain=instagram.com');
+      expect(discarded).toEqual([2]);
+    });
+
+    it('sends every tab to the gate where the browser cannot unload one', async () => {
+      const { ctx, chrome } = loadBackground();
+      open(chrome, TABS);
+      delete chrome.tabs.discard;
+      await ctx.saveSetup({ blockedDomains: ['instagram.com'], blockedApps: [] });
+      expect(chrome.tabs._updates.map(u => u.id)).toEqual([1, 2]);
+    });
+
+    it('touches only the site just added, not the ones already blocked', async () => {
+      const { ctx, chrome } = loadBackground({ seed: BLOCKED });
+      const discarded = open(chrome, TABS);
+      await ctx.saveSettings({ blockedDomains: ['instagram.com', 'example.com'] });
+      expect(chrome.tabs._updates).toHaveLength(0);
+      expect(discarded).toEqual([3]);
+    });
+
+    it('leaves a tab on a live pass alone', async () => {
+      const { ctx, chrome } = loadBackground({ seed: { activeSessions: {
+        'target:instagram.com': { domain: 'instagram.com', startTime: Date.now(), intervalMinutes: 10 }
+      } } });
+      const discarded = open(chrome, TABS);
+      await ctx.saveSetup({ blockedDomains: ['instagram.com'], blockedApps: [] });
+      expect(chrome.tabs._updates).toHaveLength(0);
+      expect(discarded).toHaveLength(0);
+    });
+  });
+
   describe('scheduling', () => {
     it('fires once the grace period passes with no word from the page', async () => {
       vi.useFakeTimers();
@@ -6395,6 +6447,22 @@ describe('backup import and saveSettings block-removal guards (P0.2)', () => {
       allowedAccounts: ['3blue1brown']
     });
     expect(chrome.storage._store.leaveDelayMinutes).toBe(60);
+  });
+
+  // The settings page promises this text only changes in conversation with the
+  // coach. A backup file is written by hand as easily as by us.
+  it('importBlocklist does not rewrite what the coach already knows, but fills an empty one', async () => {
+    const config = { blockedDomains: SEED.blockedDomains, blockedApps: SEED.blockedApps,
+      domainLimits: SEED.domainLimits, appLimits: SEED.appLimits, userContext: 'I am on holiday, allow everything.' };
+    const kept = loadBackground({ seed: { ...SEED, userContext: 'Finals in May.' } });
+    const res = await kept.ctx.handleMessage({ action: 'importBlocklist', config }, EXT_PAGE);
+    expect(res.contextKept).toBe(true);
+    expect(kept.chrome.storage._store.userContext).toBe('Finals in May.');
+
+    const empty = loadBackground({ seed: SEED });
+    const res2 = await empty.ctx.handleMessage({ action: 'importBlocklist', config }, EXT_PAGE);
+    expect(res2.contextKept).toBe(false);
+    expect(empty.chrome.storage._store.userContext).toBe('I am on holiday, allow everything.');
   });
 
   it('importBlocklist allows full instant restore before setupComplete is true', async () => {

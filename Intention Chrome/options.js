@@ -1079,7 +1079,9 @@ async function importBlocklistFile(event) {
     const message = result?.deferredCount > 0
       ? 'Tighter rules restored now. Removals and looser limits are queued for tomorrow.'
       : 'List restored. API keys, credit and history were left on this device.';
-    setStatus('backup-status', message, 'success');
+    const kept = result?.contextKept
+      ? ' What your coach knows about you was left as it is; talk to your coach to change it.' : '';
+    setStatus('backup-status', message + kept, 'success');
   } catch (e) {
     setStatus('backup-status', String(e.message || e), 'error');
   } finally {

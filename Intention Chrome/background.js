@@ -164,28 +164,29 @@ function cancelGateBackstop(tabId) {
   gateBackstopTimers.delete(tabId);
 }
 
-async function enforceGateBackstop(tabId, url) {
+// The blocked domain this tab ought to be gated for right now, or null.
+async function domainToGateInTab(tabId, url) {
   let host = '';
   try {
     host = new URL(url).hostname;
   } catch (e) {
-    return;
+    return null;
   }
   const { blockedDomains = [], setupComplete = false, activeSessions = {}, domainLimits = {}, plannedEvents = [], focusSession = null } = await getStorage(['blockedDomains', 'setupComplete', 'activeSessions', 'domainLimits', 'plannedEvents', 'focusSession']);
   // Before setup there is no blocklist to be on, and the gate page has nothing
   // to coach with. The content script's own setup-needed notice is the right
   // answer there, not a navigation.
-  if (!setupComplete) return;
+  if (!setupComplete) return null;
   const now = Date.now();
   const focusLive = getFocusState(focusSession, now);
   const focusBlocked = !!(focusLive && focusLive.phase === 'work' && focusBlocksHost(focusLive, host, blockedDomains, now));
   const matchedDomain = matchBlockedDomain(host, blockedDomains);
-  if (!matchedDomain && !focusBlocked) return;
-  if (!focusBlocked && activePlannedEventFor(matchedDomain, plannedEvents, now, { focusSession })) return;
+  if (!matchedDomain && !focusBlocked) return null;
+  if (!focusBlocked && activePlannedEventFor(matchedDomain, plannedEvents, now, { focusSession })) return null;
   // Outside the hours the user set, the site is simply open: the content script
   // renders nothing and so never reports an overlay, which without this line
   // reads exactly like one that failed.
-  if (!focusBlocked && !isScheduleActive(limitEntryFor(matchedDomain, { domainLimits }), now)) return;
+  if (!focusBlocked && !isScheduleActive(limitEntryFor(matchedDomain, { domainLimits }), now)) return null;
   // Where the tab is NOW, which is not always where it committed. A
   // single-page app rewrites the address with pushState inside the grace
   // period as a matter of course — YouTube settles its watch URL, Instagram
@@ -202,11 +203,11 @@ async function enforceGateBackstop(tabId, url) {
   let currentUrl = url;
   try {
     const tab = await chrome.tabs.get(tabId);
-    if (!tab || !tab.url) return;
-    if (!hostMatchesDomain(new URL(tab.url).hostname, matchedDomain)) return;
+    if (!tab || !tab.url) return null;
+    if (!hostMatchesDomain(new URL(tab.url).hostname, matchedDomain)) return null;
     currentUrl = tab.url;
   } catch (e) {
-    return;
+    return null;
   }
   // A part rule can mean this address is not blocked at all — "only Reels on
   // instagram.com" leaves every other page of the site open, and an open page
@@ -222,7 +223,7 @@ async function enforceGateBackstop(tabId, url) {
   // allowed channel's video on YouTube is only known to be open once its
   // channel has been looked up — and the content script, which asked the same
   // question through checkPageMatch, rendered nothing on the strength of it.
-  if (!(await resolvePageVerdict(limitEntryFor(matchedDomain, { domainLimits }), currentUrl)).gated) return;
+  if (!(await resolvePageVerdict(limitEntryFor(matchedDomain, { domainLimits }), currentUrl)).gated) return null;
   // A live pass stands the backstop down — but only for the page it actually
   // covers. On Safari this is the second line of defence and there is no DNR
   // behind it, so a scoped pass whose page the tab has since left has to leave
@@ -231,11 +232,49 @@ async function enforceGateBackstop(tabId, url) {
   // sessionCoversUrl returns true for any session with no scope, which is
   // every pass granted before this existed and every site pass since.
   const session = readSession(activeSessions, tabId, matchedDomain, { url: currentUrl });
-  if (session && sessionCoversUrl(session, currentUrl)) return;
+  if (session && sessionCoversUrl(session, currentUrl)) return null;
+  return matchedDomain;
+}
+
+async function enforceGateBackstop(tabId, url) {
+  const matchedDomain = await domainToGateInTab(tabId, url);
+  if (!matchedDomain) return;
   console.warn(INT_LOG, 'gate backstop firing for', matchedDomain, '- the page never reported an overlay');
   await chrome.tabs.update(tabId, {
     url: chrome.runtime.getURL(`coaching.html?domain=${encodeURIComponent(matchedDomain)}`)
   });
+}
+
+// Tabs that were already open when their site was blocked.
+//
+// A browser does not put a content script into the pages that were open before
+// the extension was installed, so the tab someone finishes setup beside would
+// stay ungated until its next navigation — on a site that never navigates, for
+// as long as they liked. Nothing is asked of the page here for that reason.
+//
+// The tab in front goes to the gate. One behind it is unloaded instead: it
+// keeps its place and title, and loads into the gate when they come back to
+// it. Sending every one there would open several gates for one site, and the
+// duplicate check in coaching.js closes all but the first.
+async function gateOpenTabs(domains) {
+  if (!Array.isArray(domains) || !domains.length) return;
+  let tabs = [];
+  try {
+    tabs = await chrome.tabs.query({}) || [];
+  } catch (e) {
+    return; // no tabs API: the native hosts
+  }
+  for (const tab of tabs) {
+    if (!tab || typeof tab.id !== 'number' || tab.discarded || !/^https?:/i.test(tab.url || '')) continue;
+    try {
+      const host = new URL(tab.url).hostname;
+      if (!domains.some(d => hostMatchesDomain(host, d))) continue;
+      if (tab.active || typeof chrome.tabs.discard !== 'function') await enforceGateBackstop(tab.id, tab.url);
+      else if (await domainToGateInTab(tab.id, tab.url)) await chrome.tabs.discard(tab.id);
+    } catch (e) {
+      console.warn(INT_LOG, 'could not gate an open tab:', e);
+    }
+  }
 }
 
 if (typeof chrome !== 'undefined' && chrome.webNavigation?.onCommitted) {
@@ -3517,10 +3556,13 @@ async function saveSetup(config) {
 
   await setStorage(write);
   await syncBlockingRules();
+  const nowBlocked = write.blockedDomains || storedDomains;
+  await gateOpenTabs(alreadyComplete ? nowBlocked.filter(d => !storedDomains.includes(d)) : nowBlocked);
   return { ok: true };
 }
 
 async function saveSettings(partial) {
+  let newlyBlocked = [];
   // Written only by this function (see the studyProfile hold below); a caller
   // must not be able to clear it and reopen first-time study-profile setup.
   if (partial && 'studyProfileSeeded' in partial) {
@@ -3541,6 +3583,8 @@ async function saveSettings(partial) {
       partial = { ...partial };
       if (Array.isArray(partial.blockedDomains)) {
         partial.blockedDomains = holdBlockedListDirection(partial.blockedDomains, storedLists.blockedDomains);
+        const before = storedLists.blockedDomains || [];
+        newlyBlocked = partial.blockedDomains.filter(d => !before.includes(d));
       }
       if (Array.isArray(partial.blockedApps)) {
         partial.blockedApps = holdBlockedListDirection(partial.blockedApps, storedLists.blockedApps);
@@ -3671,6 +3715,7 @@ async function saveSettings(partial) {
   if (partial.blockedDomains || partial.domainLimits || partial.plannedEvents) {
     await syncBlockingRules();
   }
+  await gateOpenTabs(newlyBlocked);
   return { ok: true };
 }
 
@@ -3759,7 +3804,7 @@ async function importBlocklist(config) {
   const stored = await getStorage([
     'setupComplete', 'blockedDomains', 'domainLimits', 'blockedApps', 'appLimits',
     'appLabels', 'serviceReasons', 'leaveDelayMinutes', 'reasonFreeMinutes',
-    'studyProfile', 'plannedEvents', 'autoJudgeYouTube', 'studyPassCapMinutes', 'studyPlayerEnabled'
+    'studyProfile', 'plannedEvents', 'autoJudgeYouTube', 'studyPassCapMinutes', 'studyPlayerEnabled', 'userContext'
   ]);
 
   if (!stored.setupComplete) {
@@ -3936,6 +3981,11 @@ async function importBlocklist(config) {
       patch[textKey] = typeof config[textKey] === 'string' ? config[textKey] : '';
     }
   }
+  // What the coach knows about someone changes only in conversation with it
+  // (update_context), so a file may fill it in but not rewrite it.
+  const storedContext = typeof stored.userContext === 'string' ? stored.userContext.trim() : '';
+  const contextKept = !!storedContext && 'userContext' in patch && patch.userContext.trim() !== storedContext;
+  if (storedContext) delete patch.userContext;
   if ('coachPersonality' in config) patch.coachPersonality = normalizeCoachPersonality(config.coachPersonality);
   if ('leaveDelayMinutes' in config) {
     const curDelay = normalizeLeaveDelay(stored.leaveDelayMinutes);
@@ -3999,7 +4049,7 @@ async function importBlocklist(config) {
   for (const item of deferred) {
     await scheduleSettingChange(item);
   }
-  return { ok: true, immediate: deferred.length === 0, deferredCount: deferred.length };
+  return { ok: true, immediate: deferred.length === 0, deferredCount: deferred.length, contextKept };
 }
 
 // A newly installed app that is the same service as a blocked site — the
