@@ -612,3 +612,18 @@ describe('three-category accounting (P1.1: worthwhile / leisure / waste)', () =>
     expect(summary.streak.todayKept).toBe(false);
   });
 });
+
+describe('getUsageExport', () => {
+  it('lists every kept day oldest first, with numbers and no reasons', async () => {
+    const { ctx } = loadTracking({ seed: { dailyStats: {
+      '2026-03-02': { 'x.com': { minutes: 4.26, grants: 2, negotiated: 1, sessions: [{ reason: 'private words' }] } },
+      '2025-11-30': { 'reddit.com': { minutes: 0, grants: 0, walkedAway: 2, sessions: [] },
+        'idle.com': { minutes: 0, grants: 0, sessions: [] } }
+    } } });
+    const rows = await ctx.getUsageExport();
+    expect(rows.map(r => `${r.date} ${r.target}`)).toEqual(['2025-11-30 reddit.com', '2026-03-02 x.com']);
+    expect(rows[1]).toEqual({ date: '2026-03-02', target: 'x.com', minutes: 4.3, visits: 2, coachPasses: 1,
+      walkedAway: 0, studyMinutes: 0, leisureMinutes: 0 });
+    expect(JSON.stringify(rows)).not.toContain('private words');
+  });
+});

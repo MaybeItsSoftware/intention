@@ -761,6 +761,33 @@ async function getUsageLog(days = 30) {
   return entries;
 }
 
+// Every day still kept, one row per site or app, for the CSV the user saves.
+// Numbers only: the reasons they typed and what the coach said stay out of a
+// file that is likely to be opened somewhere else.
+async function getUsageExport() {
+  const { dailyStats = {} } = await getDisplayStats();
+  const count = (v) => Math.max(0, Number(v) || 0);
+  const minutes = (v) => Math.round(count(v) * 10) / 10;
+  const rows = [];
+  for (const date of Object.keys(dailyStats).sort()) {
+    for (const [target, site] of Object.entries(dailyStats[date] || {})) {
+      if (!site || typeof site !== 'object') continue;
+      const row = {
+        date,
+        target,
+        minutes: minutes(site.minutes),
+        visits: count(site.grants),
+        coachPasses: count(site.negotiated),
+        walkedAway: count(site.walkedAway),
+        studyMinutes: minutes(site.worthwhileMinutes),
+        leisureMinutes: minutes(site.leisureMinutes)
+      };
+      if (Object.values(row).some(v => typeof v === 'number' && v > 0)) rows.push(row);
+    }
+  }
+  return rows;
+}
+
 async function getStatsSummary() {
   const { dailyStats = {}, setupCompletedAt = 0 } = await getDisplayStats();
   const todayKey = dateKey();

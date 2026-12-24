@@ -1973,6 +1973,9 @@ async function handleMessage(message, sender) {
       return getStatsSummary();
     case 'getUsageLog':
       return getUsageLog(message.days);
+    case 'getUsageExport':
+      if (senderTrust(sender) === 'content') return { error: 'Not allowed from a web page' };
+      return getUsageExport();
     case 'getSiteVisits':
       return getCandidateVisits();
     case 'openOptions': {

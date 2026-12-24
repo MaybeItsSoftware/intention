@@ -957,6 +957,7 @@ function renderCoachPersonalityCard(currentPersonality) {
   if (deleteBlock) deleteBlock.hidden = BILLING_MODE !== 'store';
   bindOnce('delete-data-btn', 'click', deleteCoachingDataFlow);
   bindOnce('export-list-btn', 'click', exportBlocklistFile);
+  bindOnce('usage-csv-btn', 'click', exportUsageCsv);
   bindOnce('import-list-btn', 'click', () => document.getElementById('import-list-input')?.click());
   bindOnce('import-list-input', 'change', importBlocklistFile);
   applyLeaveDeepLink();
@@ -1138,22 +1139,62 @@ async function deleteCoachingDataFlow() {
   }
 }
 
-async function exportBlocklistFile() {
-  const state = await getConfig();
-  const payload = buildExportPayload(state);
-  const stamp = new Date().toISOString().slice(0, 10);
-  const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
-  const url = URL.createObjectURL(blob);
+function downloadTextFile(name, text, type) {
+  const url = URL.createObjectURL(new Blob([text], { type }));
   const a = document.createElement('a');
   a.href = url;
-  a.download = `intention-list-${stamp}.json`;
+  a.download = name;
   document.body.appendChild(a);
   a.click();
   a.remove();
   // Revoked on a turn of the event loop rather than immediately: Safari has
   // not always started the download by the time click() returns.
   setTimeout(() => URL.revokeObjectURL(url), 10000);
+}
+
+async function exportBlocklistFile() {
+  const state = await getConfig();
+  const payload = buildExportPayload(state);
+  const stamp = new Date().toISOString().slice(0, 10);
+  downloadTextFile(`intention-list-${stamp}.json`, JSON.stringify(payload, null, 2), 'application/json');
   setStatus('backup-status', 'Saved. Keep it somewhere you’ll find it.', 'success');
+}
+
+const USAGE_CSV_COLUMNS = [
+  ['Date', 'date'], ['Site or app', 'name'], ['Minutes', 'minutes'], ['Visits', 'visits'],
+  ['Of which from the coach', 'coachPasses'], ['Walked away', 'walkedAway'],
+  ['Study minutes', 'studyMinutes'], ['Planned leisure minutes', 'leisureMinutes']
+];
+
+// An app's label comes from whoever published the app, and a spreadsheet runs
+// a cell that opens with one of these as a formula. The leading quote is how
+// spreadsheets themselves mark a cell as plain text.
+function csvCell(value) {
+  let text = String(value == null ? '' : value);
+  if (typeof value !== 'number' && /^[=+\-@\t\r]/.test(text)) text = `'${text}`;
+  return /[",\r\n]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
+}
+
+function usageCsv(rows, appLabels = {}) {
+  const lines = [USAGE_CSV_COLUMNS.map(([heading]) => csvCell(heading))];
+  for (const row of rows || []) {
+    const named = { ...row, name: appLabels[row.target] || row.target };
+    lines.push(USAGE_CSV_COLUMNS.map(([, key]) => csvCell(named[key])));
+  }
+  return lines.map(cells => cells.join(',')).join('\r\n') + '\r\n';
+}
+
+async function exportUsageCsv() {
+  const rows = await sendBg({ action: 'getUsageExport' });
+  if (!Array.isArray(rows)) {
+    setStatus('usage-csv-status', 'Couldn’t read your usage. Please try again.', 'error');
+    return;
+  }
+  const { appLabels = {} } = await getConfig();
+  const stamp = new Date().toISOString().slice(0, 10);
+  // The byte-order mark is what makes Excel read the file as UTF-8.
+  downloadTextFile(`intention-usage-${stamp}.csv`, '\ufeff' + usageCsv(rows, appLabels), 'text/csv;charset=utf-8');
+  setStatus('usage-csv-status', 'Saved.', 'success');
 }
 
 // ---- iOS Screen Time apps card ----
@@ -2284,6 +2325,10 @@ function renderUsageLog(entries, appIcons) {
   const more = document.getElementById('usage-log-more');
   list.textContent = '';
   renderUsageTotals(entries, appIcons);
+  // Browsers only. The apps' web views have nothing to receive a download, and
+  // a phone's app minutes come from the system rather than from here.
+  const csvBtn = document.getElementById('usage-csv-btn');
+  if (csvBtn) csvBtn.hidden = !entries || !entries.length || HAS_APP_BLOCKING || HAS_IOS_APP_BLOCKING || HAS_SAFARI_EXTENSION;
   if (!entries || !entries.length) {
     const li = document.createElement('li');
     li.className = 'muted history-empty';

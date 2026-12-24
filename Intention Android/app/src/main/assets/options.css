@@ -2346,6 +2346,8 @@ button.history-more {
   text-underline-offset: 3px;
 }
 button.history-more:hover { background: none; color: var(--ink); }
+.usage-csv-btn { display: block; margin-top: 12px; }
+.usage-csv-btn[hidden] { display: none; }
 
 /* Single column at every width. The two-column split used to cut across the
    section grouping — a section's cards could land in either column, so showing
