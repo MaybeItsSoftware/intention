@@ -1,3 +1,9 @@
+## [1.11.1](https://github.com/MaybeItsSoftware/intention/compare/v1.11.0...v1.11.1) (2026-12-24)
+
+### Bug Fixes
+
+* **schedule:** leave a site alone outside its blocking hours ([#23](https://github.com/MaybeItsSoftware/intention/issues/23)) ([015caed](https://github.com/MaybeItsSoftware/intention/commit/015caed8ec547f130cb45a0b5cd4f15a7039c5c4))
+
 ## [1.11.0](https://github.com/MaybeItsSoftware/intention/compare/v1.10.0...v1.11.0) (2026-12-04)
 
 ### Features
