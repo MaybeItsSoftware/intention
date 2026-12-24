@@ -1703,7 +1703,7 @@ function buildRowScheduleField(target, label, limitInfo, kind, rerender) {
   toggle.type = 'button';
   toggle.className = 'chip' + (enabled ? ' selected' : '');
   toggle.setAttribute('aria-pressed', String(enabled));
-  toggle.textContent = enabled ? describeSchedule(saved) : 'Always on (tap to set hours)';
+  toggle.textContent = enabled ? describeSchedule(saved) : 'Always on';
 
   const body = document.createElement('div');
   body.className = 'row-schedule-body';
@@ -1999,7 +1999,9 @@ function buildRowGrayscaleField(target, label, limitInfo, rerender) {
       onApproved: rerender
     });
   });
-  return buildRowField(microLabel('Black and white'), select);
+  const field = buildRowField(microLabel('Black and white'), select);
+  field.className += ' row-grayscale';
+  return field;
 }
 
 function buildRowBody({ li, fields, target, label, limitInfo, kind, serviceReasons, rerender }) {
@@ -2030,7 +2032,8 @@ function buildRowBody({ li, fields, target, label, limitInfo, kind, serviceReaso
   if (!kind.isApp && hideUiSupportedFor(target)) {
     more.appendChild(buildRowHideUiField(target, label, limitInfo, rerender));
   }
-  if (!kind.isApp) more.appendChild(buildRowGrayscaleField(target, label, limitInfo, rerender));
+  // Drawn by the content script, and Android's browsers have none of ours.
+  if (!kind.isApp && !HAS_APP_BLOCKING) more.appendChild(buildRowGrayscaleField(target, label, limitInfo, rerender));
   if (!kind.isApp) more.appendChild(buildRowNoPassesField(target, label, limitInfo, rerender));
   if (!closed) more.appendChild(buildRowLongerAllowanceField(target, label, limitInfo, kind, rerender));
   more.appendChild(buildRowScheduleField(target, label, limitInfo, kind, rerender));

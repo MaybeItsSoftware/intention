@@ -253,10 +253,11 @@ async function enforceGateBackstop(tabId, url) {
 // stay ungated until its next navigation — on a site that never navigates, for
 // as long as they liked. Nothing is asked of the page here for that reason.
 //
-// The tab in front goes to the gate. One behind it is unloaded instead: it
-// keeps its place and title, and loads into the gate when they come back to
-// it. Sending every one there would open several gates for one site, and the
-// duplicate check in coaching.js closes all but the first.
+// The tab in front goes to the gate now. One behind it goes when they switch to
+// it: sending every tab there at once would open several gates for one site,
+// and the duplicate check in coaching.js closes all but the first, taking the
+// user's tabs with it. The ids live in navStore because the worker will have
+// been torn down long before some of them are looked at.
 async function gateOpenTabs(domains) {
   if (!Array.isArray(domains) || !domains.length) return;
   let tabs = [];
@@ -265,17 +266,55 @@ async function gateOpenTabs(domains) {
   } catch (e) {
     return; // no tabs API: the native hosts
   }
+  const later = [];
   for (const tab of tabs) {
-    if (!tab || typeof tab.id !== 'number' || tab.discarded || !/^https?:/i.test(tab.url || '')) continue;
+    if (!tab || typeof tab.id !== 'number' || !/^https?:/i.test(tab.url || '')) continue;
     try {
       const host = new URL(tab.url).hostname;
       if (!domains.some(d => hostMatchesDomain(host, d))) continue;
-      if (tab.active || typeof chrome.tabs.discard !== 'function') await enforceGateBackstop(tab.id, tab.url);
-      else if (await domainToGateInTab(tab.id, tab.url)) await chrome.tabs.discard(tab.id);
+      if (tab.active) await enforceGateBackstop(tab.id, tab.url);
+      else later.push(tab.id);
     } catch (e) {
       console.warn(INT_LOG, 'could not gate an open tab:', e);
     }
   }
+  if (later.length) await writeTabsToGate([...await readTabsToGate(), ...later]);
+}
+
+function readTabsToGate() {
+  return new Promise((resolve) => {
+    if (!navStore) return resolve([]);
+    navStore.get(['tabsToGate'], (result) => {
+      void chrome.runtime.lastError;
+      resolve(Array.isArray(result?.tabsToGate) ? result.tabsToGate : []);
+    });
+  });
+}
+
+function writeTabsToGate(ids) {
+  return new Promise((resolve) => {
+    if (!navStore) return resolve();
+    navStore.set({ tabsToGate: [...new Set(ids)] }, () => {
+      void chrome.runtime.lastError;
+      resolve();
+    });
+  });
+}
+
+// enforceGateBackstop asks everything again, so an id that now belongs to
+// another page, or a site that has a pass by now, is simply left alone.
+async function gateTabOnReturn(tabId) {
+  const waiting = await readTabsToGate();
+  if (!waiting.includes(tabId)) return;
+  await writeTabsToGate(waiting.filter(id => id !== tabId));
+  const tab = await chrome.tabs.get(tabId);
+  await enforceGateBackstop(tabId, tab.url);
+}
+
+if (typeof chrome !== 'undefined' && chrome.tabs?.onActivated) {
+  chrome.tabs.onActivated.addListener(({ tabId }) => {
+    gateTabOnReturn(tabId).catch(e => console.warn(INT_LOG, 'could not gate a tab on return:', e));
+  });
 }
 
 if (typeof chrome !== 'undefined' && chrome.webNavigation?.onCommitted) {

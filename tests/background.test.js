@@ -3452,52 +3452,56 @@ describe('the gate backstop', () => {
   // The pages open before the extension was installed have no content script in
   // them, so nothing on the page can be asked to gate itself.
   describe('tabs already open when a site is blocked', () => {
-    const open = (chrome, tabs) => {
-      for (const t of tabs) { chrome.tabs._byId[t.id] = t; chrome.tabs._queryResults.push(t); }
-      const discarded = [];
-      chrome.tabs.discard = async (id) => { discarded.push(id); };
-      return discarded;
-    };
     const TABS = [
       { id: 1, url: PAGE, active: true },
       { id: 2, url: 'https://instagram.com/', active: false },
       { id: 3, url: 'https://example.com/', active: false },
       { id: 4, url: 'chrome-extension://test/options.html', active: true }
     ];
+    const load = (seed) => {
+      const loaded = loadBackground({ seed, sessionArea: true });
+      for (const t of TABS) { withTab(loaded.chrome, t.id, t.url); loaded.chrome.tabs._queryResults.push(t); }
+      return { ...loaded, gated: () => loaded.chrome.tabs._updates.map(u => u.id) };
+    };
 
-    it('gates the tab in front and unloads the ones behind it when setup finishes', async () => {
-      const { ctx, chrome } = loadBackground();
-      const discarded = open(chrome, TABS);
+    it('gates the tab in front when setup finishes, and one behind it on return', async () => {
+      const { ctx, chrome, gated } = load();
       await ctx.saveSetup({ blockedDomains: ['instagram.com'], blockedApps: [] });
-      expect(chrome.tabs._updates.map(u => u.id)).toEqual([1]);
+      expect(gated()).toEqual([1]);
       expect(chrome.tabs._updates[0].props.url).toContain('coaching.html?domain=instagram.com');
-      expect(discarded).toEqual([2]);
+
+      await ctx.gateTabOnReturn(3);
+      expect(gated()).toEqual([1]);
+      await ctx.gateTabOnReturn(2);
+      expect(gated()).toEqual([1, 2]);
+      // Once: from here on the page it loads into is an ordinary gated one.
+      await ctx.gateTabOnReturn(2);
+      expect(gated()).toEqual([1, 2]);
     });
 
-    it('sends every tab to the gate where the browser cannot unload one', async () => {
-      const { ctx, chrome } = loadBackground();
-      open(chrome, TABS);
-      delete chrome.tabs.discard;
+    it('leaves a tab that has gone somewhere else by the time they return to it', async () => {
+      const { ctx, chrome, gated } = load();
       await ctx.saveSetup({ blockedDomains: ['instagram.com'], blockedApps: [] });
-      expect(chrome.tabs._updates.map(u => u.id)).toEqual([1, 2]);
+      withTab(chrome, 2, 'https://example.com/');
+      await ctx.gateTabOnReturn(2);
+      expect(gated()).toEqual([1]);
     });
 
     it('touches only the site just added, not the ones already blocked', async () => {
-      const { ctx, chrome } = loadBackground({ seed: BLOCKED });
-      const discarded = open(chrome, TABS);
+      const { ctx, gated } = load(BLOCKED);
       await ctx.saveSettings({ blockedDomains: ['instagram.com', 'example.com'] });
-      expect(chrome.tabs._updates).toHaveLength(0);
-      expect(discarded).toEqual([3]);
+      await ctx.gateTabOnReturn(2);
+      expect(gated()).toEqual([]);
+      await ctx.gateTabOnReturn(3);
+      expect(gated()).toEqual([3]);
     });
 
     it('leaves a tab on a live pass alone', async () => {
-      const { ctx, chrome } = loadBackground({ seed: { activeSessions: {
+      const { ctx, gated } = load({ activeSessions: {
         'target:instagram.com': { domain: 'instagram.com', startTime: Date.now(), intervalMinutes: 10 }
-      } } });
-      const discarded = open(chrome, TABS);
+      } });
       await ctx.saveSetup({ blockedDomains: ['instagram.com'], blockedApps: [] });
-      expect(chrome.tabs._updates).toHaveLength(0);
-      expect(discarded).toHaveLength(0);
+      expect(gated()).toEqual([]);
     });
   });
 

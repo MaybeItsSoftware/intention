@@ -455,7 +455,10 @@ ul#app-list li.list-empty, ul#setup-apps-list li.list-empty {
 .stepper-unit { display: flex; align-items: center; padding: 0 10px; font-size: 12px; color: var(--text-muted); border-left: 1px solid var(--border-input); }
 .intention-summary { margin: 0; font-size: 12px; line-height: 1.6; color: var(--text-muted); }
 .intention-minutes { display: flex; flex-wrap: wrap; gap: 6px; }
-.intention-minutes .chip {
+.intention-minutes .chip,
+.row-longer-allowance .chip,
+.row-schedule .chip,
+.row-hide-ui-field .chip {
   min-height: 40px;
   padding: 8px 12px;
   border: 1px solid var(--border-input);
@@ -466,8 +469,14 @@ ul#app-list li.list-empty, ul#setup-apps-list li.list-empty {
   font-size: 13px;
   cursor: pointer;
 }
-.intention-minutes .chip:hover:not(:disabled) { background: var(--hover); }
-.intention-minutes .chip.selected { border-color: var(--ink); color: var(--ink); background: var(--well); }
+.intention-minutes .chip:hover:not(:disabled),
+.row-longer-allowance .chip:hover:not(:disabled),
+.row-schedule .chip:hover:not(:disabled),
+.row-hide-ui-field .chip:hover:not(:disabled) { background: var(--hover); }
+.intention-minutes .chip.selected,
+.row-longer-allowance .chip.selected,
+.row-schedule .chip.selected,
+.row-hide-ui-field .chip.selected { border-color: var(--ink); color: var(--ink); background: var(--well); }
 @media (pointer: coarse) {
   .stepper-btn, .intention-minutes .chip { min-height: 44px; }
   .stepper-btn { min-width: 44px; }
@@ -2945,8 +2954,9 @@ button.history-more:hover { background: none; color: var(--ink); }
 .row-schedule {
   display: flex;
   flex-direction: column;
+  align-items: flex-start;
   gap: 8px;
-  padding-top: 8px;
+  padding: 12px 14px;
   border-top: 1px solid var(--border-muted);
 }
 
@@ -2954,10 +2964,11 @@ button.history-more:hover { background: none; color: var(--ink); }
 .row-schedule-body {
   display: flex;
   flex-direction: column;
+  align-self: stretch;
   gap: 10px;
   padding: 10px 12px;
   border: 1px solid var(--border);
-  border-radius: 10px;
+  border-radius: var(--radius-control);
   background: var(--alt);
 }
 
@@ -2973,7 +2984,8 @@ button.history-more:hover { background: none; color: var(--ink); }
 }
 
 .row-never-opens { margin: 0; color: var(--text-muted); }
-.row-no-passes { display: flex; margin: 12px 0; }
+.row-grayscale { padding: 12px 14px; border-top: 1px solid var(--border-muted); align-items: flex-start; }
+.row-checkbox.row-no-passes { display: flex; margin: 0; padding: 12px 14px; border-top: 1px solid var(--border-muted); }
 
 .row-checkbox {
   display: inline-flex;

@@ -135,6 +135,9 @@ async function checkFitsOnPhones(context, optionsUrl) {
     if (await sitesMore.isVisible()) await sitesMore.click();
     await fits('sites, five picked and the catalogue expanded');
     await tapNext();
+    await page.click('#setup-time-choices button:last-child');
+    await fits('what the time comes to');
+    await tapNext();
     await fits('an intention');
     await page.click('#setup-intention-same-btn');
     await page.waitForTimeout(100);

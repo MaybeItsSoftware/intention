@@ -717,6 +717,7 @@ const OVERLAY_CSS = `/* The gate and status badge's own tokens, declared on thei
   color: var(--text-muted);
 }
 
+#intention-badge-today { margin-bottom: 5px; }
 #intention-badge-today[hidden] { display: none; }
 #intention-badge-today,
 #intention-badge-reason {
