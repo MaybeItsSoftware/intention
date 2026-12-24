@@ -114,7 +114,10 @@ export const config = {
       tokenUrl: process.env.OPENAI_WIF_TOKEN_URL || 'https://auth.openai.com/oauth/token'
     },
     model: process.env.INTENTION_LLM_MODEL || 'gpt-5.6-terra',
+    fastModel: process.env.INTENTION_LLM_FAST_MODEL
+      || ((process.env.INTENTION_LLM_PROVIDER || 'openai') === 'anthropic' ? 'claude-haiku-4-5' : 'gpt-5.6-luna'),
     maxTokens: Number(process.env.INTENTION_LLM_MAX_TOKENS || 1024),
+    fastMaxTokens: Number(process.env.INTENTION_LLM_FAST_MAX_TOKENS || 300),
     // USD per million tokens — approximate published provider pricing,
     // reviewed by hand occasionally rather than fetched live. Used to turn a
     // /v1/chat call's actual token usage into a coaching-credit deduction.
@@ -130,6 +133,7 @@ export const config = {
       'gpt-6.1-sol': { inputPerMillionUsd: 2, outputPerMillionUsd: 10 },
       'claude-sonnet-5': { inputPerMillionUsd: 3, outputPerMillionUsd: 15, cacheReadPerMillionUsd: 0.3, cacheWritePerMillionUsd: 3.75 },
       'claude-haiku-4.5': { inputPerMillionUsd: 1, outputPerMillionUsd: 5, cacheReadPerMillionUsd: 0.1, cacheWritePerMillionUsd: 1.25 },
+      'claude-haiku-4-5': { inputPerMillionUsd: 1, outputPerMillionUsd: 5, cacheReadPerMillionUsd: 0.1, cacheWritePerMillionUsd: 1.25 },
       default: { inputPerMillionUsd: 3, outputPerMillionUsd: 15, cacheReadPerMillionUsd: 0.3, cacheWritePerMillionUsd: 3.75 }
     },
     // Static and hand-reviewed, not a live feed — not worth the complexity

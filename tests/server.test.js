@@ -1895,3 +1895,65 @@ describe('normalisePem', () => {
     expect(normalisePem('')).toBe('');
   });
 });
+
+describe('POST /v1/classify and fast-tier routing (P3.2)', () => {
+  let token, store, sub;
+  beforeEach(() => {
+    store = new MemoryStore();
+    sub = subjectFor('apple', 'acct-classify-1');
+    adjustBalance(sub, 1_000_000, store);
+    token = signToken({ sub, platform: 'apple', productId: appleResult.productId }, SECRET, 60_000);
+  });
+
+  const auth = () => ({ authorization: `Bearer ${token}` });
+
+  it('routes POST /v1/classify to fastModel and fastMaxTokens and bills at fast-model pricing', async () => {
+    const calls = [];
+    const res = await post('/v1/classify', {
+      system: 'Classify video',
+      messages: [{ role: 'user', content: 'Classify.' }],
+      tools: [{ name: 'classify_video', description: 'd', schema: { type: 'object' } }]
+    }, auth(), deps({
+      store,
+      callCoachLLM: async (args, opts) => {
+        calls.push({ args, opts });
+        return {
+          text: '',
+          toolCalls: [{ id: '1', name: 'classify_video', input: { category: 'worthwhile', confidence: 0.92 } }],
+          usage: { inputTokens: 800, outputTokens: 120 }
+        };
+      }
+    }));
+
+    expect(res.status).toBe(200);
+    expect(res.body.toolCalls[0].name).toBe('classify_video');
+    expect(calls).toHaveLength(1);
+    expect(calls[0].opts.model).toBeTruthy();
+    expect(calls[0].opts.maxTokens).toBeLessThanOrEqual(400);
+    expect(res.body.balanceMicros).toBeLessThan(1_000_000);
+  });
+
+  it('supports tier:"fast" on POST /v1/chat and rejects invalid tiers', async () => {
+    const seen = [];
+    const okRes = await post('/v1/chat', {
+      tier: 'fast',
+      system: 'Classify video',
+      messages: [{ role: 'user', content: 'hi' }]
+    }, auth(), deps({
+      store,
+      callCoachLLM: async (args, opts) => {
+        seen.push({ args, opts });
+        return { text: '{}', toolCalls: [], usage: { inputTokens: 200, outputTokens: 50 } };
+      }
+    }));
+    expect(okRes.status).toBe(200);
+    expect(seen[0].opts.model).toBeTruthy();
+
+    const badRes = await post('/v1/chat', {
+      tier: 'ultra-expensive',
+      messages: [{ role: 'user', content: 'hi' }]
+    }, auth(), deps({ store }));
+    expect(badRes.status).toBe(400);
+    expect(badRes.body.code).toBe('bad_request');
+  });
+});

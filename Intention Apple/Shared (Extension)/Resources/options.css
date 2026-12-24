@@ -1238,6 +1238,28 @@ html:has(#setup-view:not([hidden])) .container {
 
 .setup-aside[hidden] { display: none; }
 
+/* Opt-in checkbox (access page): a real, unticked checkbox with its
+   disclosure right beside it. */
+.setup-optin {
+  display: flex;
+  gap: 12px;
+  align-items: flex-start;
+  margin: 12px 0 0;
+  max-width: 52ch;
+  cursor: pointer;
+}
+.setup-optin input[type="checkbox"] {
+  flex: 0 0 auto;
+  width: 20px;
+  height: 20px;
+  margin: 2px 0 0;
+  accent-color: var(--primary-solid);
+  cursor: pointer;
+}
+.setup-optin-text { display: flex; flex-direction: column; gap: 4px; }
+.setup-optin-title { font-size: 15px; font-weight: 700; }
+.setup-optin-sub { font-size: 13px; line-height: 1.4; color: var(--text-muted); }
+
 .setup-welcome .setup-question { font-size: 36px; }
 
 /* A numbered agenda on hairlines: the order is the point. */
@@ -3120,4 +3142,358 @@ button.history-more:hover { background: none; color: var(--ink); }
   margin-top: 14px;
   padding-top: 12px;
   border-top: 1px solid var(--border);
+}
+
+/* ---- Three-category Today note, Planned Events, Modules & Projects, Auto-Judge ---- */
+
+.today-nonwaste-note {
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.planned-events-list {
+  list-style: none;
+  margin: 0 0 14px;
+  padding: 0;
+}
+
+.planned-events-empty {
+  padding: 10px 0;
+  font-size: 13px;
+}
+
+.planned-event-item {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 14px;
+  padding: 10px 12px;
+  margin-bottom: 8px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-control);
+  background: var(--alt);
+}
+
+.planned-event-info {
+  flex: 1 1 200px;
+  min-width: 0;
+}
+
+.planned-event-top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  font-size: 14px;
+  color: var(--ink);
+}
+
+.planned-event-meta {
+  margin-top: 3px;
+  font-size: 12.5px;
+  color: var(--text-muted);
+}
+
+.planned-event-cancel {
+  padding: 6px 12px;
+  font-size: 12.5px;
+}
+
+.planned-event-form {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border-muted);
+}
+
+.planned-field {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  min-width: 0;
+}
+
+.planned-field > label.micro-label,
+.planned-field > span.micro-label {
+  margin: 0;
+}
+
+.planned-event-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+  gap: 10px;
+}
+
+.planned-event-grid input[type="date"],
+.planned-event-grid input[type="time"] {
+  width: 100%;
+  padding: 9px 10px;
+  border-radius: var(--radius-control);
+  background: var(--well);
+  border: 1px solid var(--border-input);
+  color: var(--ink);
+  font-size: 14px;
+  font-family: inherit;
+}
+
+.planned-event-targets {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.planned-target-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+  padding: 5px 10px;
+  border: 1px solid var(--border-input);
+  border-radius: var(--radius-control);
+  background: var(--well);
+  color: var(--ink);
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.planned-target-chip input[type="checkbox"] {
+  width: auto;
+  margin: 0;
+}
+
+.planned-targets-empty {
+  margin: 0;
+  font-size: 13px;
+}
+
+.study-group {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-bottom: 14px;
+}
+
+.study-group > .micro-label {
+  margin: 0;
+}
+
+.study-topics-list {
+  min-height: 24px;
+}
+
+.study-topics-empty {
+  font-size: 13px;
+}
+
+.study-add-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr) auto;
+  gap: 8px;
+  align-items: center;
+}
+
+@media (max-width: 600px) {
+  .study-add-row {
+    grid-template-columns: 1fr;
+  }
+}
+
+.study-quiet-section {
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border-muted);
+}
+
+.study-quiet-times {
+  margin-top: 10px;
+  align-items: flex-end;
+}
+
+.study-quiet-times[hidden] {
+  display: none;
+}
+
+.study-time-label {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 0;
+}
+
+.study-time-label > .micro-label {
+  margin: 0;
+}
+
+.auto-judge-cap-row {
+  margin-top: 14px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border-muted);
+}
+
+.auto-judge-cap-row > label.micro-label {
+  margin: 0 0 6px;
+}
+
+.auto-judge-cap-control {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+}
+
+.auto-judge-cap-control select {
+  width: auto;
+  min-width: 160px;
+}
+
+.auto-judge-cap-hint {
+  font-size: 12.5px;
+  line-height: 1.45;
+  flex: 1 1 220px;
+}
+
+.schedule-windows-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.schedule-window-item {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+  border: 1px solid var(--border-muted);
+  border-radius: 8px;
+  background: var(--paper);
+}
+
+.schedule-window-remove {
+  margin-left: auto;
+}
+
+.focus-presets {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 12px;
+}
+
+.focus-form {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.focus-kind-row,
+.focus-mode-row,
+.focus-running-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+}
+
+.focus-fields {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.focus-fields[hidden],
+.focus-allowlist-wrap[hidden],
+.focus-early-exit[hidden],
+.focus-stats[hidden] {
+  display: none;
+}
+
+.focus-field-label {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 96px;
+}
+
+.focus-field-label input[type="number"] {
+  width: 96px;
+}
+
+.focus-allowlist-hint {
+  margin: 4px 0 0;
+  font-size: 12.5px;
+}
+
+.focus-start-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+
+.focus-start-row input {
+  flex: 1 1 200px;
+}
+
+.focus-phase-line {
+  margin: 0 0 4px;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--text-muted);
+}
+
+.focus-countdown {
+  margin: 0 0 6px;
+  font-size: 32px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.15;
+  color: var(--ink);
+}
+
+.focus-early-exit {
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border-muted);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.focus-stats {
+  margin-top: 14px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border-muted);
+}
+
+.focus-stats-summary {
+  margin: 0 0 6px;
+  font-size: 13px;
+  color: var(--text-muted);
+}
+
+.focus-history-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.focus-history-item {
+  font-size: 12.5px;
+  color: var(--text-muted);
+}
+
+@media (min-width: 820px) {
+  .settings-main #focus-card,
+  .settings-main #study-profile-card,
+  .settings-main #auto-judge-card,
+  .settings-main #planned-events-card {
+    grid-column: 1 / -1;
+  }
 }

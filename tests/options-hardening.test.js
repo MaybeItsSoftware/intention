@@ -231,3 +231,34 @@ describe('no pill-shaped chips or tags', () => {
     expect(radiusOf(selector)).toBe('var(--radius-control)');
   });
 });
+
+describe('backup import hardening (P0.2)', () => {
+  it('routes importBlocklistFile through importBlocklist and announces deferred removals/loosenings', async () => {
+    const { ctx } = loadOptions({ window: { confirm: () => true } });
+    const sent = [];
+    const statuses = [];
+    ctx.sendBg = async (msg) => {
+      sent.push(msg);
+      return { ok: true, deferredCount: 2 };
+    };
+    ctx.renderCurrentView = async () => {};
+    ctx.setStatus = (id, text, variant) => statuses.push({ id, text, variant });
+
+    const payload = JSON.stringify({
+      v: 2,
+      blockedDomains: [],
+      blockedApps: [],
+      domainLimits: {},
+      appLimits: {}
+    });
+    const input = { value: 'backup.json', files: [{ text: async () => payload }] };
+    await ctx.importBlocklistFile({ target: input });
+
+    expect(sent).toHaveLength(1);
+    expect(sent[0].action).toBe('importBlocklist');
+    expect(statuses.at(-1).id).toBe('backup-status');
+    expect(statuses.at(-1).variant).toBe('success');
+    expect(statuses.at(-1).text).toMatch(/tomorrow/i);
+    expect(input.value).toBe('');
+  });
+});

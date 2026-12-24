@@ -251,6 +251,10 @@ const GATE_OPENER_FALLBACKS = {
   remove_app: (d) => `You want to remove ${d} from your blocklist. You set this rule for a reason. Tell me what's changed.`,
   increase_limit: (d) => `You want more time on ${d}. Why? What's driving this right now?`,
   increase_app_limit: (d) => `You want more time on ${d}. Why? What's driving this right now?`,
+  loosen_longer_allowance: (d) => `You want a longer occasional session on ${d}. What's driving that right now?`,
+  loosen_app_longer_allowance: (d) => `You want a longer occasional session on ${d}. What's driving that right now?`,
+  loosen_schedule: (d) => `You want to leave ${d} open outside set hours. Why change the schedule today?`,
+  loosen_app_schedule: (d) => `You want to leave ${d} open outside set hours. Why change the schedule today?`,
   increase_loose_window: (d) => `You want me to go easy on you for longer on ${d}. What's behind that?`,
   increase_app_loose_window: (d) => `You want me to go easy on you for longer on ${d}. What's behind that?`,
   edit_site_purpose: (d) => `You want to change what you told me ${d} is for. Talk me through what's different now.`,
@@ -262,6 +266,7 @@ const GATE_OPENER_FALLBACKS = {
   narrow_block_scope: (d) => `You want to leave part of ${d} open: blocked everywhere except the bits you name. Which part, and what is it you need there?`,
   narrow_app_block_scope: (d) => `You want to leave part of ${d} open: blocked everywhere except the bits you name. Which part, and what is it you need there?`,
   allow_accounts: (d) => `You want an account on ${d} to always stay open. Whose is it, and what do you go there for?`,
+  loosen_hide_ui: (d) => `You want to stop hiding distractions on ${d}. Why bring those back today?`,
   disable_all: () => `You want to turn off all blocking. That's a big move. Talk to me about what's going on.`,
   // The offline fallback matters more here than anywhere else in this map: it
   // is what somebody sees when the network drops on their way out, and the

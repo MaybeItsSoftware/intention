@@ -1163,3 +1163,245 @@ describe('Reddit allowances on the website row', () => {
     expect(findAll(field, 'int-pw-error').every(e => e.hidden === false)).toBe(true);
   });
 });
+
+describe('longerAllowance and schedule row controls use dedicated change types (P0.1)', () => {
+  it('requests loosen_longer_allowance / loosen_app_longer_allowance with the allowance values', async () => {
+    config.domainLimits['youtube.com'] = { intentionMode: 'dailyTime', dailyTimeMinutes: 30 };
+    const siteField = ctx.buildRowLongerAllowanceField(
+      'youtube.com', 'YouTube', config.domainLimits['youtube.com'], ctx.ROW_KINDS.domain, noop
+    );
+    const saveBtn = findAll(siteField, 'secondary').find(b => b.textContent === 'Save longer allowance');
+    await fire(saveBtn, 'click');
+    expect(saved).toEqual([]);
+    expect(gates).toHaveLength(1);
+    expect(gates[0]).toMatchObject({
+      changeType: 'loosen_longer_allowance',
+      domain: 'youtube.com',
+      currentValue: null,
+      newValue: { minutes: 90, cadence: 'everyDays', everyDays: 7, midpointCheckin: true }
+    });
+
+    config.appLimits['com.google.android.youtube'] = { intentionMode: 'dailyTime', dailyTimeMinutes: 30 };
+    const appField = ctx.buildRowLongerAllowanceField(
+      'com.google.android.youtube', 'YouTube', config.appLimits['com.google.android.youtube'], ctx.ROW_KINDS.app, noop
+    );
+    const appSaveBtn = findAll(appField, 'secondary').find(b => b.textContent === 'Save longer allowance');
+    await fire(appSaveBtn, 'click');
+    expect(gates).toHaveLength(2);
+    expect(gates[1]).toMatchObject({
+      changeType: 'loosen_app_longer_allowance',
+      domain: 'com.google.android.youtube',
+      currentValue: null,
+      newValue: { minutes: 90, cadence: 'everyDays', everyDays: 7, midpointCheckin: true }
+    });
+  });
+
+  it('requests loosen_schedule / loosen_app_schedule with the schedule values', async () => {
+    config.domainLimits['youtube.com'] = { intentionMode: 'dailyTime', dailyTimeMinutes: 30 };
+    const siteField = ctx.buildRowScheduleField(
+      'youtube.com', 'YouTube', config.domainLimits['youtube.com'], ctx.ROW_KINDS.domain, noop
+    );
+    const saveBtn = findAll(siteField, 'secondary').find(b => b.textContent === 'Save schedule');
+    await fire(saveBtn, 'click');
+    expect(saved).toEqual([]);
+    expect(gates).toHaveLength(1);
+    expect(gates[0]).toMatchObject({
+      changeType: 'loosen_schedule',
+      domain: 'youtube.com',
+      currentValue: null,
+      newValue: { days: [1, 2, 3, 4, 5], startMinutes: 540, endMinutes: 1020 }
+    });
+
+    config.appLimits['com.google.android.youtube'] = { intentionMode: 'dailyTime', dailyTimeMinutes: 30 };
+    const appField = ctx.buildRowScheduleField(
+      'com.google.android.youtube', 'YouTube', config.appLimits['com.google.android.youtube'], ctx.ROW_KINDS.app, noop
+    );
+    const appSaveBtn = findAll(appField, 'secondary').find(b => b.textContent === 'Save schedule');
+    await fire(appSaveBtn, 'click');
+    expect(gates).toHaveLength(2);
+    expect(gates[1]).toMatchObject({
+      changeType: 'loosen_app_schedule',
+      domain: 'com.google.android.youtube',
+      currentValue: null,
+      newValue: { days: [1, 2, 3, 4, 5], startMinutes: 540, endMinutes: 1020 }
+    });
+  });
+});
+
+describe('Stage 2 options UI: YouTube UC... channel IDs, verified playlists, export/import, pending descriptions', () => {
+  const UC_ID = 'UCYO_jab_esuFRV4b17AJtAw';
+
+  it('accepts UC... channel IDs in buildRowAccountsField (loosening on add, immediate on remove)', async () => {
+    config.blockedDomains = ['youtube.com'];
+    config.domainLimits['youtube.com'] = { maxGrants: 0, allowedChannelIds: [] };
+    const field = ctx.buildRowAccountsField('youtube.com', 'YouTube', config.domainLimits['youtube.com'], noop);
+    const input = find(field, 'row-allow-input').children.find(c => c.tagName === 'input');
+    const addBtn = find(field, 'row-parts-add');
+    input.value = `https://www.youtube.com/channel/${UC_ID}`;
+    await fire(addBtn, 'click');
+    expect(saved).toEqual([]);
+    expect(gates).toHaveLength(1);
+    expect(gates[0]).toMatchObject({
+      changeType: 'allow_channel_ids',
+      domain: 'youtube.com',
+      newValue: [UC_ID]
+    });
+
+    // Removing an existing channelId saves immediately without a coach gate
+    config.domainLimits['youtube.com'] = { maxGrants: 0, allowedChannelIds: [UC_ID] };
+    const field2 = ctx.buildRowAccountsField('youtube.com', 'YouTube', config.domainLimits['youtube.com'], noop);
+    const removeBtn = find(field2, 'row-part-chip-remove');
+    await fire(removeBtn, 'click');
+    expect(saved).toHaveLength(1);
+    expect(saved[0].domainLimits['youtube.com'].allowedChannelIds).toBeUndefined();
+  });
+
+  it('verifies playlists via fetchYouTubePlaylist in buildRowPlaylistsField and gates additions', async () => {
+    const playlist = { id: 'PL_OS_2026', title: 'COMP301 2026', channelId: UC_ID, videoIds: ['vidOS010001', 'vidOS020001'] };
+    config.blockedDomains = ['youtube.com'];
+    config.domainLimits['youtube.com'] = { maxGrants: 0 };
+    ctx.sendBg = async (msg) => {
+      if (msg.action === 'getConfig') return structuredClone(config);
+      if (msg.action === 'fetchYouTubePlaylist') return { ok: true, playlist };
+      if (msg.action === 'saveSettings') saved.push(structuredClone(msg.config));
+      return { ok: true };
+    };
+
+    const field = ctx.buildRowPlaylistsField('youtube.com', 'YouTube', config.domainLimits['youtube.com'], noop);
+    const input = find(field, 'row-allow-input').children.find(c => c.tagName === 'input');
+    const addBtn = find(field, 'row-parts-add');
+    input.value = 'https://www.youtube.com/playlist?list=PL_OS_2026';
+    await fire(addBtn, 'click');
+    expect(saved).toEqual([]);
+    expect(gates).toHaveLength(1);
+    expect(gates[0]).toMatchObject({
+      changeType: 'allow_playlists',
+      domain: 'youtube.com',
+      newValue: [playlist]
+    });
+
+    // Removing an existing playlist saves immediately
+    config.domainLimits['youtube.com'] = { maxGrants: 0, allowedPlaylists: [playlist] };
+    const field2 = ctx.buildRowPlaylistsField('youtube.com', 'YouTube', config.domainLimits['youtube.com'], noop);
+    const removeBtn = find(field2, 'row-part-chip-remove');
+    await fire(removeBtn, 'click');
+    expect(saved).toHaveLength(1);
+    expect(saved[0].domainLimits['youtube.com'].allowedPlaylists).toBeUndefined();
+  });
+
+  it('describes new Stage 2 pending changes and round-trips Stage 2 keys in backup export/import', () => {
+    expect(ctx.describePendingChange({ changeType: 'allow_channel_ids', domain: 'youtube.com', newValue: [UC_ID] }, {}))
+      .toContain(UC_ID);
+    expect(ctx.describePendingChange({ changeType: 'allow_playlists', domain: 'youtube.com', newValue: [{ id: 'PL1', title: 'MIT OS' }] }, {}))
+      .toContain('MIT OS');
+    expect(ctx.describePendingChange({ changeType: 'loosen_study_profile', domain: null, newValue: { modules: [{ name: 'COMP301' }], projects: [] } }, {}))
+      .toContain('COMP301');
+    expect(ctx.describePendingChange({ changeType: 'enable_auto_judge_youtube', domain: null, newValue: true }, {}))
+      .toContain('automatic YouTube');
+    expect(ctx.describePendingChange({ changeType: 'increase_study_pass_cap', domain: null, newValue: 180 }, {}))
+      .toContain('180 min');
+
+    const exported = ctx.buildExportPayload({
+      blockedDomains: ['youtube.com'],
+      domainLimits: { 'youtube.com': { maxGrants: 0 } },
+      blockedApps: [],
+      studyProfile: { modules: [{ name: 'COMP301' }], projects: [{ name: 'Rust CLI' }] },
+      plannedEvents: [],
+      autoJudgeYouTube: false,
+      studyPassCapMinutes: 120
+    });
+    const imported = ctx.importedListConfig(exported);
+    expect(imported.studyProfile.modules[0].name).toBe('COMP301');
+    expect(imported.autoJudgeYouTube).toBe(false);
+    expect(imported.studyPassCapMinutes).toBe(120);
+
+    // Opt-in: a backup from someone who never chose says off, an explicit yes survives.
+    expect(ctx.buildExportPayload({ blockedDomains: [] }).autoJudgeYouTube).toBe(false);
+    expect(ctx.buildExportPayload({ blockedDomains: [], autoJudgeYouTube: true }).autoJudgeYouTube).toBe(true);
+  });
+
+  it('toggles hideUi immediately when turning on and gates turning off via loosen_hide_ui (P2.1)', async () => {
+    config.blockedDomains = ['youtube.com'];
+    config.domainLimits['youtube.com'] = { maxGrants: 2, hideUi: ['youtube:sidebar'] };
+
+    const field = ctx.buildRowHideUiField('youtube.com', 'YouTube', config.domainLimits['youtube.com'], noop);
+    const chips = findAll(field, 'row-hide-ui-chip');
+    const sidebarChip = chips.find(c => c.getAttribute('data-hide-id') === 'youtube:sidebar');
+    const shortsChip = chips.find(c => c.getAttribute('data-hide-id') === 'youtube:shorts');
+    expect(sidebarChip.className).toContain('selected');
+    expect(shortsChip.className).not.toContain('selected');
+
+    // Turning ON youtube:shorts saves immediately (tightening)
+    await fire(shortsChip, 'click');
+    expect(gates).toEqual([]);
+    expect(saved).toHaveLength(1);
+    expect(saved[0].domainLimits['youtube.com'].hideUi).toEqual(['youtube:sidebar', 'youtube:shorts']);
+
+    // Turning OFF youtube:sidebar opens loosening gate
+    saved.length = 0;
+    await fire(sidebarChip, 'click');
+    expect(saved).toEqual([]);
+    expect(gates).toHaveLength(1);
+    expect(gates[0]).toMatchObject({
+      changeType: 'loosen_hide_ui',
+      domain: 'youtube.com',
+      currentValue: ['youtube:sidebar'],
+      newValue: []
+    });
+
+    // "Hide all" turns on all YouTube hide rules immediately
+    gates.length = 0;
+    const hideAllBtn = find(field, 'row-hide-ui-all');
+    await fire(hideAllBtn, 'click');
+    expect(gates).toEqual([]);
+    expect(saved).toHaveLength(1);
+    expect(saved[0].domainLimits['youtube.com'].hideUi).toContain('youtube:autoplay');
+    expect(saved[0].domainLimits['youtube.com'].hideUi).toContain('youtube:end_screens');
+
+    expect(ctx.describePendingChange({
+      changeType: 'loosen_hide_ui',
+      domain: 'youtube.com',
+      newValue: ['youtube:shorts']
+    }, {})).toContain('Shorts');
+  });
+
+  it('edits multi-window weekday schedules in buildRowScheduleField (tightening immediate, loosening gated) (P1.7)', async () => {
+    const weekdayOnly = { days: [1, 2, 3, 4, 5], startMinutes: 9 * 60, endMinutes: 17 * 60 };
+    config.blockedDomains = ['youtube.com'];
+    config.domainLimits['youtube.com'] = { maxGrants: 2, schedule: weekdayOnly };
+
+    const field = ctx.buildRowScheduleField('youtube.com', 'YouTube', config.domainLimits['youtube.com'], ctx.ROW_KINDS.domain, noop);
+    expect(findAll(field, 'schedule-window-item')).toHaveLength(1);
+
+    // Adding a second window (Weekends 10:00-14:00) on top of weekdays is a tightening -> saves immediately!
+    const addBtn = find(field, 'schedule-add-window');
+    await fire(addBtn, 'click');
+    expect(findAll(field, 'schedule-window-item')).toHaveLength(2);
+
+    const saveBtn = findAll(field, 'secondary').find(b => b.textContent === 'Save schedule');
+    await fire(saveBtn, 'click');
+    expect(gates).toEqual([]);
+    expect(saved).toHaveLength(1);
+    expect(saved[0].domainLimits['youtube.com'].schedule.windows).toHaveLength(2);
+
+    // Removing a window from a 2-window saved schedule is a loosening -> routes through requestLoosening
+    const twoWindows = saved[0].domainLimits['youtube.com'].schedule;
+    saved.length = 0;
+    config.domainLimits['youtube.com'] = { maxGrants: 2, schedule: twoWindows };
+    const field2 = ctx.buildRowScheduleField('youtube.com', 'YouTube', config.domainLimits['youtube.com'], ctx.ROW_KINDS.domain, noop);
+    const removeBtns = findAll(field2, 'schedule-window-remove');
+    expect(removeBtns).toHaveLength(2);
+    await fire(removeBtns[1], 'click');
+    expect(findAll(field2, 'schedule-window-item')).toHaveLength(1);
+
+    const saveBtn2 = findAll(field2, 'secondary').find(b => b.textContent === 'Save schedule');
+    await fire(saveBtn2, 'click');
+    expect(saved).toEqual([]);
+    expect(gates).toHaveLength(1);
+    expect(gates[0]).toMatchObject({
+      changeType: 'loosen_schedule',
+      domain: 'youtube.com',
+      newValue: weekdayOnly
+    });
+  });
+});

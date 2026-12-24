@@ -1043,45 +1043,92 @@ class IntentionAccessibilityService : AccessibilityService() {
     // blockedDomains/blockedApps are JSON arrays in prefs; SharedState parses
     // each once per stored value rather than once per accessibility event.
     private fun findBlockedDomain(host: String): String? {
-        val matched = SharedState.blockedDomains(this).firstOrNull { d -> host == d || host.endsWith(".$d") }
-            ?: return null
+        val blocked = SharedState.blockedDomains(this)
+        val matched = blocked.firstOrNull { d -> host == d || host.endsWith(".$d") }
+        if (isFocusWorkBlockingTarget(host, isApp = false, blockedDomains = blocked)) {
+            return matched ?: host
+        }
+        if (matched == null) return null
         return matched.takeIf { isScheduleActiveForTarget(it) }
     }
 
-    private fun isAppBlocked(packageName: String): Boolean =
-        packageName in SharedState.blockedApps(this) && isScheduleActiveForTarget(packageName)
+    private fun isAppBlocked(packageName: String): Boolean {
+        val blocked = SharedState.blockedApps(this)
+        if (packageName !in blocked) return false
+        if (isFocusWorkBlockingTarget(packageName, isApp = true, blockedApps = blocked)) return true
+        return isScheduleActiveForTarget(packageName)
+    }
+
+    private fun isFocusWorkBlockingTarget(
+        target: String,
+        isApp: Boolean,
+        blockedDomains: List<String> = emptyList(),
+        blockedApps: Set<String> = emptySet()
+    ): Boolean {
+        val focus = SharedState.focusSession(this) ?: return false
+        if (!focus.optBoolean("active", false)) return false
+        val now = System.currentTimeMillis()
+        var endsAt = focus.optLong("endsAt", 0L)
+        if (endsAt <= 0L) return false
+        val kind = focus.optString("kind", "timer")
+        var phase = if (kind == "pomodoro" && focus.optString("phase", "work") == "break") "break" else "work"
+        if (now >= endsAt) {
+            if (kind != "pomodoro") return false
+            val workMs = focus.optInt("workMinutes", 25).coerceIn(5, 120) * 60_000L
+            val breakMs = focus.optInt("breakMinutes", 5).coerceIn(1, 30) * 60_000L
+            val rounds = focus.optInt("rounds", 4).coerceIn(1, 12)
+            var currentRound = focus.optInt("currentRound", 1).coerceIn(1, rounds)
+            var guard = 0
+            while (now >= endsAt && guard++ < rounds * 3) {
+                if (phase == "work") {
+                    if (currentRound >= rounds) return false
+                    phase = "break"
+                    endsAt += breakMs
+                } else {
+                    currentRound += 1
+                    phase = "work"
+                    endsAt += workMs
+                }
+            }
+            if (now >= endsAt) return false
+        }
+        if (phase != "work") return false
+        val allowedArr = focus.optJSONArray("allowedDomains")
+        val lower = target.lowercase().trimEnd('.')
+        if (allowedArr != null) {
+            for (i in 0 until allowedArr.length()) {
+                val allowed = allowedArr.optString(i, "").lowercase().trimEnd('.')
+                if (allowed.isNotEmpty() && (lower == allowed || (!isApp && lower.endsWith(".$allowed")))) {
+                    return false
+                }
+            }
+        }
+        if (isApp) return target in blockedApps
+        if (lower == "localhost" || lower == "127.0.0.1" || lower.endsWith(".localhost") || lower.endsWith(".local")) {
+            return false
+        }
+        val mode = focus.optString("mode", "blocklist")
+        if (mode == "allowlist") return true
+        return blockedDomains.any { d -> lower == d || lower.endsWith(".$d") }
+    }
 
     // Evaluates the optional per-target `schedule` object in domainLimits /
-    // appLimits against local wall time (so timezone & clock changes take
-    // effect automatically, and clockReceiver rechecks the foreground).
+    // appLimits (cached in SharedState) against local wall time, supporting
+    // both legacy single-window and P1.7 multi-window per-weekday schedules.
     private fun isScheduleActiveForTarget(target: String): Boolean {
-        try {
-            val raw = BackgroundJsHelper.getSharedStorage(this, "[\"domainLimits\",\"appLimits\"]")
-            val storage = JSONObject(raw)
-            val entry = storage.optJSONObject("domainLimits")?.optJSONObject(target)
-                ?: storage.optJSONObject("appLimits")?.optJSONObject(target)
+        return try {
+            val entry = SharedState.domainLimits(this).optJSONObject(target)
+                ?: SharedState.appLimits(this).optJSONObject(target)
                 ?: return true
             val sched = entry.optJSONObject("schedule") ?: return true
-            if (sched.optBoolean("enabled", true).not()) return true
-            val start = sched.optInt("startMinutes", -1)
-            val end = sched.optInt("endMinutes", -1)
-            val daysArr = sched.optJSONArray("days") ?: return true
-            if (start < 0 || end < 0 || start == end || daysArr.length() == 0) return true
-            val days = HashSet<Int>(daysArr.length())
-            for (i in 0 until daysArr.length()) days.add(daysArr.optInt(i, -1))
             val cal = java.util.Calendar.getInstance()
             // JS Date.getDay(): 0=Sun .. 6=Sat; Calendar.DAY_OF_WEEK: 1=Sun .. 7=Sat.
             val dow = cal.get(java.util.Calendar.DAY_OF_WEEK) - 1
             val mins = cal.get(java.util.Calendar.HOUR_OF_DAY) * 60 + cal.get(java.util.Calendar.MINUTE)
-            return if (start < end) {
-                days.contains(dow) && mins in start until end
-            } else {
-                val prevDow = (dow + 6) % 7
-                (days.contains(dow) && mins >= start) || (days.contains(prevDow) && mins < end)
-            }
+            ScheduleEvaluator.isScheduleActive(sched, dow, mins)
         } catch (e: Exception) {
             // Fail closed on unreadable schedule so a malformed rule never silently unblocks.
-            return true
+            true
         }
     }
 
@@ -1096,7 +1143,9 @@ class IntentionAccessibilityService : AccessibilityService() {
             var bestStart = -1L
             val keys = json.keys()
             while (keys.hasNext()) {
-                val session = json.optJSONObject(keys.next()) ?: continue
+                val sessionKey = keys.next()
+                val session = json.optJSONObject(sessionKey) ?: continue
+                if (StudyPlayerLink.isInAppPlayerSession(sessionKey, session)) continue
                 if (!session.isNull("endedAt")) continue
                 if (!LinkedServices.sameService(session.optString("domain"), key)) continue
                 val start = session.optLong("startTime", 0L)
@@ -1112,6 +1161,16 @@ class IntentionAccessibilityService : AccessibilityService() {
     }
 
     private fun sessionExpiresAt(key: String): Long? {
+        val isApp = key in SharedState.blockedApps(this)
+        if (isFocusWorkBlockingTarget(
+                key,
+                isApp = isApp,
+                blockedDomains = SharedState.blockedDomains(this),
+                blockedApps = SharedState.blockedApps(this)
+            )
+        ) {
+            return null
+        }
         val latest = latestSessionExpiry(key) ?: return null
         return latest.takeIf { System.currentTimeMillis() < it }
     }
@@ -1135,6 +1194,7 @@ class IntentionAccessibilityService : AccessibilityService() {
             while (keys.hasNext()) {
                 val sessionKey = keys.next()
                 val session = json.getJSONObject(sessionKey)
+                if (StudyPlayerLink.isInAppPlayerSession(sessionKey, session)) continue
                 val domain = session.optString("domain")
                 // A site and its app share a pass — see LinkedServices.
                 if (LinkedServices.sameService(domain, key)) {

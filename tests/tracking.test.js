@@ -550,3 +550,65 @@ describe('website activity bridge', () => {
     expect(firefox.sent.filter(m => m.action === 'pushActivity')).toHaveLength(0);
   });
 });
+
+describe('three-category accounting (P1.1: worthwhile / leisure / waste)', () => {
+  it('keeps worthwhile and leisure sessions out of waste limits, negotiated counts, and streaks', async () => {
+    const { ctx } = fresh({
+      setupCompletedAt: Date.now() - 3 * 86400000,
+      domainLimits: { 'youtube.com': { maxGrants: 0, passMinutes: 10 } }
+    });
+
+    // Record a 55-min worthwhile lecture pass and a 90-min planned leisure pass
+    await ctx.recordGrant('youtube.com', 55, 'COMP301 lecture', { negotiated: true, category: 'worthwhile' });
+    await ctx.recordSessionMinutes('youtube.com', 55, 'fulfilled', Date.now(), 'worthwhile');
+    await ctx.recordGrant('youtube.com', 90, 'Planned film night', { negotiated: false, category: 'leisure' });
+    await ctx.recordSessionMinutes('youtube.com', 90, 'fulfilled', Date.now(), 'leisure');
+
+    const domainStats = await ctx.getStatsForDomain('youtube.com');
+    expect(domainStats.minutesToday).toBe(0);
+    expect(domainStats.grantsToday).toBe(0);
+    expect(domainStats.negotiatedToday).toBe(0);
+    expect(domainStats.worthwhileMinutesToday).toBe(55);
+    expect(domainStats.leisureMinutesToday).toBe(90);
+    expect(domainStats.reasonsToday).toEqual([]);
+
+    const summary = await ctx.getStatsSummary();
+    expect(summary.minutesToday).toBe(0);
+    expect(summary.worthwhileMinutesToday).toBe(55);
+    expect(summary.worthwhileMinutesWeek).toBe(55);
+    expect(summary.leisureMinutesToday).toBe(90);
+    expect(summary.leisureMinutesWeek).toBe(90);
+    expect(summary.streak.todayKept).toBe(true);
+    expect(summary.perTargetToday['youtube.com']).toMatchObject({
+      minutes: 0,
+      grants: 0,
+      negotiated: 0,
+      worthwhileMinutes: 55,
+      leisureMinutes: 90
+    });
+  });
+
+  it('still counts waste sessions normally alongside worthwhile sessions on the same day', async () => {
+    const { ctx } = fresh({
+      setupCompletedAt: Date.now() - 2 * 86400000,
+      domainLimits: { 'youtube.com': { maxGrants: 0, passMinutes: 10 } }
+    });
+
+    await ctx.recordGrant('youtube.com', 40, 'Lecture', { negotiated: false, category: 'worthwhile' });
+    await ctx.recordSessionMinutes('youtube.com', 40, 'fulfilled', Date.now(), 'worthwhile');
+    await ctx.recordGrant('youtube.com', 12, 'Wanted a distraction', { negotiated: true, category: 'waste' });
+    await ctx.recordSessionMinutes('youtube.com', 12, 'fulfilled', Date.now(), 'waste');
+
+    const domainStats = await ctx.getStatsForDomain('youtube.com');
+    expect(domainStats.minutesToday).toBe(12);
+    expect(domainStats.grantsToday).toBe(1);
+    expect(domainStats.negotiatedToday).toBe(1);
+    expect(domainStats.worthwhileMinutesToday).toBe(40);
+    expect(domainStats.reasonsToday).toEqual(['Wanted a distraction']);
+
+    const summary = await ctx.getStatsSummary();
+    expect(summary.minutesToday).toBe(12);
+    expect(summary.worthwhileMinutesToday).toBe(40);
+    expect(summary.streak.todayKept).toBe(false);
+  });
+});

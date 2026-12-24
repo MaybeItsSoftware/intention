@@ -820,3 +820,140 @@
   height: 100%;
   object-fit: contain;
 }
+
+#intention-root .int-judge {
+  margin-bottom: 18px;
+}
+
+#intention-root .int-judge[hidden] {
+  display: none;
+}
+
+#intention-root .int-judge-card {
+  padding: 14px 16px;
+  border: 1px solid var(--border-input);
+  border-radius: var(--radius-card);
+  background: var(--raised);
+}
+
+#intention-root .int-judge-study_pass {
+  border-color: var(--primary);
+}
+
+#intention-root .int-judge-eyebrow {
+  margin: 0 0 6px;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--text-muted);
+}
+
+#intention-root .int-judge-title {
+  margin: 0 0 4px;
+  font-size: 16px;
+  font-weight: 700;
+  color: var(--ink);
+  line-height: 1.35;
+}
+
+#intention-root .int-judge-meta,
+#intention-root .int-judge-status {
+  margin: 0 0 8px;
+  font-size: 13px;
+  color: var(--text-muted);
+}
+
+#intention-root .int-judge-status {
+  margin-bottom: 0;
+}
+
+#intention-root .int-judge-rationale,
+#intention-root .int-judge-question {
+  margin: 0 0 12px;
+  font-size: 14px;
+  line-height: 1.5;
+  color: var(--ink);
+}
+
+#intention-root .int-judge-footnote {
+  margin: 8px 0 0;
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+#intention-root .int-focus-card {
+  padding: 18px 20px;
+  border: 1px solid var(--border-input);
+  border-radius: var(--radius-card);
+  background: var(--raised);
+  margin-bottom: 18px;
+}
+
+#intention-root .int-focus-eyebrow {
+  margin: 0 0 6px;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--text-muted);
+}
+
+#intention-root .int-focus-timer {
+  margin: 0 0 8px;
+  font-size: 36px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.15;
+  color: var(--ink);
+}
+
+#intention-root .int-focus-meta {
+  margin: 0 0 14px;
+  font-size: 14px;
+  line-height: 1.5;
+  color: var(--text-muted);
+}
+
+#intention-root .int-focus-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  align-items: center;
+}
+
+#intention-root .int-focus-exit {
+  margin-top: 16px;
+  padding-top: 14px;
+  border-top: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+#intention-root .int-focus-exit[hidden] {
+  display: none;
+}
+
+#intention-root .int-focus-exit-input {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 10px 12px;
+  border: 1px solid var(--border-input);
+  border-radius: var(--radius-control);
+  background: var(--paper);
+  color: var(--ink);
+  font: inherit;
+  font-size: 14px;
+}
+
+#intention-root .int-focus-exit-note,
+#intention-root .int-focus-exit-error {
+  margin: 0;
+  font-size: 13px;
+  color: var(--text-muted);
+}
+
+#intention-root .int-focus-exit-error {
+  color: var(--danger-text);
+}

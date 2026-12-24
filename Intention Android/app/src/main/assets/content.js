@@ -827,6 +827,143 @@ const OVERLAY_CSS = `/* The gate and status badge's own tokens, declared on thei
   height: 100%;
   object-fit: contain;
 }
+
+#intention-root .int-judge {
+  margin-bottom: 18px;
+}
+
+#intention-root .int-judge[hidden] {
+  display: none;
+}
+
+#intention-root .int-judge-card {
+  padding: 14px 16px;
+  border: 1px solid var(--border-input);
+  border-radius: var(--radius-card);
+  background: var(--raised);
+}
+
+#intention-root .int-judge-study_pass {
+  border-color: var(--primary);
+}
+
+#intention-root .int-judge-eyebrow {
+  margin: 0 0 6px;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--text-muted);
+}
+
+#intention-root .int-judge-title {
+  margin: 0 0 4px;
+  font-size: 16px;
+  font-weight: 700;
+  color: var(--ink);
+  line-height: 1.35;
+}
+
+#intention-root .int-judge-meta,
+#intention-root .int-judge-status {
+  margin: 0 0 8px;
+  font-size: 13px;
+  color: var(--text-muted);
+}
+
+#intention-root .int-judge-status {
+  margin-bottom: 0;
+}
+
+#intention-root .int-judge-rationale,
+#intention-root .int-judge-question {
+  margin: 0 0 12px;
+  font-size: 14px;
+  line-height: 1.5;
+  color: var(--ink);
+}
+
+#intention-root .int-judge-footnote {
+  margin: 8px 0 0;
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+#intention-root .int-focus-card {
+  padding: 18px 20px;
+  border: 1px solid var(--border-input);
+  border-radius: var(--radius-card);
+  background: var(--raised);
+  margin-bottom: 18px;
+}
+
+#intention-root .int-focus-eyebrow {
+  margin: 0 0 6px;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--text-muted);
+}
+
+#intention-root .int-focus-timer {
+  margin: 0 0 8px;
+  font-size: 36px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.15;
+  color: var(--ink);
+}
+
+#intention-root .int-focus-meta {
+  margin: 0 0 14px;
+  font-size: 14px;
+  line-height: 1.5;
+  color: var(--text-muted);
+}
+
+#intention-root .int-focus-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  align-items: center;
+}
+
+#intention-root .int-focus-exit {
+  margin-top: 16px;
+  padding-top: 14px;
+  border-top: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+#intention-root .int-focus-exit[hidden] {
+  display: none;
+}
+
+#intention-root .int-focus-exit-input {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 10px 12px;
+  border: 1px solid var(--border-input);
+  border-radius: var(--radius-control);
+  background: var(--paper);
+  color: var(--ink);
+  font: inherit;
+  font-size: 14px;
+}
+
+#intention-root .int-focus-exit-note,
+#intention-root .int-focus-exit-error {
+  margin: 0;
+  font-size: 13px;
+  color: var(--text-muted);
+}
+
+#intention-root .int-focus-exit-error {
+  color: var(--danger-text);
+}
 `;
 
 function injectOverlayStyle() {
@@ -866,6 +1003,9 @@ let matchedIntention = null;
 // is a coach behind it. Null means "not asked yet", which is treated as "there
 // may well be one" — the offer is withdrawn only on a route we know is locked.
 let matchedAccessRoute = null;
+let matchedAutoJudgeYouTube = true;
+let plannedEventEndTimer = null;
+let scheduleStartTimer = null;
 // Which part of the site this address turned out to be, when the user has told
 // Intention to block only some of it ('instagram:reels', 'reddit:sub:rust').
 // Null on every target with no part rule, which is most of them. The gate's
@@ -879,6 +1019,8 @@ let matchedPartId = null;
 // two questions to answer on every in-page move, not one, and the watcher
 // cannot ask the part half without the rule.
 let matchedPartRule = null;
+let matchedTrustedAllowed = false;
+let focusTeardown = null;
 let handled = false;
 // The best look at this page we have managed to get. It has to be captured
 // while the document still exists: the gate calls ensureBodyAndHush(), which
@@ -1116,10 +1258,11 @@ function passIsLive(session) {
   return Date.now() < session.startTime + session.intervalMinutes * 60000;
 }
 
-function applyPartHiding(rule, host) {
+function applyPartHiding(rule, host, hideUi) {
   try {
-    if (typeof hideCssForRule !== "function") return;
-    const css = hideCssForRule(rule, host);
+    const css = typeof combinedHideCss === "function"
+      ? combinedHideCss({ rule, hideUi, host })
+      : (typeof hideCssForRule === "function" ? hideCssForRule(rule, host) : "");
     const existing = document.getElementById("intention-part-hide");
     if (!css) {
       if (existing && existing.remove) existing.remove();
@@ -1136,26 +1279,236 @@ function applyPartHiding(rule, host) {
   }
 }
 
+// ---------------------------------------------------------------------------
+// YouTube autoplay killer & end-of-video stop, plus X "For You" tab hider (P2.1)
+// ---------------------------------------------------------------------------
+let autoplayActive = false;
+let autoplayObserver = null;
+let autoplayDebounceTimer = null;
+const autoplayLastClicked = typeof WeakMap === "function" ? new WeakMap() : null;
+const autoplayWatchedVideos = typeof WeakSet === "function" ? new WeakSet() : null;
+
+const AUTOPLAY_TOGGLE_SELECTORS = [
+  '.ytp-autonav-toggle-button[aria-checked="true"]',
+  'button[data-tooltip-target-id="ytp-autonav-toggle-button"][aria-checked="true"]',
+  'button.ytp-button[aria-label*="Autoplay" i][aria-checked="true"]'
+].join(", ");
+
+const AUTOPLAY_CANCEL_SELECTORS = [
+  ".ytp-autonav-endscreen-upnext-cancel-button",
+  ".ytp-upnext-cancel-button"
+].join(", ");
+
+function clickWithCooldown(el, cooldownMs = 1500) {
+  if (!el || typeof el.click !== "function") return false;
+  const now = Date.now();
+  if (autoplayLastClicked) {
+    const prev = autoplayLastClicked.get(el) || 0;
+    if (now - prev < cooldownMs) return false;
+    autoplayLastClicked.set(el, now);
+  }
+  try {
+    el.click();
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function sweepAutoplay() {
+  if (!autoplayActive) return;
+  try {
+    const toggles = document.querySelectorAll(AUTOPLAY_TOGGLE_SELECTORS);
+    for (const btn of toggles) {
+      clickWithCooldown(btn, 1500);
+    }
+    const cancels = document.querySelectorAll(AUTOPLAY_CANCEL_SELECTORS);
+    for (const cancelBtn of cancels) {
+      clickWithCooldown(cancelBtn, 1000);
+    }
+    const videos = document.querySelectorAll("video");
+    for (const video of videos) {
+      if (autoplayWatchedVideos && autoplayWatchedVideos.has(video)) continue;
+      if (autoplayWatchedVideos) autoplayWatchedVideos.add(video);
+      video.addEventListener("ended", () => {
+        if (!autoplayActive) return;
+        try {
+          video.autoplay = false;
+          if (typeof video.pause === "function") video.pause();
+        } catch {}
+        sweepAutoplay();
+        setTimeout(() => { if (autoplayActive) sweepAutoplay(); }, 250);
+        setTimeout(() => { if (autoplayActive) sweepAutoplay(); }, 900);
+      });
+    }
+  } catch {
+    // Non-fatal: DOM may not be ready yet at document_start.
+  }
+}
+
+function startAutoplayKiller() {
+  if (autoplayActive) {
+    sweepAutoplay();
+    return;
+  }
+  autoplayActive = true;
+  sweepAutoplay();
+  if (typeof MutationObserver === "function" && !autoplayObserver) {
+    try {
+      const root = document.documentElement || document.body;
+      if (root) {
+        autoplayObserver = new MutationObserver(() => {
+          if (!autoplayActive || autoplayDebounceTimer) return;
+          autoplayDebounceTimer = setTimeout(() => {
+            autoplayDebounceTimer = null;
+            sweepAutoplay();
+          }, 150);
+        });
+        autoplayObserver.observe(root, { childList: true, subtree: true, attributes: true, attributeFilter: ["aria-checked", "style", "class"] });
+      }
+    } catch {}
+  }
+}
+
+function stopAutoplayKiller() {
+  autoplayActive = false;
+  if (autoplayDebounceTimer) {
+    clearTimeout(autoplayDebounceTimer);
+    autoplayDebounceTimer = null;
+  }
+  if (autoplayObserver) {
+    try { autoplayObserver.disconnect(); } catch {}
+    autoplayObserver = null;
+  }
+}
+
+let xForYouActive = false;
+let xForYouObserver = null;
+let xForYouDebounceTimer = null;
+
+function sweepXForYou() {
+  if (!xForYouActive) return;
+  try {
+    const path = String((window.location && window.location.pathname) || "").toLowerCase();
+    if (path !== "/" && path !== "/home" && !path.startsWith("/home/")) return;
+    const tabs = document.querySelectorAll('[role="tablist"] [role="tab"]');
+    let forYouTab = null;
+    let followingTab = null;
+    for (const tab of tabs) {
+      const label = String(tab.textContent || "").trim().toLowerCase();
+      if (label === "for you") forYouTab = tab;
+      else if (label === "following") followingTab = tab;
+    }
+    if (!forYouTab) return;
+    const wrapper = (typeof forYouTab.closest === "function" && forYouTab.closest('[role="presentation"]')) || forYouTab;
+    wrapper.setAttribute("data-intention-hide", "x:for_you");
+    if (forYouTab.getAttribute("aria-selected") === "true" && followingTab && typeof followingTab.click === "function") {
+      followingTab.click();
+    }
+  } catch {}
+}
+
+function startXForYouHiding() {
+  if (xForYouActive) {
+    sweepXForYou();
+    return;
+  }
+  xForYouActive = true;
+  sweepXForYou();
+  if (typeof MutationObserver === "function" && !xForYouObserver) {
+    try {
+      const root = document.documentElement || document.body;
+      if (root) {
+        xForYouObserver = new MutationObserver(() => {
+          if (!xForYouActive || xForYouDebounceTimer) return;
+          xForYouDebounceTimer = setTimeout(() => {
+            xForYouDebounceTimer = null;
+            sweepXForYou();
+          }, 150);
+        });
+        xForYouObserver.observe(root, { childList: true, subtree: true });
+      }
+    } catch {}
+  }
+}
+
+function stopXForYouHiding() {
+  xForYouActive = false;
+  if (xForYouDebounceTimer) {
+    clearTimeout(xForYouDebounceTimer);
+    xForYouDebounceTimer = null;
+  }
+  if (xForYouObserver) {
+    try { xForYouObserver.disconnect(); } catch {}
+    xForYouObserver = null;
+  }
+}
+
+function applyPageEnvironment({ rule = null, hideUi = null, host = "", session = null, trustedAllowed = false } = {}) {
+  const effective = Array.isArray(hideUi)
+    ? (typeof sanitizeHideUi === "function" ? sanitizeHideUi(hideUi, host) : hideUi)
+    : (typeof effectiveHideUiFor === "function"
+      ? effectiveHideUiFor(rule, host, { session, trustedAllowed })
+      : []);
+  applyPartHiding(rule, host, effective);
+  if (effective.includes("youtube:autoplay")) startAutoplayKiller();
+  else stopAutoplayKiller();
+  if (effective.includes("x:for_you")) startXForYouHiding();
+  else stopXForYouHiding();
+}
+
 function applyCheckResult(response) {
   // "Not blocked" has to win over "setup unfinished", or an unfinished wizard
   // would blank every page on the web: this runs at document_start on
   // <all_urls>, and before setup there is no blocklist for anything to match.
   // The storage fallback below has always had it this way round.
   if (!response.isBlocked) {
-    // ...but the host may still be ON the blocklist, with a part rule that
-    // leaves this particular address open ("only Reels" — and this is not
-    // Reels). Nothing is rendered and nothing is blocked, yet this page is one
-    // pushState away from a part that IS blocked, and that navigation makes no
-    // request the worker can see. So the rule is kept and the address watched.
-    if (response.setupComplete && response.matchedDomain && response.partRule) {
-      matchedDomain = response.matchedDomain;
-      matchedPartId = null;
-      matchedPartRule = response.partRule;
-      applyPartHiding(response.partRule, response.matchedDomain);
-      armUrlWatch("parts", response.partRule);
-      subscribePartRuleChanges();
-      setupInterruptionListener();
+    if (response.scheduleInactive && Number(response.scheduleNextActiveAt) > Date.now()) {
+      if (scheduleStartTimer) clearTimeout(scheduleStartTimer);
+      const waitMs = Math.min(24 * 60 * 60 * 1000, Math.max(1000, Number(response.scheduleNextActiveAt) - Date.now() + 500));
+      scheduleStartTimer = setTimeout(() => {
+        scheduleStartTimer = null;
+        handled = false;
+        runCheck();
+      }, waitMs);
     }
+    if (response.plannedEvent && Number(response.plannedEvent.endAt) > Date.now()) {
+      if (plannedEventEndTimer) clearTimeout(plannedEventEndTimer);
+      const waitMs = Math.min(24 * 60 * 60 * 1000, Math.max(1000, Number(response.plannedEvent.endAt) - Date.now() + 500));
+      plannedEventEndTimer = setTimeout(() => {
+        plannedEventEndTimer = null;
+        handled = false;
+        runCheck();
+      }, waitMs);
+    }
+    // ...but the host may still be ON the blocklist, with a part rule, trusted
+    // channel/playlist, or UI-hiding rule that leaves this particular address
+    // open. Keep distractions hidden and watch pushState navigations.
+    if (response.setupComplete && response.matchedDomain && !response.scheduleInactive) {
+      const hasUi = Array.isArray(response.hideUi) && response.hideUi.length > 0;
+      if (response.partRule || hasUi) {
+        matchedDomain = response.matchedDomain;
+        matchedPartId = null;
+        matchedPartRule = response.partRule || null;
+        matchedTrustedAllowed = !!response.trustedAllowed;
+        applyPageEnvironment({
+          rule: response.partRule,
+          hideUi: response.hideUi,
+          host: response.matchedDomain,
+          trustedAllowed: matchedTrustedAllowed
+        });
+        if (response.partRule) armUrlWatch("parts", response.partRule);
+        subscribePartRuleChanges();
+        setupInterruptionListener();
+      }
+    }
+    return;
+  }
+
+  if (response.focusBlocked && response.focusSession) {
+    matchedDomain = response.matchedDomain || window.location.hostname;
+    showFocusBlocked(response.focusSession);
+    setupInterruptionListener();
     return;
   }
 
@@ -1175,6 +1528,8 @@ function applyCheckResult(response) {
   matchedDomain = response.matchedDomain;
   matchedIntention = response.intention || null;
   matchedAccessRoute = response.accessRoute || null;
+  matchedAutoJudgeYouTube = response.autoJudgeYouTube === true;
+  matchedTrustedAllowed = false;
   // Set before any of the branches below render: the gate's subtitle reads it.
   matchedPartId = response.partId || null;
   // ...and the rule that decided it, which the badge below arms the watcher
@@ -1191,6 +1546,14 @@ function applyCheckResult(response) {
     if (handled) return;
     markHandled();
     currentSession = response.session;
+    // Distraction hiding + autoplay killer stay active DURING passes too (P2.1).
+    applyPageEnvironment({
+      rule: matchedPartRule,
+      hideUi: Array.isArray(response.hideUi) ? response.hideUi : null,
+      host: matchedDomain,
+      session: response.session
+    });
+    subscribePartRuleChanges();
     runWhenBodyExists(() => {
       try {
         injectOverlayStyle();
@@ -1230,6 +1593,8 @@ function readGateStorage() {
         // named in THIS list, or resolveIntention sees `undefined` and the
         // fail-safe decides on nothing.
         "domainLimits",
+        "plannedEvents",
+        "focusSession",
       ],
       (items) => {
         if (chrome.runtime.lastError) {
@@ -1268,6 +1633,16 @@ async function checkFromStorage(host) {
   if (handled) return;
 
   const blockedDomains = stored.blockedDomains || [];
+  // Layer 0 Focus Mode on the storage fail-safe path (covers Safari suspended
+  // background page and allowlist-only focus on arbitrary websites).
+  if (stored.setupComplete && typeof focusBlocksHost === "function" &&
+      focusBlocksHost(stored.focusSession, host, blockedDomains, Date.now())) {
+    matchedDomain = matchBlockedDomain(host, blockedDomains) || host;
+    const focusLive = typeof getFocusState === "function" ? getFocusState(stored.focusSession, Date.now()) : stored.focusSession;
+    showFocusBlocked(focusLive);
+    setupInterruptionListener();
+    return;
+  }
   // parts.js's matcher, the worker's too: normalised (a trailing-dot
   // `www.youtube.com.` is youtube.com) and most-specific-first, so the page
   // and the worker cannot pick different entries for one host.
@@ -1301,7 +1676,26 @@ async function checkFromStorage(host) {
   // Same resolution the background worker would have run, from rules.js — the
   // point of this whole path is reaching that verdict with the worker dead.
   const partEntry = limitEntryFor(matched, stored);
-  if (!isScheduleActive(partEntry, Date.now())) return;
+  if (!isScheduleActive(partEntry, Date.now())) {
+    const nextAt = typeof nextScheduleActivationAt === "function" ? nextScheduleActivationAt(partEntry, Date.now()) : null;
+    if (nextAt && nextAt > Date.now()) {
+      if (scheduleStartTimer) clearTimeout(scheduleStartTimer);
+      const waitMs = Math.min(24 * 60 * 60 * 1000, Math.max(1000, nextAt - Date.now() + 500));
+      scheduleStartTimer = setTimeout(() => {
+        scheduleStartTimer = null;
+        handled = false;
+        runCheck();
+      }, waitMs);
+    }
+    return;
+  }
+  if (typeof activePlannedEventFor === "function" && activePlannedEventFor(matched, stored.plannedEvents, Date.now(), { focusSession: stored.focusSession })) {
+    if (!setupIncomplete) {
+      applyPageEnvironment({ rule: partEntry, host: matched });
+      subscribePartRuleChanges();
+    }
+    return;
+  }
   // Opens used today live in dailyStats, which this path deliberately does
   // not read (it is a year of history). The gate asks the background for the
   // live count when it renders; until then it paints the intention alone.
@@ -1336,7 +1730,12 @@ async function checkFromStorage(host) {
   const partVerdict = resolvePartVerdict(partEntry, window.location.href);
   matchedPartId = partVerdict.partId;
   if (!partVerdict.gated) {
-    applyPartHiding(matchedPartRule || pageRuleFor(partEntry), matched);
+    matchedTrustedAllowed = !!(partVerdict.account || partVerdict.channelId || partVerdict.playlist);
+    applyPageEnvironment({
+      rule: partEntry,
+      host: matched,
+      trustedAllowed: matchedTrustedAllowed
+    });
     armUrlWatch("parts", matchedPartRule || pageRuleFor(partEntry));
     subscribePartRuleChanges();
     setupInterruptionListener();
@@ -1413,6 +1812,12 @@ async function checkFromStorage(host) {
   if (live && coversThisPage(live)) {
     markHandled();
     currentSession = live;
+    applyPageEnvironment({
+      rule: partEntry,
+      host: matched,
+      session: live
+    });
+    subscribePartRuleChanges();
     runWhenBodyExists(() => {
       try {
         injectOverlayStyle();
@@ -1529,6 +1934,8 @@ function onUrlMaybeChanged() {
   const expired = !!session && !passIsLive(session);
   if (href === watchedUrl && !expired) return;
   watchedUrl = href;
+  if (autoplayActive) sweepAutoplay();
+  if (xForYouActive) sweepXForYou();
 
   // The part half. This page was allowed a moment ago; the SPA has moved, and
   // the address it moved to may be one the user asked to be stopped at. No
@@ -1678,9 +2085,18 @@ function subscribePartRuleChanges() {
   partRuleWatchSubscribed = true;
   try {
     chrome.storage.onChanged.addListener((changes, area) => {
-      if (area !== "local" || !changes || !changes.domainLimits) return;
-      if (!urlWatchReasons.parts || handled) return;
+      if (area !== "local" || !changes || !changes.domainLimits || !matchedDomain) return;
       const entry = limitEntryFor(matchedDomain, { domainLimits: changes.domainLimits.newValue || {} });
+      // Always re-apply UI hiding & autoplay settings live (including during active passes).
+      if (currentSession || !handled) {
+        applyPageEnvironment({
+          rule: entry,
+          host: matchedDomain,
+          session: currentSession,
+          trustedAllowed: matchedTrustedAllowed
+        });
+      }
+      if (!urlWatchReasons.parts || handled) return;
       if (!hasPageRule(entry)) {
         // No rule left to be outside of: either the whole host is blocked
         // again, or it is not blocked at all. Both answers come from the
@@ -1826,6 +2242,8 @@ function ensureBodyAndHush() {
   // Silence first: after the wipe below, anything already playing is no longer
   // findable in the document — and a check-in goes up over a page that is
   // usually mid-video.
+  stopAutoplayKiller();
+  stopXForYouHiding();
   hushPage();
   document.documentElement.style.overflow = "hidden";
   if (!document.body) {
@@ -1915,6 +2333,55 @@ function runWhenBodyExists(callback) {
 // Only reachable on a site that is already on the blocklist (see
 // applyCheckResult) — so the blocking half of setup clearly ran, and what is
 // missing is the rest of the wizard.
+function showFocusBlocked(focusSession) {
+  if (handled) return;
+  if (badgeTeardown) badgeTeardown();
+  if (driftTeardown) driftTeardown();
+  if (focusTeardown) { focusTeardown(); focusTeardown = null; }
+  markHandled();
+  try {
+    ensureBodyAndHush();
+    injectOverlayStyle();
+    const existing = document.getElementById("intention-root");
+    if (existing) existing.remove();
+    const root = document.createElement("div");
+    root.id = "intention-root";
+    const column = document.createElement("div");
+    column.className = "int-column";
+    const heading = document.createElement("h1");
+    heading.textContent = "Focus running";
+    const mount = document.createElement("div");
+    mount.className = "int-focus";
+    column.appendChild(heading);
+    column.appendChild(mount);
+    root.appendChild(column);
+    document.body.appendChild(root);
+    const detach = keepAttached(root);
+    const stopView = typeof renderFocusGateView === "function"
+      ? renderFocusGateView(mount, focusSession, {
+        targetLabel: matchedDomain || window.location.hostname,
+        closeLabel: "Back to work",
+        onWalkAway: () => {
+          chrome.runtime.sendMessage({ action: "closeCurrentTab" });
+          try { window.close(); } catch (e) {}
+        },
+        onRequestEarlyExit: () => askBackground({ action: "requestFocusEarlyExit" }, 5000).catch(() => null),
+        onStopEarly: (reason) => askBackground({ action: "stopFocusSession", reason }, 5000),
+        onFocusEnded: () => {
+          window.location.reload();
+        }
+      })
+      : () => {};
+    focusTeardown = () => {
+      stopView();
+      detach();
+      root.remove();
+    };
+  } catch (e) {
+    console.error(INT_LOG, "failed to render focus screen:", e);
+  }
+}
+
 function renderSetupNeededUI() {
   renderInterstitial(
     "This site is blocked, but setup was never finished, so there's no coach here to talk to yet.",
@@ -2284,6 +2751,7 @@ function renderIntentionGateUI({ mode, domain }) {
         <div class="int-dots" aria-hidden="true"></div>
         <p class="int-lede"></p>
       </div>
+      <div class="int-judge" id="int-judge" hidden></div>
       <div class="int-messages" id="int-messages"></div>
       <div class="int-actions" id="int-gate-actions"></div>
       <p class="int-note" hidden></p>
@@ -2298,6 +2766,7 @@ function renderIntentionGateUI({ mode, domain }) {
   const countEl = root.querySelector(".int-count");
   const dotsEl = root.querySelector(".int-dots");
   const ledeEl = root.querySelector(".int-lede");
+  const judgeEl = root.querySelector("#int-judge");
   const messagesEl = root.querySelector("#int-messages");
   const actionsEl = root.querySelector("#int-gate-actions");
   const noteEl = root.querySelector(".int-note");
@@ -2485,6 +2954,58 @@ function renderIntentionGateUI({ mode, domain }) {
     });
   } catch (e) {}
 
+  // Automatic YouTube video check (P3.2): runs in the background when enabled,
+  // while leaving the normal gate buttons live immediately. Falls back cleanly
+  // to today's gate whenever offline, locked, disabled, or not a video.
+  if (
+    mode === "gate" &&
+    matchedAutoJudgeYouTube &&
+    typeof renderVideoJudgeCard === "function" &&
+    typeof hostOnDomain === "function" &&
+    hostOnDomain(domain, "youtube.com") &&
+    typeof extractYouTubeVideoId === "function" &&
+    extractYouTubeVideoId(window.location.href) &&
+    !/\/shorts(?:\/|$)/i.test(window.location.pathname)
+  ) {
+    renderVideoJudgeCard(judgeEl, { status: "checking" });
+    try {
+      chrome.runtime.sendMessage(
+        {
+          action: "judgeYouTubeVideo",
+          domain,
+          url: window.location.href,
+          pageContext: capturedPageCtx || capturePageContext() || undefined
+        },
+        (verdict) => {
+          if (chrome.runtime.lastError || !document.body.contains(root)) {
+            renderVideoJudgeCard(judgeEl, null);
+            return;
+          }
+          renderVideoJudgeCard(judgeEl, verdict, {
+            onStartStudyPass: (v, btn) => {
+              if (!v || !v.pageScope || !v.pageScope.key) return;
+              if (btn) btn.disabled = true;
+              chrome.runtime.sendMessage(
+                { action: "claimStudyPass", domain, scopeKey: v.pageScope.key },
+                (resp) => {
+                  if (chrome.runtime.lastError || !resp || !resp.grantedSession) {
+                    if (btn) btn.disabled = false;
+                    addMessage(messagesEl, "assistant", "Couldn't open that study pass. Please try again.");
+                    return;
+                  }
+                  window.location.reload();
+                }
+              );
+            },
+            onAskCoach: () => renderChatUI({ mode, domain })
+          });
+        }
+      );
+    } catch (e) {
+      renderVideoJudgeCard(judgeEl, null);
+    }
+  }
+
   // The streak, quietly, and only while there is an open to take: next to a
   // spent intention it would read as pressure rather than as a fact.
   try {
@@ -2530,9 +3051,11 @@ function renderStatusBadge(session) {
   if (scope) {
     const scopeEl = document.createElement("span");
     scopeEl.id = "intention-badge-scope";
-    scopeEl.textContent = session.scope.kind === "account" && session.scope.label
-      ? `Only ${session.scope.label}`
-      : "This page only";
+    scopeEl.textContent = session.category === "worthwhile" || session.source === "study"
+      ? "Study pass · This page only"
+      : session.scope.kind === "account" && session.scope.label
+        ? `Only ${session.scope.label}`
+        : "This page only";
     badge.appendChild(scopeEl);
   }
 
@@ -2599,6 +3122,15 @@ function renderStatusBadge(session) {
     return overrunSec > 0 ? Math.ceil(overrunSec / 60) : 0;
   }
 
+  function videoTotalDurationSeconds() {
+    let best = 0;
+    for (const media of document.querySelectorAll("video")) {
+      const dur = Number(media.duration);
+      if (Number.isFinite(dur) && dur > 0) best = Math.max(best, dur);
+    }
+    return best ? Math.floor(best) : 0;
+  }
+
   function paintExtendRow() {
     extendRow.textContent = "";
     if (!offer || !offer.available) {
@@ -2621,6 +3153,14 @@ function renderStatusBadge(session) {
       extendRow.appendChild(el);
     };
     const max = Number(offer.maxMinutes) || 0;
+    if (offer.mode === "study") {
+      if (max >= 1) chip(`Finish this video (+${max} min)`, max);
+      const note = document.createElement("span");
+      note.id = "intention-badge-extend-note";
+      note.textContent = "Matches full video length (does not use your waste limit).";
+      extendRow.appendChild(note);
+      return;
+    }
     const video = videoOverrunMinutes();
     if (video >= 1 && video <= max) chip(`Finish this video (+${video} min)`, video);
     const steps = offer.mode === "opens" ? [max] : [2, 5, 10].filter((m) => m <= max);
@@ -2636,7 +3176,10 @@ function renderStatusBadge(session) {
 
   function refreshOffer(open) {
     try {
-      chrome.runtime.sendMessage({ action: "getExtension", domain: session.domain }, (resp) => {
+      const videoDurationSeconds = videoTotalDurationSeconds();
+      const msg = { action: "getExtension", domain: session.domain };
+      if (videoDurationSeconds > 0) msg.videoDurationSeconds = videoDurationSeconds;
+      chrome.runtime.sendMessage(msg, (resp) => {
         if (chrome.runtime.lastError || !resp) return;
         offer = resp;
         const can = !!resp.available;
@@ -2652,8 +3195,11 @@ function renderStatusBadge(session) {
     if (extending) return;
     extending = true;
     for (const b of extendRow.querySelectorAll("button")) b.disabled = true;
+    const videoDurationSeconds = videoTotalDurationSeconds();
+    const msg = { action: "extendSession", domain: session.domain, minutes };
+    if (videoDurationSeconds > 0) msg.videoDurationSeconds = videoDurationSeconds;
     chrome.runtime.sendMessage(
-      { action: "extendSession", domain: session.domain, minutes },
+      msg,
       (resp) => {
         extending = false;
         if (chrome.runtime.lastError || !resp || !resp.extendedSession) {
@@ -2799,6 +3345,21 @@ function setupInterruptionListener() {
     // callback, so there is one verdict and one place it is reached; the poll
     // is what makes this a fast path rather than a dependency, since Safari's
     // support for the event it comes from is not something to rely on.
+    if (message.action === "recheckFocus") {
+      if (focusTeardown) {
+        focusTeardown();
+        focusTeardown = null;
+        handled = false;
+        runCheck();
+        return;
+      }
+      if (badgeTeardown || !handled) {
+        if (badgeTeardown) badgeTeardown();
+        handled = false;
+        runCheck();
+      }
+      return;
+    }
     if (message.action === "urlChanged") {
       onUrlMaybeChanged();
       return;

@@ -68,12 +68,40 @@ function readNavContext(tabId) {
 // So whatever the content script saw at document_start is kept here, beside
 // the recorded URL, where a chat opened later — including one from
 // coaching.html, which has no access to the blocked page — can still read it.
+function mergePageContextPreservingRich(prevCtx, nextCtx) {
+  if (!prevCtx || typeof prevCtx !== 'object') return nextCtx;
+  if (!nextCtx || typeof nextCtx !== 'object') return prevCtx;
+  const sameVideo = typeof extractYouTubeVideoId === 'function'
+    && extractYouTubeVideoId(prevCtx.url)
+    && extractYouTubeVideoId(prevCtx.url) === extractYouTubeVideoId(nextCtx.url);
+  if (!sameVideo || nextCtx.source !== 'url') return nextCtx;
+  // An SPA history.pushState on the same YouTube video (e.g. timestamp update)
+  // must not wipe DOM-captured or enriched title/duration/channel/category.
+  const merged = { ...prevCtx, ...nextCtx };
+  const keepIfMissing = [
+    'videoTitle', 'channel', 'channelId', 'channelUrl', 'duration',
+    'durationSeconds', 'category', 'description', 'chapters', 'isLive',
+    'playlistTitle', 'snippet', 'enriched'
+  ];
+  for (const key of keepIfMissing) {
+    const prevVal = prevCtx[key];
+    const nextVal = nextCtx[key];
+    const nextIsPlaceholder = key === 'videoTitle' && typeof nextVal === 'string' && /^(?:YouTube Video|YouTube Short) \(/.test(nextVal);
+    if (prevVal !== undefined && prevVal !== '' && (nextVal === undefined || nextVal === '' || nextIsPlaceholder)) {
+      merged[key] = prevVal;
+    }
+  }
+  if (prevCtx.source === 'dom') merged.source = 'dom';
+  return merged;
+}
+
 function recordTabPageContext(tabId, pageCtx) {
   if (tabId == null || !pageCtx || typeof pageCtx !== 'object') return;
   const existing = tabNavContext[tabId] || {};
+  const merged = mergePageContextPreservingRich(existing.pageCtx, pageCtx);
   tabNavContext[tabId] = {
-    url: pageCtx.url || existing.url || '',
-    pageCtx,
+    url: merged.url || existing.url || '',
+    pageCtx: merged,
     timestamp: Date.now()
   };
   persistNavContext();
@@ -143,13 +171,17 @@ async function enforceGateBackstop(tabId, url) {
   } catch (e) {
     return;
   }
-  const { blockedDomains = [], setupComplete = false, activeSessions = {}, domainLimits = {} } = await getStorage(['blockedDomains', 'setupComplete', 'activeSessions', 'domainLimits']);
+  const { blockedDomains = [], setupComplete = false, activeSessions = {}, domainLimits = {}, plannedEvents = [], focusSession = null } = await getStorage(['blockedDomains', 'setupComplete', 'activeSessions', 'domainLimits', 'plannedEvents', 'focusSession']);
   // Before setup there is no blocklist to be on, and the gate page has nothing
   // to coach with. The content script's own setup-needed notice is the right
   // answer there, not a navigation.
   if (!setupComplete) return;
+  const now = Date.now();
+  const focusLive = getFocusState(focusSession, now);
+  const focusBlocked = !!(focusLive && focusLive.phase === 'work' && focusBlocksHost(focusLive, host, blockedDomains, now));
   const matchedDomain = matchBlockedDomain(host, blockedDomains);
-  if (!matchedDomain) return;
+  if (!matchedDomain && !focusBlocked) return;
+  if (!focusBlocked && activePlannedEventFor(matchedDomain, plannedEvents, now, { focusSession })) return;
   // Where the tab is NOW, which is not always where it committed. A
   // single-page app rewrites the address with pushState inside the grace
   // period as a matter of course — YouTube settles its watch URL, Instagram
@@ -451,8 +483,9 @@ if (typeof chrome !== 'undefined' && chrome.tabs?.onUpdated) {
 // previous site's chat transcript.
 const LEGACY_TAB_KEY = /^\d+$/;
 
-function sessionKeyFor(tabId, target) {
+function sessionKeyFor(tabId, target, { studyPlayer = false } = {}) {
   if (!target) return null;
+  if (studyPlayer) return `study_player:${target}`;
   return tabId != null ? `tab:${tabId}:${target}` : `target:${target}`;
 }
 
@@ -484,12 +517,18 @@ function sessionKeysForTab(activeSessions, tabId) {
 //
 // `url` is the page being asked about, when the caller has one. It is what
 // lets a page pass reach a second tab — but only a tab on that same page.
-function readSession(activeSessions, tabId, domain, { live = true, url = '' } = {}) {
+function readSession(activeSessions, tabId, domain, { live = true, url = '', studyPlayer = false } = {}) {
   if (!domain) return null;
-  const candidates = [
-    activeSessions[sessionKeyFor(tabId, domain)],
-    activeSessions[`target:${domain}`]
-  ];
+  const candidates = studyPlayer
+    ? [
+      activeSessions[`study_player:${domain}`],
+      activeSessions[sessionKeyFor(tabId, domain)],
+      activeSessions[`target:${domain}`]
+    ]
+    : [
+      activeSessions[sessionKeyFor(tabId, domain)],
+      activeSessions[`target:${domain}`]
+    ];
   // Back-compat for a pass in flight across the upgrade. Domain-checked, so
   // this path cannot itself reopen the hole it is bridging.
   if (tabId != null) {
@@ -683,7 +722,7 @@ async function domainsNeedingRedirect() {
 // is this, except on Safari, where the redirect itself can't be used but the
 // sub_frame `block` rules beside it can (see applyBlockingRules).
 async function domainsGatedByRules() {
-  const { blockedDomains = [], activeSessions = {}, domainLimits = {} } = await getStorage(['blockedDomains', 'activeSessions', 'domainLimits']);
+  const { blockedDomains = [], activeSessions = {}, domainLimits = {}, plannedEvents = [], focusSession = null } = await getStorage(['blockedDomains', 'activeSessions', 'domainLimits', 'plannedEvents', 'focusSession']);
   // `!s.scope` is what keeps a scoped pass's domain redirect alive — but only
   // where the narrowed allow rule can actually beat it. See
   // allowOutranksRedirect(): where it cannot be shown to, a page-scoped pass
@@ -695,27 +734,15 @@ async function domainsGatedByRules() {
       .filter(s => activeSession(s) && (!s.scope || !keepRedirectForScoped))
       .map(s => s.domain)
   );
-  // A host carrying a part rule drops out of the blanket redirect entirely.
-  // The decision on such a host now needs the PATH, and a declarativeNetRequest
-  // rule matching `||host^` cannot see one — it would redirect the parts the
-  // user explicitly left open. Worse, DNR only ever sees a network request, and
-  // instagram.com/reels reached by pushState is not one, so it could never
-  // express "only Reels" correctly even with a narrower filter.
-  //
-  // What replaces it is the content script's overlay plus the backstop above,
-  // which is not a downgrade to something unproven: it is exactly how Safari
-  // gates every blocked site today (hasNativeMessaging() returns [] up there),
-  // so a sectioned host runs on a shipped path rather than a new one.
-  //
-  // v1.5 would keep the redirect for an 'except' rule whose every part carries
-  // a `dnr` filter and add priority-3 `allow` rules beside it, removing the
-  // page flash on the commonest shape ("block Reddit except r/rust"). That is
-  // gated on tests/smoke/gate.smoke.mjs proving Chromium matches `||host/path`
-  // the way the ABP syntax says it does — and, like the scoped-pass construct
-  // above, it would stay off wherever allowOutranksRedirect() says no.
+  const now = Date.now();
+  const focusLive = getFocusState(focusSession, now);
   return blockedDomains.filter(domain => {
+    if (focusLive && focusLive.phase === 'work' && focusBlocksHost(focusLive, domain, blockedDomains, now)) {
+      return true;
+    }
     const entry = limitEntryFor(domain, { domainLimits });
-    return !passed.has(domain) && !hasPageRule(entry) && !sanitizeSchedule(entry && entry.schedule);
+    return !passed.has(domain) && !hasPageRule(entry) && !sanitizeSchedule(entry && entry.schedule) &&
+      !hasUpcomingOrActivePlannedEvent(domain, plannedEvents, now);
   });
 }
 
@@ -1152,6 +1179,14 @@ chrome.tabs.onRemoved.addListener(async (tabId) => {
 });
 
 chrome.alarms.onAlarm.addListener(async (alarm) => {
+  if (alarm.name === 'focus-phase') {
+    await reconcileFocusSession(Date.now());
+    return;
+  }
+  if (alarm.name.startsWith('planned-end-')) {
+    await syncBlockingRules();
+    return;
+  }
   if (alarm.name.startsWith('midpoint-')) {
     const sessionKey = alarm.name.slice('midpoint-'.length);
     const tabId = tabIdFromSessionKey(sessionKey);
@@ -1238,7 +1273,7 @@ async function bankExpiredSession(sessionKey) {
   // A pass that ended because they left the app is not one that ran out: they
   // stopped before the time did, and the coach should hear it that way.
   const outcome = leftTooLong(session) && elapsed < session.intervalMinutes ? 'left_target' : 'ran_out';
-  await recordSessionMinutes(session.domain, Math.min(elapsed, session.intervalMinutes), outcome, session.startTime);
+  await recordSessionMinutes(session.domain, Math.min(elapsed, session.intervalMinutes), outcome, session.startTime, session.category);
   await mutateStorage('activeSessions', (sessions) => {
     if (sessions[sessionKey]) sessions[sessionKey].endedAt = Date.now();
   });
@@ -1313,6 +1348,7 @@ async function reconcileSessions() {
   await migrateSessionKeys();
   await pruneTranscriptStorage().catch(e => console.warn(INT_LOG, 'pruneTranscriptStorage:', e));
   await applyDuePendingChanges();
+  await reconcileFocusSession(Date.now());
   const { activeSessions = {} } = await getStorage(['activeSessions']);
   const banked = [];
   const rearmed = [];
@@ -1497,11 +1533,16 @@ async function clearCoachObservations() {
   return { ok: true };
 }
 
-function pageContextMatchesDomain(pageCtx, domain) {
+function pageContextMatchesDomain(pageCtx, domain, { studyPlayer = false } = {}) {
   const url = pageCtx && typeof pageCtx.url === 'string' ? pageCtx.url : '';
   if (!url || !domain) return false;
   try {
-    return hostMatchesDomain(new URL(url).hostname, domain);
+    const host = new URL(url).hostname;
+    if (hostMatchesDomain(host, domain)) return true;
+    if (studyPlayer && serviceKeyFor(domain) === 'youtube.com') {
+      return hostMatchesDomain(host, 'youtube.com') || hostMatchesDomain(host, 'youtu.be');
+    }
+    return false;
   } catch (e) {
     return false;
   }
@@ -1559,6 +1600,9 @@ async function handleMessage(message, sender) {
     case 'saveSettings':
       if (senderTrust(sender) === 'content') return { error: 'Not allowed from a web page' };
       return saveSettings(message.config);
+    case 'importBlocklist':
+      if (senderTrust(sender) === 'content') return { error: 'Not allowed from a web page' };
+      return importBlocklist(message.config);
     case 'getAccess': return getAccess(sender);
     // The entitlement writers likewise. The stored object carries the bearer
     // token that spends the coaching balance, and a page able to write it could
@@ -1575,7 +1619,10 @@ async function handleMessage(message, sender) {
     case 'getSession': {
       if (!message.domain) return { session: null };
       const { activeSessions = {} } = await getStorage(['activeSessions']);
-      const session = readSession(activeSessions, tabId, message.domain, { url: message.url || '' });
+      const session = readSession(activeSessions, tabId, message.domain, {
+        url: message.url || '',
+        studyPlayer: message.studyPlayer === true
+      });
       await adoptPagePass(activeSessions, tabId, session);
       // `covers` answers the second question the caller actually has: does
       // that pass apply where they were heading? True for every session with
@@ -1588,6 +1635,7 @@ async function handleMessage(message, sender) {
       return handleChat({
         tabId,
         androidForegroundTime: senderTrust(sender) === 'native' && sender.nativePlatform === 'android',
+        studyPlayer: message.studyPlayer === true && senderTrust(sender) !== 'content',
         mode: message.mode,
         domain: message.domain,
         isApp: message.isApp,
@@ -1666,7 +1714,12 @@ async function handleMessage(message, sender) {
           !hostMatchesDomain(senderPageHost(sender), message.domain)) {
         return { ok: true };
       }
-      return endSession({ tabId, domain: message.domain, reason: message.reason });
+      return endSession({
+        tabId,
+        domain: message.domain,
+        reason: message.reason,
+        studyPlayer: message.studyPlayer === true && senderTrust(sender) !== 'content'
+      });
     case 'intentionGrant': {
       // One of the day's free opens. No conversation stands in front of it,
       // so the only things to check are who is asking and whether an open is
@@ -1677,10 +1730,13 @@ async function handleMessage(message, sender) {
           !hostMatchesDomain(senderPageHost(sender), message.domain)) {
         return { denied: 'not available' };
       }
-      return intentionGrant({ tabId, domain: message.domain, isApp: message.isApp,
+      const isStudyPlayer = message.studyPlayer === true && senderTrust(sender) !== 'content';
+      return intentionGrant({ tabId, domain: message.domain, isApp: isStudyPlayer ? false : message.isApp,
         reason: message.reason, minutes: message.minutes,
         useLongerAllowance: !!message.useLongerAllowance,
         startedOn: message.startedOn,
+        studyPlayer: isStudyPlayer,
+        url: isStudyPlayer && typeof message.url === 'string' ? message.url : '',
         androidForegroundTime: senderTrust(sender) === 'native' && sender.nativePlatform === 'android' });
     }
     case 'getExtension':
@@ -1691,9 +1747,75 @@ async function handleMessage(message, sender) {
           !hostMatchesDomain(senderPageHost(sender), message.domain)) {
         return { denied: 'not available', available: false };
       }
+      const isStudyPlayer = message.studyPlayer === true && senderTrust(sender) !== 'content';
       return message.action === 'getExtension'
-        ? getExtension({ tabId, domain: message.domain })
-        : extendSession({ tabId, domain: message.domain, minutes: message.minutes });
+        ? getExtension({ tabId, domain: message.domain, videoDurationSeconds: message.videoDurationSeconds, studyPlayer: isStudyPlayer })
+        : extendSession({ tabId, domain: message.domain, minutes: message.minutes, videoDurationSeconds: message.videoDurationSeconds, studyPlayer: isStudyPlayer });
+    }
+    case 'judgeYouTubeVideo': {
+      if (senderTrust(sender) === 'content' &&
+          !hostMatchesDomain(senderPageHost(sender), message.domain)) {
+        return { status: 'ineligible' };
+      }
+      return judgeYouTubeVideo({
+        tabId,
+        domain: message.domain,
+        url: resolveSenderUrl(sender, message.url),
+        pageContext: message.pageContext,
+        manual: message.manual === true
+      });
+    }
+    case 'claimStudyPass': {
+      if (senderTrust(sender) === 'content' &&
+          !hostMatchesDomain(senderPageHost(sender), message.domain)) {
+        return { denied: 'not available' };
+      }
+      return claimStudyPass({
+        tabId,
+        domain: message.domain,
+        scopeKey: message.scopeKey,
+        studyPlayer: message.studyPlayer === true && senderTrust(sender) !== 'content'
+      });
+    }
+    case 'evaluateStudyPlayerLink': {
+      if (senderTrust(sender) === 'content') return { ok: false, error: 'Not allowed from a web page' };
+      return evaluateStudyPlayerLink({ tabId, url: message.url });
+    }
+    case 'promoteStudyPlayerFallback': {
+      if (senderTrust(sender) === 'content') return { ok: false, error: 'Not allowed from a web page' };
+      return promoteStudyPlayerFallback({ domain: message.domain, url: message.url });
+    }
+    case 'fetchYouTubePlaylist': {
+      if (senderTrust(sender) === 'content') return { error: 'Not allowed from a web page' };
+      return fetchYouTubePlaylistSnapshot(message.playlist);
+    }
+    case 'addPlannedEvent': {
+      if (senderTrust(sender) === 'content') return { error: 'Not allowed from a web page' };
+      return addPlannedEvent(message.event);
+    }
+    case 'removePlannedEvent': {
+      if (senderTrust(sender) === 'content') return { error: 'Not allowed from a web page' };
+      return removePlannedEvent(message.id);
+    }
+    case 'getFocusState':
+      return getFocusStatePayload();
+    case 'startFocusSession': {
+      if (senderTrust(sender) === 'content') return { error: 'Not allowed from a web page' };
+      return startFocusSession(message.config || message);
+    }
+    case 'requestFocusEarlyExit':
+      return requestFocusEarlyExit();
+    case 'stopFocusSession':
+      return stopFocusSession({ reason: message.reason, waitedSeconds: message.waitedSeconds });
+    case 'skipFocusBreak': {
+      if (senderTrust(sender) === 'content') return { error: 'Not allowed from a web page' };
+      return skipFocusBreak();
+    }
+    case 'saveFocusPresets': {
+      if (senderTrust(sender) === 'content') return { error: 'Not allowed from a web page' };
+      const presets = sanitizeFocusPresets(message.presets);
+      await setStorage({ focusPresets: presets });
+      return { ok: true, focusPresets: presets };
     }
     case 'applySettingChange': {
       // Our own UI asking for a loosening without the coach. It is never
@@ -1760,7 +1882,15 @@ async function handleMessage(message, sender) {
       // The pass this tab (or native target) last held here, live or just
       // ended: what the check-in quotes back as "You came to…". Only the
       // user's own words — a coach pass's reason is the coach's summary.
-      const { activeSessions = {} } = await getStorage(['activeSessions']);
+      const { activeSessions = {}, focusSession = null, blockedDomains = [], blockedApps = [] } =
+        await getStorage(['activeSessions', 'focusSession', 'blockedDomains', 'blockedApps']);
+      const now = Date.now();
+      const focusLive = getFocusState(focusSession, now);
+      const focusBlocked = !!(focusLive && focusLive.phase === 'work' && (
+        message.isApp
+          ? focusBlocksApp(focusLive, message.domain, blockedApps, now)
+          : focusBlocksHost(focusLive, message.domain, blockedDomains, now)
+      ));
       const held = message.domain ? activeSessions[sessionKeyFor(tabId, message.domain)] : null;
       const lastPass = held && held.domain === message.domain
         ? { reason: held.source === 'coach' ? '' : String(held.reason || '').slice(0, 500), source: held.source || null }
@@ -1769,7 +1899,8 @@ async function handleMessage(message, sender) {
       // coach page ask once, before the first conversation that would use it.
       const { coachReadsScreen } = await getStorage(['coachReadsScreen']);
       const screenConsent = coachReadsScreen === true ? 'on' : coachReadsScreen === false ? 'off' : 'unasked';
-      return lastPass ? { intention, lastPass, screenConsent } : { intention, screenConsent };
+      const base = lastPass ? { intention, lastPass, screenConsent } : { intention, screenConsent };
+      return focusBlocked ? { ...base, focusBlocked: true, focusSession: focusLive } : base;
     }
     // The redirect that opens the gate carries only the domain, so the deep
     // link the user actually clicked is lost by the time they've talked their
@@ -1890,9 +2021,31 @@ function resolveSenderUrl(sender, messageUrl) {
 async function checkPageMatch(host, tabId, pageContext, url) {
   // Throttled no-op outside the Safari Web Extension runtime — see tracking.js.
   await syncConfigFromNative();
-  const stored = await getStorage(['blockedDomains', 'setupComplete', 'activeSessions', 'domainLimits']);
+  const stored = await getStorage(['blockedDomains', 'setupComplete', 'activeSessions', 'domainLimits', 'plannedEvents', 'focusSession', 'autoJudgeYouTube']);
   const { blockedDomains = [], setupComplete = false, activeSessions = {} } = stored;
+  const now = Date.now();
+  const focusLive = getFocusState(stored.focusSession, now);
   const matchedDomain = matchBlockedDomain(host, blockedDomains);
+
+  // Layer 0 Focus Mode: when a focus/Pomodoro work phase is active and covers
+  // this host (blocklist or allowlist-only), short-circuit locally with zero
+  // coach credit, beating Planned Events, schedules, and active passes.
+  if (setupComplete && focusLive && focusLive.phase === 'work' && focusBlocksHost(focusLive, host, blockedDomains, now)) {
+    return {
+      isBlocked: true,
+      matchedDomain: matchedDomain || normalizeHost(host),
+      partId: null,
+      partRule: null,
+      hideUi: [],
+      setupComplete: true,
+      accessRoute: null,
+      session: null,
+      intention: null,
+      focusBlocked: true,
+      focusSession: focusLive
+    };
+  }
+
   // This is the one moment the page is still intact — the gate has not yet
   // emptied it — so bank what the content script saw before it goes. Only for
   // a blocked page: this is material for the coach, not a browsing log, and
@@ -1922,17 +2075,35 @@ async function checkPageMatch(host, tabId, pageContext, url) {
       intention: null
     };
   }
-  if (!isScheduleActive(limitEntryFor(matchedDomain, stored), Date.now())) {
+  const partEntry = limitEntryFor(matchedDomain, stored);
+  if (!isScheduleActive(partEntry, now)) {
     return {
       isBlocked: false,
       matchedDomain,
       partId: null,
       partRule: null,
+      hideUi: [],
       setupComplete: !!setupComplete,
       accessRoute: null,
       session: null,
       intention: null,
-      scheduleInactive: true
+      scheduleInactive: true,
+      scheduleNextActiveAt: nextScheduleActivationAt(partEntry, now)
+    };
+  }
+  const plannedEvent = activePlannedEventFor(matchedDomain, stored.plannedEvents, now, { focusSession: stored.focusSession });
+  if (plannedEvent) {
+    return {
+      isBlocked: false,
+      matchedDomain,
+      partId: null,
+      partRule: null,
+      hideUi: hideUiOf(partEntry, matchedDomain),
+      setupComplete: !!setupComplete,
+      accessRoute: null,
+      session: null,
+      intention: null,
+      plannedEvent
     };
   }
   // readSession also covers the target-only key, the fallback for a pass
@@ -1956,8 +2127,12 @@ async function checkPageMatch(host, tabId, pageContext, url) {
   // dead, and this call is here so the two answers cannot come from two
   // different pieces of logic. An entry with no part rule answers gated:true,
   // which is what every target has always answered.
-  const partEntry = matchedDomain ? limitEntryFor(matchedDomain, stored) : null;
   const verdict = await resolvePageVerdict(partEntry, pageUrl);
+  const trustedAllowed = !verdict.gated && !!(verdict.account || verdict.channelId || verdict.playlist);
+  const hideUi = effectiveHideUiFor(partEntry, matchedDomain, {
+    session: (session && covered) ? session : null,
+    trustedAllowed
+  });
   // The rule itself, sanitised, for the page to keep. The content script arms
   // its URL watcher with it: an address that is allowed now can become one that
   // is not, through a pushState the worker may never hear about, and the page
@@ -1983,8 +2158,11 @@ async function checkPageMatch(host, tabId, pageContext, url) {
     matchedDomain,
     partId: verdict.partId,
     partRule,
+    trustedAllowed,
+    hideUi,
     setupComplete: !!setupComplete,
     accessRoute: access.route,
+    autoJudgeYouTube: stored.autoJudgeYouTube === true,
     session,
     intention
   };
@@ -2236,6 +2414,7 @@ async function getIntention(domain) {
     let liveElapsed = 0, liveReserved = 0;
     for (const session of Object.values(stored.activeSessions || {})) {
       if (!session || session.domain !== domain || isBanked(session) ||
+          !isWasteCategory(session.category) ||
           (session.wallExpiresAt && now >= Number(session.wallExpiresAt))) continue;
       // A browser pass has no wallExpiresAt, and one left on its check-in
       // overnight is still here in the morning. Its minutes will be banked to
@@ -2271,7 +2450,7 @@ async function getIntention(domain) {
   const sessions = display.dailyStats?.[dateKey()]?.[domain]?.sessions || [];
   let freeMinutes = 0;
   for (const s of sessions) {
-    if (!s || s.negotiated || s.quickCheck) continue;
+    if (!s || s.negotiated || s.quickCheck || !isWasteCategory(s.category)) continue;
     const used = Number.isFinite(Number(s.usedMinutes)) ? Number(s.usedMinutes) : Number(s.grantedMinutes) || 0;
     freeMinutes += Math.max(0, used);
   }
@@ -2297,7 +2476,7 @@ function lastVisitFor(dailyStats, domain, now = Date.now()) {
     const sessions = dailyStats[dateKey(d)]?.[domain]?.sessions;
     if (!Array.isArray(sessions)) continue;
     for (const s of sessions) {
-      if (!s || s.negotiated || s.quickCheck) continue;
+      if (!s || s.negotiated || s.quickCheck || !isWasteCategory(s.category)) continue;
       const reason = typeof s.reason === 'string' ? s.reason.trim() : '';
       if (!reason) continue;
       const at = Number(s.grantedAt) || 0;
@@ -2337,9 +2516,13 @@ function sanitizeServiceReasons(raw) {
 
 async function getFullConfig() {
   await applyDuePendingChanges();
-  const keys = ['provider', 'apiKey', 'model', 'userContext', 'contextProjects', 'contextReasons', 'coachInstructions', 'coachPersonality', 'blockedDomains', 'domainLimits', 'blockedApps', 'appLimits', 'appLabels', 'serviceReasons', 'setupComplete', 'entitlement', 'backendUrl', 'leaveDelayMinutes', 'reasonFreeMinutes', 'setupCompletedAt', 'pendingChanges', 'screenTimeClearPending', 'promptNewApps', 'coachReadsScreen'];
+  await reconcileFocusSession(Date.now());
+  const keys = ['provider', 'apiKey', 'model', 'fastModel', 'userContext', 'contextProjects', 'contextReasons', 'studyProfile', 'plannedEvents', 'autoJudgeYouTube', 'studyPassCapMinutes', 'studyPlayerEnabled', 'coachInstructions', 'coachPersonality', 'blockedDomains', 'domainLimits', 'blockedApps', 'appLimits', 'appLabels', 'serviceReasons', 'setupComplete', 'entitlement', 'backendUrl', 'leaveDelayMinutes', 'reasonFreeMinutes', 'setupCompletedAt', 'pendingChanges', 'screenTimeClearPending', 'promptNewApps', 'coachReadsScreen', 'focusSession', 'focusHistory', 'focusPresets'];
   const stored = await getStorage(keys);
   const access = await resolveAIRoute();
+  const now = Date.now();
+  const focusSession = getFocusState(stored.focusSession, now);
+  const focusHistory = sanitizeFocusHistory(stored.focusHistory);
   return {
     setupComplete: !!stored.setupComplete,
     accessRoute: access.route,
@@ -2348,9 +2531,18 @@ async function getFullConfig() {
     provider: stored.provider || '',
     apiKey: stored.apiKey || '',
     model: stored.model || '',
+    fastModel: stored.fastModel || '',
     userContext: stored.userContext || '',
     contextProjects: stored.contextProjects || '',
     contextReasons: stored.contextReasons || '',
+    studyProfile: sanitizeStudyProfile(stored.studyProfile),
+    plannedEvents: sanitizePlannedEvents(stored.plannedEvents),
+    autoJudgeYouTube: stored.autoJudgeYouTube === true,
+    studyPassCapMinutes: normalizeStudyPassCap(stored.studyPassCapMinutes),
+    studyPlayerEnabled: stored.studyPlayerEnabled !== false,
+    focusSession,
+    focusPresets: sanitizeFocusPresets(stored.focusPresets),
+    focusStats: summarizeFocusStats(focusHistory, now),
     coachInstructions: stored.coachInstructions || DEFAULT_COACH_INSTRUCTIONS,
     defaultCoachInstructions: DEFAULT_COACH_INSTRUCTIONS,
     coachPersonality: normalizeCoachPersonality(stored.coachPersonality),
@@ -2392,7 +2584,10 @@ function sanitizeLimitsPartRules(limits) {
   const out = {};
   for (const [target, entry] of Object.entries(limits)) {
     if (!entry || typeof entry !== 'object') { out[target] = entry; continue; }
-    const withAccounts = sanitizeLimitsSchedule(sanitizeLimitsLongerAllowance(sanitizeLimitsRedditAllow(sanitizeLimitsAllowedAccounts(entry))));
+    const withAccounts = sanitizeLimitsHideUi(
+      sanitizeLimitsSchedule(sanitizeLimitsLongerAllowance(sanitizeLimitsRedditAllow(sanitizeLimitsAllowedAccounts(entry)))),
+      target
+    );
     if (!('scope' in withAccounts) && !('parts' in withAccounts)) { out[target] = withAccounts; continue; }
     const clean = sanitizePartRule(withAccounts);
     const next = { ...withAccounts };
@@ -2411,15 +2606,31 @@ function sanitizeLimitsPartRules(limits) {
 }
 
 // The allowlist half of the same cleaning, for one entry: through
-// sanitizeAllowedAccounts, with an empty list stored as no key at all, for the
-// same byte-identical reason as the part rule. An entry without the key comes
-// back as the very same object.
+// sanitizeAllowedAccounts, sanitizeAllowedChannelIds, and
+// sanitizeAllowedPlaylists, with an empty list stored as no key at all, for
+// the same byte-identical reason as the part rule. An entry without the keys
+// comes back as the very same object.
 function sanitizeLimitsAllowedAccounts(entry) {
-  if (!('allowedAccounts' in entry)) return entry;
-  const clean = sanitizeAllowedAccounts(entry.allowedAccounts);
+  const hasAcc = 'allowedAccounts' in entry;
+  const hasCh = 'allowedChannelIds' in entry;
+  const hasPl = 'allowedPlaylists' in entry;
+  if (!hasAcc && !hasCh && !hasPl) return entry;
   const next = { ...entry };
-  if (clean.length) next.allowedAccounts = clean;
-  else delete next.allowedAccounts;
+  if (hasAcc) {
+    const clean = sanitizeAllowedAccounts(entry.allowedAccounts);
+    if (clean.length) next.allowedAccounts = clean;
+    else delete next.allowedAccounts;
+  }
+  if (hasCh) {
+    const cleanCh = sanitizeAllowedChannelIds(entry.allowedChannelIds);
+    if (cleanCh.length) next.allowedChannelIds = cleanCh;
+    else delete next.allowedChannelIds;
+  }
+  if (hasPl) {
+    const cleanPl = sanitizeAllowedPlaylists(entry.allowedPlaylists);
+    if (cleanPl.length) next.allowedPlaylists = cleanPl;
+    else delete next.allowedPlaylists;
+  }
   return next;
 }
 
@@ -2450,6 +2661,15 @@ function sanitizeLimitsRedditAllow(entry) {
   else delete next.allowedSubreddits;
   if (posts.length) next.allowedRedditPosts = posts;
   else delete next.allowedRedditPosts;
+  return next;
+}
+
+function sanitizeLimitsHideUi(entry, target) {
+  if (!('hideUi' in entry)) return entry;
+  const clean = sanitizeHideUi(entry.hideUi, target);
+  const next = { ...entry };
+  if (clean.length) next.hideUi = clean;
+  else delete next.hideUi;
   return next;
 }
 
@@ -2516,9 +2736,38 @@ function holdPartRuleDirection(next, stored) {
 // twenty junk ids would be compared as something else entirely.
 async function limitsForWrite(key, limits) {
   const cleaned = sanitizeLimitsPartRules(limits);
-  const stored = (await getStorage([key]))[key];
-  return holdRedditAllowDirection(holdAllowedAccountsDirection(
-    holdIntentionDirection(holdPartRuleDirection(cleaned, stored), stored), stored), stored);
+  const listKey = key === 'appLimits' ? 'blockedApps' : 'blockedDomains';
+  const storedAll = await getStorage([key, listKey]);
+  const stored = storedAll[key];
+  const existingTargets = new Set(Array.isArray(storedAll[listKey]) ? storedAll[listKey] : []);
+  return holdHideUiDirection(holdRedditAllowDirection(holdAllowedAccountsDirection(
+    holdIntentionDirection(holdPartRuleDirection(cleaned, stored), stored, existingTargets), stored), stored), stored);
+}
+
+// Turning on an in-page distraction hider is a tightening and saves at once;
+// turning an active one off is a loosening and must go through tomorrow's queue
+// or the coach ('loosen_hide_ui'). Any newly added items in the same write are
+// kept while dropped items are restored.
+function holdHideUiDirection(next, stored) {
+  if (!next || typeof next !== 'object') return next;
+  const before = stored && typeof stored === 'object' ? stored : {};
+  const out = {};
+  for (const [target, entry] of Object.entries(next)) {
+    if (!entry || typeof entry !== 'object') { out[target] = entry; continue; }
+    const prior = before[target] && typeof before[target] === 'object' ? before[target] : {};
+    const was = sanitizeHideUi(prior.hideUi, target);
+    const want = sanitizeHideUi(entry.hideUi, target);
+    if (!hideUiEditIsLoosening(was, want, target)) {
+      out[target] = entry;
+      continue;
+    }
+    const merged = sanitizeHideUi(was.concat(want), target);
+    const held = { ...entry };
+    if (merged.length) held.hideUi = merged;
+    else delete held.hideUi;
+    out[target] = held;
+  }
+  return out;
 }
 
 // The allowlist's direction guard. Taking an account off the list is a
@@ -2536,11 +2785,40 @@ function holdAllowedAccountsDirection(next, stored) {
     const prior = before[target] && typeof before[target] === 'object' ? before[target] : {};
     const was = sanitizeAllowedAccounts(prior.allowedAccounts);
     const want = sanitizeAllowedAccounts(entry.allowedAccounts);
-    if (!allowedAccountsEditIsLoosening(was, want)) { out[target] = entry; continue; }
-    const kept = want.filter(handle => was.includes(handle));
+    const wasCh = sanitizeAllowedChannelIds(prior.allowedChannelIds);
+    const wantCh = sanitizeAllowedChannelIds(entry.allowedChannelIds);
+    const wasPl = sanitizeAllowedPlaylists(prior.allowedPlaylists);
+    const wantPl = sanitizeAllowedPlaylists(entry.allowedPlaylists);
+
+    const accLoosens = allowedAccountsEditIsLoosening(was, want);
+    const chLoosens = allowedChannelIdsEditIsLoosening(wasCh, wantCh);
+    const plLoosens = allowedPlaylistsEditIsLoosening(wasPl, wantPl);
+    if (!accLoosens && !chLoosens && !plLoosens) { out[target] = entry; continue; }
+
     const held = { ...entry };
-    if (kept.length) held.allowedAccounts = kept;
-    else delete held.allowedAccounts;
+    if (accLoosens) {
+      const kept = want.filter(handle => was.includes(handle));
+      if (kept.length) held.allowedAccounts = kept;
+      else delete held.allowedAccounts;
+    }
+    if (chLoosens) {
+      const keptCh = wantCh.filter(id => wasCh.includes(id));
+      if (keptCh.length) held.allowedChannelIds = keptCh;
+      else delete held.allowedChannelIds;
+    }
+    if (plLoosens) {
+      const priorById = new Map(wasPl.map(p => [p.id, p]));
+      const keptPl = [];
+      for (const p of wantPl) {
+        const prev = priorById.get(p.id);
+        if (!prev) continue;
+        const prevSet = new Set(prev.videoIds);
+        const keptVids = p.videoIds.filter(vid => prevSet.has(vid));
+        if (keptVids.length) keptPl.push({ ...p, videoIds: keptVids });
+      }
+      if (keptPl.length) held.allowedPlaylists = keptPl;
+      else delete held.allowedPlaylists;
+    }
     out[target] = held;
   }
   return out;
@@ -2603,7 +2881,7 @@ const ACCOUNT_LOOKUP_CACHE_MAX = 200;
 const accountLookupCache = new Map();
 const accountLookupInFlight = new Map();
 
-async function fetchLookupAccount(lookup) {
+async function fetchLookupAccount(lookup, { needsChannelId = false } = {}) {
   if (typeof fetch !== 'function') return null;
   const controller = typeof AbortController === 'function' ? new AbortController() : null;
   const timer = controller ? setTimeout(() => controller.abort(), ACCOUNT_LOOKUP_TIMEOUT_MS) : null;
@@ -2612,7 +2890,21 @@ async function fetchLookupAccount(lookup) {
     if (controller) init.signal = controller.signal;
     const res = await fetch(lookup.fetchUrl, init);
     if (!res || !res.ok) return null;
-    return accountFromLookupResponse(await res.json());
+    const data = await res.json();
+    const account = accountFromLookupResponse(data);
+    let channelId = channelIdFromLookupResponse(data);
+    // If the user trusted a UC... channelId and oEmbed returned /@handle
+    // instead of /channel/UC..., check cookie-less watch HTML for channelId.
+    if (!channelId && needsChannelId && typeof lookup.key === 'string' && lookup.key.startsWith('youtube:')) {
+      const vid = lookup.key.slice('youtube:'.length);
+      if (typeof fetchHtmlHead === 'function' && typeof parseYouTubeWatchHtml === 'function') {
+        const html = await fetchHtmlHead(`https://www.youtube.com/watch?v=${encodeURIComponent(vid)}`, YT_HTML_BYTE_CAP);
+        const parsed = parseYouTubeWatchHtml(html);
+        if (parsed && parsed.channelId) channelId = parsed.channelId;
+      }
+    }
+    if (!account && !channelId) return null;
+    return { account: account || null, channelId: channelId || null };
   } catch (e) {
     return null;
   } finally {
@@ -2620,43 +2912,413 @@ async function fetchLookupAccount(lookup) {
   }
 }
 
-async function lookupVerifiedAccount(lookup) {
+async function lookupVerifiedAccount(lookup, { needsChannelId = false } = {}) {
   const cached = accountLookupCache.get(lookup.key);
-  if (cached && cached.expiresAt > Date.now()) {
-    return cached.account ? { key: lookup.key, account: cached.account } : null;
+  if (cached && cached.expiresAt > Date.now() && (!needsChannelId || cached.channelId || cached.checkedChannelId)) {
+    return (cached.account || cached.channelId)
+      ? { key: lookup.key, account: cached.account || null, channelId: cached.channelId || null }
+      : null;
   }
-  let pending = accountLookupInFlight.get(lookup.key);
+  const flightKey = needsChannelId ? `${lookup.key}:ch` : lookup.key;
+  let pending = accountLookupInFlight.get(flightKey);
   if (!pending) {
-    pending = fetchLookupAccount(lookup).then((account) => {
+    pending = fetchLookupAccount(lookup, { needsChannelId }).then((info) => {
       if (accountLookupCache.size >= ACCOUNT_LOOKUP_CACHE_MAX) {
         accountLookupCache.delete(accountLookupCache.keys().next().value);
       }
+      const found = !!(info && (info.account || info.channelId));
       accountLookupCache.set(lookup.key, {
-        account,
-        expiresAt: Date.now() + (account ? ACCOUNT_LOOKUP_TTL_MS : ACCOUNT_LOOKUP_FAILURE_TTL_MS)
+        account: info ? info.account : null,
+        channelId: info ? info.channelId : null,
+        checkedChannelId: needsChannelId || Boolean(info && info.channelId),
+        expiresAt: Date.now() + (found ? ACCOUNT_LOOKUP_TTL_MS : ACCOUNT_LOOKUP_FAILURE_TTL_MS)
       });
-      return account;
-    }).finally(() => accountLookupInFlight.delete(lookup.key));
-    accountLookupInFlight.set(lookup.key, pending);
+      return info;
+    }).finally(() => accountLookupInFlight.delete(flightKey));
+    accountLookupInFlight.set(flightKey, pending);
   }
-  const account = await pending;
-  return account ? { key: lookup.key, account } : null;
+  const info = await pending;
+  return (info && (info.account || info.channelId))
+    ? { key: lookup.key, account: info.account || null, channelId: info.channelId || null }
+    : null;
 }
 
 // resolvePartVerdict, plus the lookup when it is the only thing standing
-// between an allowed account and its video. Everything an address can prove
-// is still parts.js's answer; this only supplies the one fact it cannot hold.
+// between an allowed account or legacy channelId and its video. Everything an
+// address can prove is still parts.js's answer; this only supplies the one
+// fact it cannot hold.
 async function resolvePageVerdict(entry, url) {
   const verdict = resolvePartVerdict(entry, url);
   if (!verdict.gated) return verdict;
   const lookup = accountLookupFor(entry, url);
   if (!lookup) return verdict;
   try {
-    const verified = await lookupVerifiedAccount(lookup);
+    const verified = await lookupVerifiedAccount(lookup, {
+      needsChannelId: allowedChannelIdsOf(entry).length > 0
+    });
     return verified ? resolvePartVerdict(entry, url, verified) : verdict;
   } catch (e) {
     return verdict;
   }
+}
+
+// Fetches a YouTube playlist page cookie-lessly and builds a verified snapshot
+// of its member video IDs. Only playlists with at least one verified video ID
+// can be trusted, preventing ?list= URL spoofing.
+const PLAYLIST_FETCH_BYTE_CAP = 512 * 1024;
+const PLAYLIST_FETCH_TIMEOUT_MS = 5000;
+
+function parseYouTubePlaylistHtml(playlistId, html) {
+  if (!html || typeof html !== 'string') return null;
+  if (/Before you continue to YouTube|consent\.youtube\.com\/save/i.test(html)) return null;
+
+  const videoIds = [];
+  const seen = new Set();
+  const itemRe = /"playlistVideoRenderer"\s*:\s*\{\s*"videoId"\s*:\s*"([A-Za-z0-9_-]{11})"/g;
+  let m;
+  while ((m = itemRe.exec(html)) !== null && videoIds.length < PLAYLIST_VIDEOS_MAX) {
+    if (!seen.has(m[1])) {
+      seen.add(m[1]);
+      videoIds.push(m[1]);
+    }
+  }
+  // Fallback: watch-link pattern inside playlist page when renderer key ordering differs.
+  if (!videoIds.length) {
+    const altRe = /\/watch\?v=([A-Za-z0-9_-]{11})&(?:amp;)?list=([A-Za-z0-9_-]{6,64})/g;
+    while ((m = altRe.exec(html)) !== null && videoIds.length < PLAYLIST_VIDEOS_MAX) {
+      if (m[2] === playlistId && !seen.has(m[1])) {
+        seen.add(m[1]);
+        videoIds.push(m[1]);
+      }
+    }
+  }
+  if (!videoIds.length) return null;
+
+  let title = '';
+  const metaTitle = /"playlistMetadataRenderer"\s*:\s*\{\s*"title"\s*:\s*"((?:[^"\\]|\\.)*)"/.exec(html);
+  if (metaTitle) {
+    try { title = JSON.parse(`"${metaTitle[1]}"`); } catch (e) { title = metaTitle[1]; }
+  }
+  if (!title && typeof readMetaContent === 'function') {
+    title = readMetaContent(html, 'og:title') || '';
+  }
+  title = String(title || playlistId).replace(/\s*-\s*YouTube$/i, '').replace(/\s+/g, ' ').trim().slice(0, 160) || playlistId;
+
+  let channelId = '';
+  const chMatch = /"channelId"\s*:\s*"(UC[A-Za-z0-9_-]{4,40})"/.exec(html);
+  if (chMatch) channelId = chMatch[1];
+
+  const playlist = { id: playlistId, title, videoIds, updatedAt: Date.now() };
+  if (channelId) playlist.channelId = channelId;
+  return playlist;
+}
+
+async function fetchYouTubePlaylistSnapshot(rawPlaylist) {
+  const id = normalizePlaylistIdInput(rawPlaylist);
+  if (!id) return { error: 'Paste a YouTube playlist link or playlist ID (starting with PL).' };
+  if (typeof fetch !== 'function') return { error: 'Could not reach YouTube to verify that playlist.' };
+
+  const controller = typeof AbortController === 'function' ? new AbortController() : null;
+  const timer = controller ? setTimeout(() => controller.abort(), PLAYLIST_FETCH_TIMEOUT_MS) : null;
+  try {
+    const url = `https://www.youtube.com/playlist?list=${encodeURIComponent(id)}`;
+    const res = await fetch(url, {
+      credentials: 'omit',
+      redirect: 'follow',
+      signal: controller ? controller.signal : undefined
+    });
+    if (!res || !res.ok) return { error: 'Could not load that playlist from YouTube. Make sure it is public or unlisted.' };
+    let html = '';
+    if (res.body && typeof res.body.getReader === 'function' && typeof TextDecoder === 'function') {
+      const reader = res.body.getReader();
+      const decoder = new TextDecoder('utf-8');
+      while (html.length < PLAYLIST_FETCH_BYTE_CAP) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        html += decoder.decode(value, { stream: true });
+      }
+      try { await reader.cancel(); } catch (e) {}
+    } else {
+      html = String(await res.text() || '');
+    }
+    const parsed = parseYouTubePlaylistHtml(id, html.slice(0, PLAYLIST_FETCH_BYTE_CAP));
+    if (!parsed) {
+      return { error: 'No public videos could be verified in that playlist. Private playlists cannot be trusted automatically.' };
+    }
+    const clean = sanitizeAllowedPlaylists([parsed])[0];
+    if (!clean) return { error: 'Could not verify videos in that playlist.' };
+    return { ok: true, playlist: clean };
+  } catch (e) {
+    return { error: 'Could not reach YouTube to verify that playlist. Check your connection and try again.' };
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+
+// ===========================================================================
+// FOCUS MODE + POMODORO MANAGEMENT (P2.2)
+// ===========================================================================
+
+const focusEarlyExitDeadlines = new Map();
+
+async function appendFocusHistory(entry) {
+  if (!entry) return;
+  await mutateStorage('focusHistory', (current) => {
+    const list = sanitizeFocusHistory(current);
+    const filtered = list.filter(item => item.id !== entry.id);
+    filtered.unshift(entry);
+    return sanitizeFocusHistory(filtered);
+  }, []);
+}
+
+async function notifyTabsFocusChanged() {
+  try {
+    if (!chrome.tabs || typeof chrome.tabs.query !== 'function') return;
+    const tabs = await chrome.tabs.query({});
+    for (const tab of tabs || []) {
+      if (!tab || typeof tab.id !== 'number') continue;
+      if (!tab.url || !/^https?:\/\//i.test(tab.url)) continue;
+      try {
+        chrome.tabs.sendMessage(tab.id, { action: 'recheckFocus' }, () => { void chrome.runtime.lastError; });
+      } catch (e) {}
+    }
+  } catch (e) {}
+}
+
+async function reconcileFocusSession(now = Date.now()) {
+  const { focusSession = null } = await getStorage(['focusSession']);
+  if (!focusSession) {
+    try { chrome.alarms.clear('focus-phase'); } catch (e) {}
+    return { session: null, transitioned: false, completed: false, historyEntry: null };
+  }
+  const result = advanceFocusSession(focusSession, now);
+  if (result.transitioned) {
+    await setStorage({ focusSession: result.session });
+    if (result.completed && result.historyEntry) {
+      focusEarlyExitDeadlines.delete(result.historyEntry.id);
+      await appendFocusHistory(result.historyEntry);
+    }
+    if (result.session) {
+      try { chrome.alarms.create('focus-phase', { when: result.session.endsAt }); } catch (e) {}
+    } else {
+      try { chrome.alarms.clear('focus-phase'); } catch (e) {}
+    }
+    await syncBlockingRules();
+    await notifyTabsFocusChanged();
+  } else if (result.session) {
+    try { chrome.alarms.create('focus-phase', { when: result.session.endsAt }); } catch (e) {}
+  }
+  return result;
+}
+
+async function getFocusStatePayload() {
+  const now = Date.now();
+  const { session } = await reconcileFocusSession(now);
+  const { focusHistory = [], focusPresets = null } = await getStorage(['focusHistory', 'focusPresets']);
+  const cleanHistory = sanitizeFocusHistory(focusHistory);
+  return {
+    focusSession: session,
+    focusHistory: cleanHistory,
+    focusPresets: sanitizeFocusPresets(focusPresets),
+    focusStats: summarizeFocusStats(cleanHistory, now)
+  };
+}
+
+async function startFocusSession(config) {
+  const now = Date.now();
+  await reconcileFocusSession(now);
+  const built = buildFocusSessionFromConfig(config, now);
+  if (!built.ok) return { error: built.error };
+  focusEarlyExitDeadlines.clear();
+  await setStorage({ focusSession: built.session });
+  try { chrome.alarms.create('focus-phase', { when: built.session.endsAt }); } catch (e) {}
+  await syncBlockingRules();
+  await notifyTabsFocusChanged();
+  const payload = await getFocusStatePayload();
+  return { ok: true, ...payload };
+}
+
+async function requestFocusEarlyExit() {
+  const now = Date.now();
+  const { session } = await reconcileFocusSession(now);
+  if (!session) return { ok: true, active: false, waitSeconds: 0, readyAt: now };
+  if (session.phase === 'break') return { ok: true, active: true, phase: 'break', waitSeconds: 0, readyAt: now };
+  let readyAt = focusEarlyExitDeadlines.get(session.id);
+  if (!Number.isFinite(readyAt) || readyAt < now - 10 * 60000) {
+    readyAt = now + FOCUS_EARLY_EXIT_WAIT_SECONDS * 1000;
+    focusEarlyExitDeadlines.set(session.id, readyAt);
+  }
+  const remainingMs = Math.max(0, readyAt - now);
+  return {
+    ok: true,
+    active: true,
+    phase: 'work',
+    waitSeconds: FOCUS_EARLY_EXIT_WAIT_SECONDS,
+    remainingMs,
+    readyAt
+  };
+}
+
+async function stopFocusSession({ reason = '', waitedSeconds = 0 } = {}) {
+  const now = Date.now();
+  const { session } = await reconcileFocusSession(now);
+  if (!session) {
+    const payload = await getFocusStatePayload();
+    return { ok: true, ...payload };
+  }
+
+  const cleanReason = cleanStudyText(reason, 200);
+  if (session.phase === 'work') {
+    if (cleanReason.length < 3) {
+      return { error: 'Write a short reason before ending focus early.' };
+    }
+    const deadline = focusEarlyExitDeadlines.get(session.id);
+    const waitedByClock = Number.isFinite(deadline) && now >= deadline;
+    const waitedByCaller = Number.isFinite(Number(waitedSeconds)) && Number(waitedSeconds) >= FOCUS_EARLY_EXIT_WAIT_SECONDS;
+    if (!waitedByClock && !waitedByCaller) {
+      const remainingSec = Number.isFinite(deadline)
+        ? Math.max(1, Math.ceil((deadline - now) / 1000))
+        : FOCUS_EARLY_EXIT_WAIT_SECONDS;
+      return { error: `Pause for ${remainingSec} more second${remainingSec === 1 ? '' : 's'} before ending focus early.`, remainingSec };
+    }
+  }
+
+  const workElapsedMin = session.phase === 'work'
+    ? Math.max(0, Math.round((now - session.phaseStartedAt) / 60000))
+    : 0;
+  const completedMinutes = Math.max(0, (Number(session.completedWorkMinutes) || 0) + workElapsedMin);
+  const plannedMinutes = session.kind === 'pomodoro'
+    ? session.workMinutes * session.rounds
+    : session.durationMinutes;
+  const roundsCompleted = session.kind === 'pomodoro'
+    ? Math.max(0, session.currentRound - (session.phase === 'work' ? 1 : 0))
+    : 0;
+  const historyEntry = {
+    id: session.id,
+    label: session.label,
+    kind: session.kind,
+    mode: session.mode,
+    startedAt: session.startedAt,
+    endedAt: now,
+    plannedMinutes,
+    completedMinutes,
+    roundsCompleted,
+    roundsPlanned: session.kind === 'pomodoro' ? session.rounds : 1,
+    outcome: 'ended_early',
+    earlyExitReason: cleanReason || (session.phase === 'break' ? 'Ended during break' : '')
+  };
+
+  focusEarlyExitDeadlines.delete(session.id);
+  await appendFocusHistory(historyEntry);
+  await setStorage({ focusSession: null });
+  try { chrome.alarms.clear('focus-phase'); } catch (e) {}
+  await syncBlockingRules();
+  await notifyTabsFocusChanged();
+  const payload = await getFocusStatePayload();
+  return { ok: true, endedEarly: true, historyEntry, ...payload };
+}
+
+async function skipFocusBreak() {
+  const now = Date.now();
+  const { session } = await reconcileFocusSession(now);
+  if (!session || session.kind !== 'pomodoro' || session.phase !== 'break') {
+    return { error: 'No Pomodoro break is running.' };
+  }
+  const next = {
+    ...session,
+    currentRound: Math.min(session.rounds, session.currentRound + 1),
+    phase: 'work',
+    phaseStartedAt: now,
+    endsAt: now + session.workMinutes * 60000
+  };
+  await setStorage({ focusSession: next });
+  try { chrome.alarms.create('focus-phase', { when: next.endsAt }); } catch (e) {}
+  await syncBlockingRules();
+  await notifyTabsFocusChanged();
+  const payload = await getFocusStatePayload();
+  return { ok: true, ...payload };
+}
+
+async function addPlannedEvent(rawEvent) {
+  const { plannedEvents = [] } = await getStorage(['plannedEvents']);
+  const now = Date.now();
+  const validated = validateNewPlannedEvent(rawEvent, plannedEvents, now);
+  if (!validated.ok) return { error: validated.error };
+  const next = sanitizePlannedEvents([...sanitizePlannedEvents(plannedEvents, { now }), validated.event], { now });
+  await setStorage({ plannedEvents: next });
+  await syncBlockingRules();
+  try {
+    chrome.alarms.create(`planned-end-${validated.event.id}`, { when: validated.event.endAt });
+  } catch (e) {}
+  return { ok: true, event: validated.event, plannedEvents: next };
+}
+
+async function removePlannedEvent(id) {
+  const cleanId = typeof id === 'string' ? id.trim() : '';
+  if (!cleanId) return { error: 'Missing event id' };
+  const { plannedEvents = [] } = await getStorage(['plannedEvents']);
+  const next = sanitizePlannedEvents(plannedEvents).filter(ev => ev.id !== cleanId);
+  await setStorage({ plannedEvents: next });
+  try { chrome.alarms.clear(`planned-end-${cleanId}`); } catch (e) {}
+  await syncBlockingRules();
+  return { ok: true, plannedEvents: next };
+}
+
+function holdStudyProfileDirection(nextRaw, storedRaw, { seeded = false } = {}) {
+  const cur = sanitizeStudyProfile(storedRaw);
+  const next = sanitizeStudyProfile(nextRaw);
+  // First-time setup when no modules/projects have EVER existed saves
+  // directly. `seeded` stops clear-all-then-add from counting as first time,
+  // which would let any topic in at once.
+  if (!seeded && cur.modules.length === 0 && cur.projects.length === 0) {
+    if (isQuietHoursLoosening(cur.quietHours, next.quietHours)) {
+      return { ...next, quietHours: cur.quietHours };
+    }
+    return next;
+  }
+  const curModMap = new Map(cur.modules.map(m => [m.name.toLowerCase(), m]));
+  const curProjMap = new Map(cur.projects.map(p => [p.name.toLowerCase(), p]));
+  const keptModules = [];
+  for (const m of next.modules) {
+    const prev = curModMap.get(m.name.toLowerCase());
+    if (prev) keptModules.push(prev);
+  }
+  const keptProjects = [];
+  for (const p of next.projects) {
+    const prev = curProjMap.get(p.name.toLowerCase());
+    if (prev) keptProjects.push(prev);
+  }
+  const quietHours = isQuietHoursLoosening(cur.quietHours, next.quietHours)
+    ? cur.quietHours
+    : next.quietHours;
+  return { modules: keptModules, projects: keptProjects, quietHours };
+}
+
+function holdPlannedEventsDirection(nextRaw, storedRaw, now = Date.now()) {
+  const cur = sanitizePlannedEvents(storedRaw, { now });
+  const curById = new Map(cur.map(ev => [ev.id, ev]));
+  const list = Array.isArray(nextRaw) ? nextRaw : [];
+  const out = [];
+  for (const item of list) {
+    if (!item || typeof item !== 'object') continue;
+    const prev = item.id ? curById.get(item.id) : null;
+    if (prev) {
+      // Existing event cannot be widened or moved earlier via saveSettings.
+      out.push(prev);
+      continue;
+    }
+    // Any new event added through saveSettings must satisfy the 3h lead time
+    // relative to NOW (declaredAt stamped here, never trusted from caller).
+    // Checked against every event already stored as well as those accepted
+    // so far, so listing a new event first can't slip past the weekly cap.
+    const kept = list
+      .map(other => (other && other.id ? curById.get(other.id) : null))
+      .filter(Boolean);
+    const known = [...kept, ...out.filter(ev => !kept.includes(ev))];
+    const validated = validateNewPlannedEvent(item, known, now);
+    if (validated.ok) out.push(validated.event);
+  }
+  return sanitizePlannedEvents(out, { now });
 }
 
 // The intention half of the same guard. A whole-map write may lower opens or
@@ -2668,33 +3330,76 @@ async function resolvePageVerdict(entry, url) {
 //
 // Targets with no stored entry are left alone. Adding something to block is
 // never a loosening, whatever intention it arrives with.
-function holdIntentionDirection(next, stored) {
+function holdIntentionDirection(next, stored, existingTargets = null) {
   if (!next || typeof next !== 'object') return next;
   const before = (stored && typeof stored === 'object') ? stored : {};
   const out = {};
   for (const [target, entry] of Object.entries(next)) {
-    // The iOS apps target has a rule before anything is stored for it (see
-    // limitEntryFor), so its first write is an edit, not an addition.
-    const prior = before[target] || (target === IOS_APPS_TARGET ? NEW_TARGET_INTENTION : undefined);
-    if (!entry || typeof entry !== 'object' || !prior || !isLoosening(prior, entry)) {
+    if (!entry || typeof entry !== 'object') {
       out[target] = entry;
       continue;
     }
-    const was = resolveIntention(prior);
-    const want = resolveIntention(entry);
-    if (was.mode === 'dailyTime' || want.mode === 'dailyTime') {
-      out[target] = { ...entry,
-        intentionMode: prior.intentionMode || 'opens',
-        dailyTimeMinutes: prior.dailyTimeMinutes,
-        maxGrants: prior.maxGrants,
-        passMinutes: prior.passMinutes };
+    const held = { ...entry };
+    if ('longerAllowance' in held) {
+      const cleanLonger = sanitizeLongerAllowance(held.longerAllowance);
+      if (cleanLonger) held.longerAllowance = cleanLonger;
+      else delete held.longerAllowance;
+    }
+    if ('schedule' in held) {
+      const cleanSchedule = sanitizeSchedule(held.schedule);
+      if (cleanSchedule) held.schedule = cleanSchedule;
+      else delete held.schedule;
+    }
+    // The iOS apps target has a rule before anything is stored for it (see
+    // limitEntryFor), so its first write is an edit, not an addition. Same for
+    // any target already on the blocklist without an explicit limits entry.
+    const prior = before[target]
+      || (target === IOS_APPS_TARGET ? NEW_TARGET_INTENTION
+        : (existingTargets && existingTargets.has(target) ? INTENTION_DEFAULTS : undefined));
+    if (!prior) {
+      out[target] = held;
       continue;
     }
-    out[target] = {
-      ...entry,
-      maxGrants: Math.min(was.opens, want.opens),
-      passMinutes: Math.min(was.minutesEach, want.minutesEach)
-    };
+    // Guard each dimension independently so tightening one (e.g. lowering daily
+    // minutes) while loosening another (e.g. shrinking schedule hours) still
+    // keeps the tightening and holds only the loosening.
+    if (isBaseIntentionLoosening(prior, held)) {
+      const was = resolveIntention(prior);
+      const want = resolveIntention(held);
+      if (was.mode === 'dailyTime' || want.mode === 'dailyTime') {
+        held.intentionMode = prior.intentionMode || 'opens';
+        if (prior.dailyTimeMinutes !== undefined) held.dailyTimeMinutes = prior.dailyTimeMinutes;
+        else delete held.dailyTimeMinutes;
+        if (prior.maxGrants !== undefined) held.maxGrants = prior.maxGrants;
+        else delete held.maxGrants;
+        if (prior.passMinutes !== undefined) held.passMinutes = prior.passMinutes;
+        else delete held.passMinutes;
+      } else {
+        held.maxGrants = Math.min(was.opens, want.opens);
+        held.passMinutes = Math.min(was.minutesEach, want.minutesEach);
+      }
+    }
+    if (isLongerAllowanceLoosening(prior.longerAllowance, held.longerAllowance)) {
+      const keptLonger = sanitizeLongerAllowance(prior.longerAllowance);
+      if (keptLonger) held.longerAllowance = keptLonger;
+      else delete held.longerAllowance;
+    }
+    if (isScheduleLoosening(prior.schedule, held.schedule)) {
+      const keptSchedule = sanitizeSchedule(prior.schedule);
+      if (keptSchedule) held.schedule = keptSchedule;
+      else delete held.schedule;
+    }
+    out[target] = held;
+  }
+  // If a whole-map write omits an existing target whose stored rule is tighter
+  // than the default (e.g. maxGrants: 0), keep the stored entry so omitting a
+  // key cannot silently reset a strict target back to INTENTION_DEFAULTS.
+  for (const [target, prior] of Object.entries(before)) {
+    if (Object.prototype.hasOwnProperty.call(out, target)) continue;
+    if (existingTargets && !existingTargets.has(target) && target !== IOS_APPS_TARGET) continue;
+    if (prior && typeof prior === 'object' && isLoosening(prior, INTENTION_DEFAULTS)) {
+      out[target] = prior;
+    }
   }
   return out;
 }
@@ -2722,6 +3427,24 @@ function holdIntentionDirection(next, stored) {
 // the next field somebody decides to "just leave out" will be trusted to the
 // same rule. Making the code do what the comment already claims is cheaper
 // than keeping the two apart.
+// Once setup is complete, whole-list writes through saveSettings/saveSetup may
+// add new targets to block (a tightening) but may never drop an already-blocked
+// target. Removals only go through applySettingChange (tomorrow or via coach).
+function holdBlockedListDirection(next, stored) {
+  if (!Array.isArray(next)) return next;
+  const existing = Array.isArray(stored) ? stored : [];
+  const out = [...existing];
+  const seen = new Set(existing);
+  for (const item of next) {
+    if (typeof item !== 'string') continue;
+    const clean = item.trim();
+    if (!clean || seen.has(clean)) continue;
+    seen.add(clean);
+    out.push(clean);
+  }
+  return out;
+}
+
 async function saveSetup(config) {
   const {
     provider, apiKey, model, userContext, contextProjects, contextReasons,
@@ -2735,6 +3458,8 @@ async function saveSetup(config) {
   // which is what the wizard writes anyway — it has never offered a part rule.
   // On a re-run it is the guard that stops finishing setup a second time from
   // being the way to widen a rule the coach refused an hour ago.
+  const { setupComplete: alreadyComplete = false, blockedDomains: storedDomains = [], blockedApps: storedApps = [], autoJudgeYouTube: storedAuto } =
+    await getStorage(['setupComplete', 'blockedDomains', 'blockedApps', 'autoJudgeYouTube']);
   const cleanDomainLimits = await limitsForWrite('domainLimits', domainLimits || {});
   const cleanAppLimits = await limitsForWrite('appLimits', appLimits || {});
 
@@ -2750,8 +3475,8 @@ async function saveSetup(config) {
   put('userContext', userContext || '');
   put('contextProjects', contextProjects || '');
   put('contextReasons', contextReasons || '');
-  put('blockedDomains', blockedDomains || []);
-  put('blockedApps', blockedApps || []);
+  put('blockedDomains', alreadyComplete ? holdBlockedListDirection(blockedDomains || [], storedDomains) : (blockedDomains || []));
+  put('blockedApps', alreadyComplete ? holdBlockedListDirection(blockedApps || [], storedApps) : (blockedApps || []));
   put('appLabels', appLabels || {});
   put('serviceReasons', sanitizeServiceReasons(serviceReasons));
   // The two limits maps take the same rule as everything else, and they have to
@@ -2761,6 +3486,14 @@ async function saveSetup(config) {
   // direction guard above still runs on whatever WAS sent, regardless.
   put('domainLimits', cleanDomainLimits);
   put('appLimits', cleanAppLimits);
+  // Automatic YouTube check is opt-in: the wizard's box is unticked unless the
+  // user ticks it, and only an explicit `true` turns it on. On a re-run it may
+  // only be switched off here; switching it back on is a loosening and goes
+  // through Settings like every other one.
+  if (given('autoJudgeYouTube')) {
+    const wantsAuto = config.autoJudgeYouTube === true;
+    write.autoJudgeYouTube = alreadyComplete ? (storedAuto === true && wantsAuto) : wantsAuto;
+  }
   // The one thing finishing setup always asserts.
   write.setupComplete = true;
 
@@ -2784,10 +3517,31 @@ async function saveSetup(config) {
 }
 
 async function saveSettings(partial) {
+  // Written only by this function (see the studyProfile hold below); a caller
+  // must not be able to clear it and reopen first-time study-profile setup.
+  if (partial && 'studyProfileSeeded' in partial) {
+    partial = { ...partial };
+    delete partial.studyProfileSeeded;
+  }
   // The one key that must never be written through raw: it is user free text
   // that ends up in a system prompt.
   if (partial && partial.serviceReasons) {
     partial = { ...partial, serviceReasons: sanitizeServiceReasons(partial.serviceReasons) };
+  }
+  // Once setup is complete, saveSettings may add new sites/apps to block, but
+  // never remove existing ones: removals wait until tomorrow or go through the
+  // coach via applySettingChange.
+  if (partial && ('blockedDomains' in partial || 'blockedApps' in partial)) {
+    const storedLists = await getStorage(['setupComplete', 'blockedDomains', 'blockedApps']);
+    if (storedLists.setupComplete) {
+      partial = { ...partial };
+      if (Array.isArray(partial.blockedDomains)) {
+        partial.blockedDomains = holdBlockedListDirection(partial.blockedDomains, storedLists.blockedDomains);
+      }
+      if (Array.isArray(partial.blockedApps)) {
+        partial.blockedApps = holdBlockedListDirection(partial.blockedApps, storedLists.blockedApps);
+      }
+    }
   }
   // The two keys that carry part rules: cleaned, and then held to the
   // direction they are allowed to move in (limitsForWrite). See
@@ -2828,6 +3582,72 @@ async function saveSettings(partial) {
     const next = normalizeReasonFreeMinutes(partial.reasonFreeMinutes);
     partial = { ...partial, reasonFreeMinutes: Math.min(current, next) };
   }
+  if (partial && 'studyProfile' in partial) {
+    const { setupComplete: isSetup = false, studyProfile: storedProfile, studyProfileSeeded } = await getStorage(['setupComplete', 'studyProfile', 'studyProfileSeeded']);
+    const storedClean = sanitizeStudyProfile(storedProfile);
+    const seeded = studyProfileSeeded === true ||
+      storedClean.modules.length > 0 || storedClean.projects.length > 0;
+    partial = {
+      ...partial,
+      studyProfile: isSetup
+        ? holdStudyProfileDirection(partial.studyProfile, storedProfile, { seeded })
+        : sanitizeStudyProfile(partial.studyProfile)
+    };
+    if (isSetup && seeded && studyProfileSeeded !== true) partial.studyProfileSeeded = true;
+  }
+  if (partial && 'plannedEvents' in partial) {
+    const { setupComplete: isSetup = false, plannedEvents: storedEvents } = await getStorage(['setupComplete', 'plannedEvents']);
+    partial = {
+      ...partial,
+      plannedEvents: isSetup
+        ? holdPlannedEventsDirection(partial.plannedEvents, storedEvents)
+        : sanitizePlannedEvents(partial.plannedEvents)
+    };
+  }
+  if (partial && 'autoJudgeYouTube' in partial) {
+    const { setupComplete: isSetup = false, autoJudgeYouTube: currentAuto } = await getStorage(['setupComplete', 'autoJudgeYouTube']);
+    // Opt-in: only an explicit `true` is on. Never-chosen (undefined) is off,
+    // so an install that predates the setup question is treated as off too.
+    const cur = currentAuto === true;
+    const next = partial.autoJudgeYouTube === true;
+    // Turning auto-judge OFF is tightening (immediate); turning it back ON
+    // once off is a loosening (must go through applySettingChange).
+    partial = { ...partial, autoJudgeYouTube: (isSetup && !cur && next) ? false : next };
+  }
+  if (partial && 'studyPassCapMinutes' in partial) {
+    const { setupComplete: isSetup = false, studyPassCapMinutes: currentCap } = await getStorage(['setupComplete', 'studyPassCapMinutes']);
+    const cur = normalizeStudyPassCap(currentCap);
+    const next = normalizeStudyPassCap(partial.studyPassCapMinutes);
+    partial = { ...partial, studyPassCapMinutes: isSetup ? Math.min(cur, next) : next };
+  }
+  if (partial && 'studyPlayerEnabled' in partial) {
+    const { setupComplete: isSetup = false, studyPlayerEnabled: currentEnabled } = await getStorage(['setupComplete', 'studyPlayerEnabled']);
+    const cur = currentEnabled !== false;
+    const next = partial.studyPlayerEnabled !== false;
+    // Turning Watch with Intention OFF is a tightening (immediate); turning
+    // it back ON once off is a loosening (must wait until tomorrow or go via coach).
+    partial = { ...partial, studyPlayerEnabled: (isSetup && !cur && next) ? false : next };
+  }
+  // A running Focus session (work OR break) is read-only here. Clearing it,
+  // shortening it, dropping Pomodoro rounds, switching allowlist->blocklist or
+  // adding allowed sites are all loosenings; ending early must go through
+  // stopFocusSession's honest pause and history entry, and the break through
+  // skipFocusBreak. No UI writes focusSession via saveSettings.
+  if (partial && 'focusSession' in partial) {
+    const { focusSession: storedFocus } = await getStorage(['focusSession']);
+    const live = getFocusState(storedFocus, Date.now());
+    if (live) {
+      partial = { ...partial, focusSession: storedFocus };
+    } else {
+      partial = { ...partial, focusSession: sanitizeFocusSession(partial.focusSession) };
+    }
+  }
+  if (partial && 'focusPresets' in partial) {
+    partial = { ...partial, focusPresets: sanitizeFocusPresets(partial.focusPresets) };
+  }
+  if (partial && 'fastModel' in partial) {
+    partial = { ...partial, fastModel: typeof partial.fastModel === 'string' ? partial.fastModel.trim().slice(0, 120) : '' };
+  }
   if (partial && 'coachPersonality' in partial) {
     partial = { ...partial, coachPersonality: normalizeCoachPersonality(partial.coachPersonality) };
   }
@@ -2844,10 +3664,338 @@ async function saveSettings(partial) {
   // has to come back. Without this a section rule set in Settings would not
   // take effect until something else happened to re-sync — a grant, a tab
   // closing, the next visit — which is a rule that looks saved and is not.
-  if (partial.blockedDomains || partial.domainLimits) {
+  if (partial.blockedDomains || partial.domainLimits || partial.plannedEvents) {
     await syncBlockingRules();
   }
   return { ok: true };
+}
+
+function cleanImportedStringList(raw) {
+  if (!Array.isArray(raw)) return [];
+  const out = [];
+  const seen = new Set();
+  for (const item of raw) {
+    if (typeof item !== 'string') continue;
+    const clean = item.trim();
+    if (!clean || seen.has(clean)) continue;
+    seen.add(clean);
+    out.push(clean);
+  }
+  return out;
+}
+
+function sanitizeImportedLimitsEntry(raw, isApp, target) {
+  if (!raw || typeof raw !== 'object') return null;
+  const entry = {};
+  if (raw.intentionMode === 'dailyTime') {
+    entry.intentionMode = 'dailyTime';
+    entry.dailyTimeMinutes = resolveIntention(raw).dailyMinutes;
+  } else {
+    const resolved = resolveIntention(raw);
+    entry.maxGrants = resolved.opens;
+    entry.passMinutes = resolved.minutesEach;
+    if (raw.intentionMode === 'opens') entry.intentionMode = 'opens';
+  }
+  const part = sanitizePartRule(raw);
+  if (hasPartRule(part)) {
+    entry.scope = part.scope;
+    entry.parts = part.parts;
+  }
+  const longer = sanitizeLongerAllowance(raw.longerAllowance);
+  if (longer) entry.longerAllowance = longer;
+  const sched = sanitizeSchedule(raw.schedule);
+  if (sched) entry.schedule = sched;
+  if (!isApp) {
+    const accounts = sanitizeAllowedAccounts(raw.allowedAccounts);
+    if (accounts.length) entry.allowedAccounts = accounts;
+    const channelIds = sanitizeAllowedChannelIds(raw.allowedChannelIds);
+    if (channelIds.length) entry.allowedChannelIds = channelIds;
+    const playlists = sanitizeAllowedPlaylists(raw.allowedPlaylists);
+    if (playlists.length) entry.allowedPlaylists = playlists;
+    const subs = sanitizeAllowedSubreddits(raw.allowedSubreddits);
+    if (subs.length) entry.allowedSubreddits = subs;
+    const posts = sanitizeAllowedRedditPosts(raw.allowedRedditPosts);
+    if (posts.length) entry.allowedRedditPosts = posts;
+    const hideUi = sanitizeHideUi(raw.hideUi, target);
+    if (hideUi.length) entry.hideUi = hideUi;
+  }
+  return entry;
+}
+
+function baseIntentionPayload(entry) {
+  const resolved = resolveIntention(entry);
+  if (resolved.mode === 'dailyTime') {
+    return { intentionMode: 'dailyTime', dailyTimeMinutes: resolved.dailyMinutes };
+  }
+  return { intentionMode: 'opens', maxGrants: resolved.opens, passMinutes: resolved.minutesEach };
+}
+
+// Restoring an exported list backup obeys the same one-way rule as every other
+// edit once setup is complete: tightenings (newly blocked sites/apps, lower
+// limits, tighter schedules/parts, longer cool-off) apply immediately, while
+// every removal or loosening is queued for tomorrow in pendingChanges. Before
+// setupComplete is true (fresh install restore), the backup applies at once.
+async function importBlocklist(config) {
+  if (!config || typeof config !== 'object') {
+    return { error: 'Invalid backup configuration.' };
+  }
+  if (!Array.isArray(config.blockedDomains) || !Array.isArray(config.blockedApps)) {
+    return { error: 'Backup must include blockedDomains and blockedApps lists.' };
+  }
+  if ((config.domainLimits !== undefined && (typeof config.domainLimits !== 'object' || config.domainLimits === null)) ||
+      (config.appLimits !== undefined && (typeof config.appLimits !== 'object' || config.appLimits === null))) {
+    return { error: 'Backup limits must be objects.' };
+  }
+
+  const importedDomains = cleanImportedStringList(config.blockedDomains);
+  const importedApps = cleanImportedStringList(config.blockedApps);
+  const importedDomainLimits = config.domainLimits || {};
+  const importedAppLimits = config.appLimits || {};
+
+  const stored = await getStorage([
+    'setupComplete', 'blockedDomains', 'domainLimits', 'blockedApps', 'appLimits',
+    'appLabels', 'serviceReasons', 'leaveDelayMinutes', 'reasonFreeMinutes',
+    'studyProfile', 'plannedEvents', 'autoJudgeYouTube', 'studyPassCapMinutes', 'studyPlayerEnabled'
+  ]);
+
+  if (!stored.setupComplete) {
+    const cleanDomainLimits = {};
+    for (const [target, raw] of Object.entries(importedDomainLimits)) {
+      const clean = sanitizeImportedLimitsEntry(raw, false, target);
+      if (clean) cleanDomainLimits[target] = clean;
+    }
+    const cleanAppLimits = {};
+    for (const [target, raw] of Object.entries(importedAppLimits)) {
+      const clean = sanitizeImportedLimitsEntry(raw, true, target);
+      if (clean) cleanAppLimits[target] = clean;
+    }
+    const write = {
+      blockedDomains: importedDomains,
+      domainLimits: cleanDomainLimits,
+      blockedApps: importedApps,
+      appLimits: cleanAppLimits
+    };
+    if (config.appLabels && typeof config.appLabels === 'object') write.appLabels = config.appLabels;
+    if (config.serviceReasons && typeof config.serviceReasons === 'object') {
+      write.serviceReasons = sanitizeServiceReasons(config.serviceReasons);
+    }
+    for (const textKey of ['userContext', 'contextProjects', 'contextReasons', 'coachInstructions']) {
+      if (Object.prototype.hasOwnProperty.call(config, textKey)) {
+        write[textKey] = typeof config[textKey] === 'string' ? config[textKey] : '';
+      }
+    }
+    if ('studyProfile' in config) write.studyProfile = sanitizeStudyProfile(config.studyProfile);
+    if ('plannedEvents' in config) write.plannedEvents = sanitizePlannedEvents(config.plannedEvents);
+    if ('autoJudgeYouTube' in config) write.autoJudgeYouTube = config.autoJudgeYouTube === true;
+    if ('studyPassCapMinutes' in config) write.studyPassCapMinutes = normalizeStudyPassCap(config.studyPassCapMinutes);
+    if ('studyPlayerEnabled' in config) write.studyPlayerEnabled = config.studyPlayerEnabled !== false;
+    if ('focusPresets' in config) write.focusPresets = sanitizeFocusPresets(config.focusPresets);
+    if ('coachPersonality' in config) write.coachPersonality = normalizeCoachPersonality(config.coachPersonality);
+    if ('leaveDelayMinutes' in config) write.leaveDelayMinutes = normalizeLeaveDelay(config.leaveDelayMinutes);
+    if ('reasonFreeMinutes' in config) write.reasonFreeMinutes = normalizeReasonFreeMinutes(config.reasonFreeMinutes);
+    await setStorage(write);
+    await syncBlockingRules();
+    return { ok: true, immediate: true, deferredCount: 0 };
+  }
+
+  const storedDomains = Array.isArray(stored.blockedDomains) ? stored.blockedDomains : [];
+  const storedApps = Array.isArray(stored.blockedApps) ? stored.blockedApps : [];
+  const storedDomainLimits = stored.domainLimits || {};
+  const storedAppLimits = stored.appLimits || {};
+  const importedDomainSet = new Set(importedDomains);
+  const importedAppSet = new Set(importedApps);
+
+  const deferred = [];
+
+  for (const d of storedDomains) {
+    if (!importedDomainSet.has(d)) deferred.push({ changeType: 'remove', domain: d, newValue: null });
+  }
+  for (const pkg of storedApps) {
+    if (!importedAppSet.has(pkg)) deferred.push({ changeType: 'remove_app', domain: pkg, newValue: null });
+  }
+
+  const collectLimits = (isApp, storedList, importedList, storedMap, importedMap) => {
+    const storedSet = new Set(storedList);
+    const nextMap = { ...storedMap };
+    const targets = [...importedList];
+    if (isApp && importedMap[IOS_APPS_TARGET] && !targets.includes(IOS_APPS_TARGET)) {
+      targets.push(IOS_APPS_TARGET);
+    }
+    for (const target of targets) {
+      const cleanCandidate = sanitizeImportedLimitsEntry(importedMap[target], isApp, target);
+      const isExisting = storedSet.has(target) || (isApp && target === IOS_APPS_TARGET);
+      if (!isExisting) {
+        if (cleanCandidate) nextMap[target] = cleanCandidate;
+        continue;
+      }
+      const prior = storedMap[target] || (target === IOS_APPS_TARGET ? NEW_TARGET_INTENTION : INTENTION_DEFAULTS);
+      const candidate = cleanCandidate || { ...INTENTION_DEFAULTS };
+      nextMap[target] = candidate;
+
+      if (isBaseIntentionLoosening(prior, candidate)) {
+        deferred.push({
+          changeType: isApp ? 'increase_app_limit' : 'increase_limit',
+          domain: target,
+          newValue: baseIntentionPayload(candidate)
+        });
+      }
+      const nextLonger = sanitizeLongerAllowance(candidate.longerAllowance);
+      if (isLongerAllowanceLoosening(prior.longerAllowance, nextLonger)) {
+        deferred.push({
+          changeType: isApp ? 'loosen_app_longer_allowance' : 'loosen_longer_allowance',
+          domain: target,
+          newValue: nextLonger
+        });
+      }
+      const nextSched = sanitizeSchedule(candidate.schedule);
+      if (isScheduleLoosening(prior.schedule, nextSched)) {
+        deferred.push({
+          changeType: isApp ? 'loosen_app_schedule' : 'loosen_schedule',
+          domain: target,
+          newValue: nextSched
+        });
+      }
+      const nextPart = sanitizePartRule(candidate);
+      if (partEditIsLoosening(prior, nextPart)) {
+        deferred.push({
+          changeType: isApp ? 'narrow_app_block_scope' : 'narrow_block_scope',
+          domain: target,
+          newValue: { scope: nextPart.scope, parts: nextPart.parts }
+        });
+      }
+      if (!isApp && accountsSupportedFor(target)) {
+        const wasAcc = sanitizeAllowedAccounts(prior.allowedAccounts);
+        const wantAcc = sanitizeAllowedAccounts(candidate.allowedAccounts);
+        if (allowedAccountsEditIsLoosening(wasAcc, wantAcc)) {
+          const adds = wantAcc.filter(h => !wasAcc.includes(h));
+          if (adds.length) deferred.push({ changeType: 'allow_accounts', domain: target, newValue: adds });
+        }
+      }
+      if (!isApp && youtubeChannelsSupportedFor(target)) {
+        const wasCh = sanitizeAllowedChannelIds(prior.allowedChannelIds);
+        const wantCh = sanitizeAllowedChannelIds(candidate.allowedChannelIds);
+        if (allowedChannelIdsEditIsLoosening(wasCh, wantCh)) {
+          const addCh = wantCh.filter(id => !wasCh.includes(id));
+          if (addCh.length) deferred.push({ changeType: 'allow_channel_ids', domain: target, newValue: addCh });
+        }
+        const wasPl = sanitizeAllowedPlaylists(prior.allowedPlaylists);
+        const wantPl = sanitizeAllowedPlaylists(candidate.allowedPlaylists);
+        if (allowedPlaylistsEditIsLoosening(wasPl, wantPl)) {
+          const priorById = new Map(wasPl.map(p => [p.id, new Set(p.videoIds)]));
+          const addPl = wantPl.filter(p => !priorById.has(p.id) || p.videoIds.some(v => !priorById.get(p.id).has(v)));
+          if (addPl.length) deferred.push({ changeType: 'allow_playlists', domain: target, newValue: addPl });
+        }
+      }
+      if (!isApp && redditSupportedFor(target)) {
+        const wasSubs = sanitizeAllowedSubreddits(prior.allowedSubreddits);
+        const wasPosts = sanitizeAllowedRedditPosts(prior.allowedRedditPosts);
+        const wantSubs = sanitizeAllowedSubreddits(candidate.allowedSubreddits);
+        const wantPosts = sanitizeAllowedRedditPosts(candidate.allowedRedditPosts);
+        if (redditAllowEditIsLoosening(
+          { subreddits: wasSubs, posts: wasPosts }, { subreddits: wantSubs, posts: wantPosts }
+        )) {
+          const addSubs = wantSubs.filter(x => !wasSubs.includes(x));
+          const addPosts = wantPosts.filter(x => !wasPosts.includes(x));
+          if (addSubs.length || addPosts.length) {
+            deferred.push({ changeType: 'allow_reddit', domain: target, newValue: { subreddits: addSubs, posts: addPosts } });
+          }
+        }
+      }
+      if (!isApp && hideUiSupportedFor(target)) {
+        const wasHide = sanitizeHideUi(prior.hideUi, target);
+        const wantHide = sanitizeHideUi(candidate.hideUi, target);
+        if (hideUiEditIsLoosening(wasHide, wantHide, target)) {
+          deferred.push({ changeType: 'loosen_hide_ui', domain: target, newValue: wantHide });
+        }
+      }
+    }
+    return nextMap;
+  };
+
+  const nextDomainLimits = collectLimits(false, storedDomains, importedDomains, storedDomainLimits, importedDomainLimits);
+  const nextAppLimits = collectLimits(true, storedApps, importedApps, storedAppLimits, importedAppLimits);
+
+  const patch = {
+    blockedDomains: importedDomains,
+    domainLimits: nextDomainLimits,
+    blockedApps: importedApps,
+    appLimits: nextAppLimits
+  };
+  if (config.appLabels && typeof config.appLabels === 'object') {
+    patch.appLabels = { ...(stored.appLabels || {}), ...config.appLabels };
+  }
+  if (config.serviceReasons && typeof config.serviceReasons === 'object') {
+    patch.serviceReasons = { ...(stored.serviceReasons || {}), ...sanitizeServiceReasons(config.serviceReasons) };
+  }
+  for (const textKey of ['userContext', 'contextProjects', 'contextReasons', 'coachInstructions']) {
+    if (Object.prototype.hasOwnProperty.call(config, textKey)) {
+      patch[textKey] = typeof config[textKey] === 'string' ? config[textKey] : '';
+    }
+  }
+  if ('coachPersonality' in config) patch.coachPersonality = normalizeCoachPersonality(config.coachPersonality);
+  if ('leaveDelayMinutes' in config) {
+    const curDelay = normalizeLeaveDelay(stored.leaveDelayMinutes);
+    const nextDelay = normalizeLeaveDelay(config.leaveDelayMinutes);
+    patch.leaveDelayMinutes = nextDelay;
+    if (nextDelay < curDelay) {
+      deferred.push({ changeType: 'decrease_leave_delay', domain: null, newValue: nextDelay });
+    }
+  }
+  if ('reasonFreeMinutes' in config) {
+    const curFree = normalizeReasonFreeMinutes(stored.reasonFreeMinutes);
+    const nextFree = normalizeReasonFreeMinutes(config.reasonFreeMinutes);
+    patch.reasonFreeMinutes = nextFree;
+    if (nextFree > curFree) {
+      deferred.push({ changeType: 'increase_reason_free_minutes', domain: null, newValue: nextFree });
+    }
+  }
+  if ('studyProfile' in config) {
+    const nextProfile = sanitizeStudyProfile(config.studyProfile);
+    patch.studyProfile = nextProfile;
+    if (studyProfileEditIsLoosening(stored.studyProfile, nextProfile)) {
+      deferred.push({ changeType: 'loosen_study_profile', domain: null, newValue: nextProfile });
+    }
+  }
+  if ('plannedEvents' in config) {
+    // Only removals and cold-state future events (>= 3h from now) apply;
+    // backdated declaredAt in an imported file can never mint an instant unlock.
+    patch.plannedEvents = holdPlannedEventsDirection(config.plannedEvents, stored.plannedEvents, Date.now());
+  }
+  if ('autoJudgeYouTube' in config) {
+    const curAuto = stored.autoJudgeYouTube === true;
+    const nextAuto = config.autoJudgeYouTube === true;
+    patch.autoJudgeYouTube = nextAuto;
+    if (!curAuto && nextAuto) {
+      deferred.push({ changeType: 'enable_auto_judge_youtube', domain: null, newValue: true });
+    }
+  }
+  if ('studyPassCapMinutes' in config) {
+    const curCap = normalizeStudyPassCap(stored.studyPassCapMinutes);
+    const nextCap = normalizeStudyPassCap(config.studyPassCapMinutes);
+    patch.studyPassCapMinutes = nextCap;
+    if (nextCap > curCap) {
+      deferred.push({ changeType: 'increase_study_pass_cap', domain: null, newValue: nextCap });
+    }
+  }
+  if ('studyPlayerEnabled' in config) {
+    const curEnabled = stored.studyPlayerEnabled !== false;
+    const nextEnabled = config.studyPlayerEnabled !== false;
+    patch.studyPlayerEnabled = nextEnabled;
+    if (!curEnabled && nextEnabled) {
+      deferred.push({ changeType: 'enable_study_player', domain: null, newValue: true });
+    }
+  }
+  if ('focusPresets' in config) {
+    patch.focusPresets = sanitizeFocusPresets(config.focusPresets);
+  }
+
+  // Apply tightenings immediately first so dropSupersededRaises cannot erase
+  // the new deferred loosenings queued right below.
+  await saveSettings(patch);
+  for (const item of deferred) {
+    await scheduleSettingChange(item);
+  }
+  return { ok: true, immediate: deferred.length === 0, deferredCount: deferred.length };
 }
 
 // A newly installed app that is the same service as a blocked site — the
@@ -3005,7 +4153,10 @@ async function applyHostedBalance(access, llmResponse) {
 // has to come from appLabels, and the app context block replaces the page one.
 // The reason-box edits are deliberately absent — they exist on site rows and
 // app rows alike, so the options page tells us which with `isApp` instead.
-const APP_CHANGE_TYPES = ['remove_app', 'increase_app_limit', 'narrow_app_block_scope'];
+const APP_CHANGE_TYPES = [
+  'remove_app', 'increase_app_limit', 'narrow_app_block_scope',
+  'loosen_app_longer_allowance', 'loosen_app_schedule'
+];
 
 // Settings-gate change types with no target at all: they are about the whole
 // install rather than one site or app. `domain` is null for every one of them,
@@ -3013,7 +4164,548 @@ const APP_CHANGE_TYPES = ['remove_app', 'increase_app_limit', 'narrow_app_block_
 // since there is no per-item override to read), that the prompt must not
 // render a per-domain usage line, and that nothing may look them up in
 // appLabels.
-const GLOBAL_CHANGE_TYPES = ['disable_all', 'uninstall', 'decrease_leave_delay', 'increase_reason_free_minutes'];
+const GLOBAL_CHANGE_TYPES = [
+  'disable_all', 'uninstall', 'decrease_leave_delay', 'increase_reason_free_minutes',
+  'loosen_study_profile', 'enable_auto_judge_youtube', 'enable_study_player', 'increase_study_pass_cap'
+];
+
+// Whether a destination can carry a pinned Lecture / Study Pass: must be a
+// concrete single item (never a feed, homepage, search page, or YouTube Short).
+function isEligibleForStudyPass(pageCtx, pageScope) {
+  if (!pageScope || pageScope.kind !== 'page') return false;
+  if (!pageCtx || typeof pageCtx !== 'object') return false;
+  if (pageCtx.contentType === 'YouTube Short') return false;
+  if (typeof pageCtx.url === 'string' && /\/shorts(?:\/|$)/i.test(pageCtx.url)) return false;
+  return destinationSpecificity(pageCtx) === 'item';
+}
+
+// ===========================================================================
+// AUTOMATIC YOUTUBE VIDEO JUDGE (P3.2)
+// ===========================================================================
+//
+// Fast-model classifier for blocked YouTube videos. Results are cached in
+// memory for the current browsing session only (never written to disk) and
+// verified study-pass offers are stored server/worker-side so a content script
+// can never forge a free study pass without a real high-confidence verdict.
+
+const VIDEO_JUDGE_CACHE_TTL_MS = 30 * 60 * 1000;
+const VIDEO_JUDGE_CACHE_MAX = 100;
+const VIDEO_JUDGE_TIMEOUT_MS = 12 * 1000;
+const STUDY_OFFER_TTL_MS = 10 * 60 * 1000;
+const videoJudgeCache = new Map();
+const verifiedStudyOffers = new Map();
+
+function studyProfileFingerprint(studyProfile, contextProjects, userContext) {
+  const clean = sanitizeStudyProfile(studyProfile);
+  return JSON.stringify({
+    m: clean.modules.map(x => [x.name, x.notes || '']),
+    p: clean.projects.map(x => [x.name, x.notes || '']),
+    cp: String(contextProjects || '').slice(0, 200),
+    uc: String(userContext || '').slice(0, 200)
+  });
+}
+
+function storeStudyOffer(tabId, offer) {
+  const now = Date.now();
+  for (const [k, v] of verifiedStudyOffers) {
+    if (!v || v.expiresAt <= now) verifiedStudyOffers.delete(k);
+  }
+  const slot = `${tabId != null ? tabId : 'any'}:${offer.scopeKey}`;
+  verifiedStudyOffers.set(slot, { ...offer, expiresAt: now + STUDY_OFFER_TTL_MS });
+  if (tabId != null) {
+    // Also allow lookup when coaching.html claims without matching tabId.
+    verifiedStudyOffers.set(`any:${offer.scopeKey}`, { ...offer, expiresAt: now + STUDY_OFFER_TTL_MS });
+  }
+}
+
+const YOUTUBE_DOMAIN = 'youtube.com';
+const YOUTUBE_APP_PACKAGE = 'com.google.android.youtube';
+
+function isYouTubeTarget(domain) {
+  const clean = normalizeHost(domain || '');
+  return hostOnDomain(clean, YOUTUBE_DOMAIN) ||
+    hostOnDomain(clean, 'youtu.be') ||
+    serviceKeyFor(domain || '') === YOUTUBE_DOMAIN;
+}
+
+function canonicalYouTubeWatchUrl(rawUrl) {
+  if (typeof rawUrl !== 'string' || !rawUrl.trim()) return null;
+  const videoId = typeof extractYouTubeVideoId === 'function' ? extractYouTubeVideoId(rawUrl) : '';
+  if (!videoId) return null;
+  const isShort = /\/shorts(?:\/|$)/i.test(rawUrl);
+  const playlistId = !isShort && typeof extractYouTubePlaylistId === 'function'
+    ? extractYouTubePlaylistId(rawUrl)
+    : '';
+  const canonicalUrl = isShort
+    ? `https://www.youtube.com/shorts/${videoId}`
+    : `https://www.youtube.com/watch?v=${videoId}${playlistId ? `&list=${playlistId}` : ''}`;
+  return { videoId, playlistId, isShort, canonicalUrl };
+}
+
+// Evaluates a shared YouTube video link for Android's "Watch with Intention"
+// in-app player using the exact same Layer 0 / Layer 1 rules as the web:
+// Focus Mode -> schedule / blocklist -> Planned Events -> Trusted Channels &
+// Verified Playlists -> existing live pass -> Gate (auto-judge / intention / coach).
+async function evaluateStudyPlayerLink({ tabId, url }) {
+  const stored = await getStorage([
+    'blockedDomains', 'blockedApps', 'setupComplete', 'activeSessions',
+    'domainLimits', 'appLimits', 'plannedEvents', 'focusSession',
+    'autoJudgeYouTube', 'studyPassCapMinutes', 'studyPlayerEnabled'
+  ]);
+  if (stored.studyPlayerEnabled === false) {
+    return { ok: true, decision: 'disabled' };
+  }
+
+  const parsed = canonicalYouTubeWatchUrl(url);
+  if (!parsed) {
+    return { ok: false, reason: 'not_video' };
+  }
+  const { videoId, isShort, canonicalUrl } = parsed;
+  const now = Date.now();
+  const blockedDomains = Array.isArray(stored.blockedDomains) ? stored.blockedDomains : [];
+  const blockedApps = Array.isArray(stored.blockedApps) ? stored.blockedApps : [];
+  const setupComplete = !!stored.setupComplete;
+  const matchedDomain = matchBlockedDomain(YOUTUBE_DOMAIN, blockedDomains);
+  const appBlockedInList = blockedApps.includes(YOUTUBE_APP_PACKAGE);
+  const targetDomain = matchedDomain || (appBlockedInList ? YOUTUBE_APP_PACKAGE : YOUTUBE_DOMAIN);
+
+  // Layer 0a: Active Focus Mode always wins (0 credits, beats Planned Events,
+  // trusted channels, schedules, and active passes).
+  const focusLive = getFocusState(stored.focusSession, now);
+  const focusBlocked = !!(setupComplete && focusLive && focusLive.phase === 'work' && (
+    focusBlocksHost(focusLive, YOUTUBE_DOMAIN, blockedDomains, now) ||
+    focusBlocksApp(focusLive, YOUTUBE_APP_PACKAGE, blockedApps, now)
+  ));
+  if (focusBlocked) {
+    return {
+      ok: true,
+      decision: 'focus_blocked',
+      focusSession: focusLive,
+      targetDomain,
+      videoId,
+      canonicalUrl,
+      isShort
+    };
+  }
+
+  // Layer 1: Enrich video metadata (cookie-less oEmbed + watch HTML, 0 credits).
+  let pageCtx = typeof extractPageContextFromUrl === 'function'
+    ? extractPageContextFromUrl(canonicalUrl)
+    : { url: canonicalUrl, contentType: isShort ? 'YouTube Short' : 'YouTube Video', videoId };
+  if (typeof enrichPageContext === 'function') {
+    try {
+      pageCtx = await enrichPageContext(pageCtx);
+    } catch (e) {}
+  }
+  const video = {
+    videoId,
+    videoTitle: pageCtx.videoTitle && !/^(?:YouTube Video|YouTube Short) \(/.test(pageCtx.videoTitle) ? pageCtx.videoTitle : '',
+    channel: pageCtx.channel || '',
+    channelId: pageCtx.channelId || '',
+    duration: pageCtx.duration || '',
+    durationSeconds: Number(pageCtx.durationSeconds) || 0,
+    category: pageCtx.category || '',
+    playlistTitle: pageCtx.playlistTitle || ''
+  };
+
+  // Layer 0b: Neither youtube.com nor the YouTube app is blocked (or setup incomplete).
+  if (!setupComplete || (!matchedDomain && !appBlockedInList)) {
+    return {
+      ok: true,
+      decision: 'allow',
+      allowReason: 'unblocked',
+      targetDomain,
+      videoId,
+      canonicalUrl,
+      isShort,
+      pageContext: pageCtx,
+      video
+    };
+  }
+
+  // Layer 0c: Active per-target schedule (handles web-only, app-only, or both).
+  const siteEntry = matchedDomain ? limitEntryFor(matchedDomain, stored) : null;
+  const appEntry = appBlockedInList ? limitEntryFor(YOUTUBE_APP_PACKAGE, stored) : null;
+  const siteScheduleActive = matchedDomain ? isScheduleActive(siteEntry, now) : false;
+  const appScheduleActive = appBlockedInList ? isScheduleActive(appEntry, now) : false;
+  if (!siteScheduleActive && !appScheduleActive) {
+    const nextTimes = [
+      matchedDomain ? nextScheduleActivationAt(siteEntry, now) : null,
+      appBlockedInList ? nextScheduleActivationAt(appEntry, now) : null
+    ].filter(t => Number.isFinite(t) && t > now);
+    const scheduleNextActiveAt = nextTimes.length ? Math.min(...nextTimes) : null;
+    return {
+      ok: true,
+      decision: 'allow',
+      allowReason: 'schedule_inactive',
+      scheduleNextActiveAt,
+      expiresAt: scheduleNextActiveAt,
+      targetDomain,
+      videoId,
+      canonicalUrl,
+      isShort,
+      pageContext: pageCtx,
+      video
+    };
+  }
+
+  // Layer 0d: Pre-declared Planned Event covering youtube.com or YouTube app.
+  const plannedEvent =
+    activePlannedEventFor(YOUTUBE_DOMAIN, stored.plannedEvents, now, { focusSession: stored.focusSession }) ||
+    activePlannedEventFor(YOUTUBE_APP_PACKAGE, stored.plannedEvents, now, { focusSession: stored.focusSession });
+  if (plannedEvent) {
+    return {
+      ok: true,
+      decision: 'allow',
+      allowReason: 'planned_event',
+      plannedEvent,
+      expiresAt: plannedEvent.endAt,
+      targetDomain,
+      videoId,
+      canonicalUrl,
+      isShort,
+      pageContext: pageCtx,
+      video
+    };
+  }
+
+  // Layer 0e: Trusted channels (@handle or legacy UC...), verified playlists,
+  // or allowed YouTube sections configured on youtube.com.
+  const ytRuleEntry = (stored.domainLimits && stored.domainLimits[YOUTUBE_DOMAIN]) || siteEntry || null;
+  const verdict = await resolvePageVerdict(ytRuleEntry, canonicalUrl);
+  if (!verdict.gated) {
+    let allowReason = 'allowed_part';
+    let trustedLabel = '';
+    if (verdict.playlist) {
+      allowReason = 'trusted_playlist';
+      trustedLabel = verdict.playlist.title || verdict.playlist.id || 'Verified playlist';
+    } else if (verdict.account) {
+      allowReason = 'trusted_channel';
+      trustedLabel = `@${verdict.account}`;
+    } else if (verdict.channelId) {
+      allowReason = 'trusted_channel';
+      trustedLabel = video.channel || verdict.channelId;
+    }
+    return {
+      ok: true,
+      decision: 'allow',
+      allowReason,
+      trustedLabel,
+      targetDomain,
+      videoId,
+      canonicalUrl,
+      isShort,
+      pageContext: pageCtx,
+      video
+    };
+  }
+
+  // Layer 0f: Existing live pass covering this exact video.
+  const activeSessions = stored.activeSessions || {};
+  const existingSession =
+    readSession(activeSessions, tabId, targetDomain, { url: canonicalUrl, studyPlayer: true }) ||
+    readSession(activeSessions, tabId, YOUTUBE_DOMAIN, { url: canonicalUrl, studyPlayer: true }) ||
+    readSession(activeSessions, tabId, YOUTUBE_APP_PACKAGE, { url: canonicalUrl, studyPlayer: true });
+  if (existingSession && sessionCoversUrl(existingSession, canonicalUrl)) {
+    return {
+      ok: true,
+      decision: 'allow',
+      allowReason: 'active_session',
+      session: existingSession,
+      expiresAt: sessionExpiryTime(existingSession),
+      targetDomain: existingSession.domain || targetDomain,
+      videoId,
+      canonicalUrl,
+      isShort,
+      pageContext: pageCtx,
+      video
+    };
+  }
+
+  // Gated: return everything the Study Player gate needs (intention, pageScope,
+  // auto-judge flag, access route, and enriched metadata).
+  const pageScope = pageScopeFor(canonicalUrl, pageCtx);
+  const studyPassEligible = !isShort && isEligibleForStudyPass(pageCtx, pageScope);
+  const intention = await getIntention(targetDomain);
+  const access = await resolveAIRoute();
+  return {
+    ok: true,
+    decision: 'gate',
+    targetDomain,
+    autoJudgeYouTube: stored.autoJudgeYouTube === true,
+    studyPassCapMinutes: normalizeStudyPassCap(stored.studyPassCapMinutes),
+    accessRoute: access.route,
+    intention,
+    pageScope,
+    studyPassEligible,
+    pageContext: pageCtx,
+    video,
+    videoId,
+    canonicalUrl,
+    isShort
+  };
+}
+
+// Embed-disabled fallback (YouTube errors 101/150/152/153): converts a live
+// in-app Study Player pass into a timed native pass pinned to the same video
+// so the user can finish watching in a browser without losing their pass or
+// bypassing enforcement. Refuses unless a live Study Player pass (or Layer-0
+// allow) actually covers this URL.
+async function promoteStudyPlayerFallback({ domain, url }) {
+  const parsed = canonicalYouTubeWatchUrl(url);
+  if (!parsed) return { ok: false, error: 'Invalid YouTube video URL.' };
+  const targetDomain = domain && isYouTubeTarget(domain) ? domain : YOUTUBE_DOMAIN;
+  const fromKey = sessionKeyFor(null, targetDomain, { studyPlayer: true });
+  const toKey = sessionKeyFor(null, targetDomain, { studyPlayer: false });
+  const { activeSessions = {} } = await getStorage(['activeSessions']);
+  const live = activeSession(activeSessions[fromKey]);
+  if (live) {
+    if (!sessionCoversUrl(live, parsed.canonicalUrl)) {
+      return { ok: false, error: 'Active pass does not cover this video.' };
+    }
+    const now = Date.now();
+    const promoted = { ...live };
+    delete promoted.surface;
+    promoted.pausedAt = now;
+    await mutateStorage('activeSessions', (sessions) => {
+      delete sessions[fromKey];
+      sessions[toKey] = promoted;
+    });
+    chrome.alarms.clear(`checkin-${fromKey}`);
+    const expiry = sessionExpiryTime(promoted);
+    if (Number.isFinite(expiry)) {
+      chrome.alarms.create(`checkin-${toKey}`, { when: expiry });
+    }
+    return { ok: true, promotedSession: promoted, url: parsed.canonicalUrl };
+  }
+  // No active Study Player pass: allow opening only if Layer 0 already allows
+  // this video (trusted channel, verified playlist, planned event, unblocked).
+  const check = await evaluateStudyPlayerLink({ tabId: null, url: parsed.canonicalUrl });
+  if (check && check.ok && check.decision === 'allow') {
+    return { ok: true, promotedSession: check.session || null, allowReason: check.allowReason, url: parsed.canonicalUrl };
+  }
+  return { ok: false, error: 'No active pass covers this video.' };
+}
+
+async function judgeYouTubeVideo({ tabId, domain, url, pageContext, manual = false }) {
+  if (!isYouTubeTarget(domain)) {
+    return { status: 'ineligible' };
+  }
+  const offerDomain = domain || YOUTUBE_DOMAIN;
+  const stored = await getStorage([
+    'autoJudgeYouTube', 'studyProfile', 'studyPassCapMinutes', 'contextProjects',
+    'userContext', 'fastModel', 'focusSession'
+  ]);
+  const autoEnabled = stored.autoJudgeYouTube === true;
+  if (!manual && !autoEnabled) {
+    return { status: 'disabled' };
+  }
+  if (isFocusSessionActive(stored.focusSession, Date.now())) {
+    return { status: 'focus_active' };
+  }
+
+  let pageCtx = (pageContext && typeof pageContext === 'object') ? { ...pageContext } : null;
+  let resolvedUrl = typeof url === 'string' && url ? url : (pageCtx && pageCtx.url ? pageCtx.url : '');
+  if (!resolvedUrl && tabId != null) {
+    const nav = await readNavContext(tabId);
+    if (nav?.pageCtx) pageCtx = { ...nav.pageCtx };
+    resolvedUrl = nav?.url || (pageCtx && pageCtx.url) || '';
+  }
+  if (!resolvedUrl) return { status: 'ineligible' };
+  const urlCtx = typeof extractPageContextFromUrl === 'function'
+    ? extractPageContextFromUrl(resolvedUrl)
+    : { url: resolvedUrl, contentType: 'YouTube Video' };
+  pageCtx = pageCtx ? { ...urlCtx, ...pageCtx, url: pageCtx.url || resolvedUrl } : urlCtx;
+
+  // Deterministic pre-checks: Shorts, home feeds, searches, and channel pages
+  // are never eligible for automatic worthwhile passes.
+  if (pageCtx.contentType === 'YouTube Short' || /\/shorts(?:\/|$)/i.test(resolvedUrl)) {
+    return { status: 'ineligible', reason: 'short' };
+  }
+  const videoId = typeof extractYouTubeVideoId === 'function' ? extractYouTubeVideoId(resolvedUrl) : '';
+  if (!videoId) return { status: 'ineligible', reason: 'not_video' };
+
+  const preScope = pageScopeFor(resolvedUrl, pageCtx);
+  if (!isEligibleForStudyPass(pageCtx, preScope)) {
+    return { status: 'ineligible', reason: 'not_item' };
+  }
+
+  // Offline / no-credit fallback to today's behaviour before spending anything.
+  const access = await resolveAIRoute();
+  if (access.route === 'locked') {
+    return { status: 'fallback', reason: 'locked' };
+  }
+
+  // Enrich metadata (duration, category, channelId, description, chapters).
+  if (typeof enrichPageContext === 'function') {
+    try {
+      pageCtx = await enrichPageContext(pageCtx);
+    } catch (e) {}
+  }
+  const pageScope = pageScopeFor(pageCtx.url || resolvedUrl, pageCtx) || preScope;
+  if (!isEligibleForStudyPass(pageCtx, pageScope)) {
+    return { status: 'ineligible' };
+  }
+
+  const studyProfile = sanitizeStudyProfile(stored.studyProfile);
+  const studyPassCapMinutes = normalizeStudyPassCap(stored.studyPassCapMinutes);
+  const inQuietHours = isInQuietHours(studyProfile, Date.now());
+  const videoMeta = {
+    videoId,
+    videoTitle: pageCtx.videoTitle && !/^(?:YouTube Video|YouTube Short) \(/.test(pageCtx.videoTitle) ? pageCtx.videoTitle : '',
+    channel: pageCtx.channel || '',
+    channelId: pageCtx.channelId || '',
+    duration: pageCtx.duration || '',
+    durationSeconds: Number(pageCtx.durationSeconds) || 0,
+    category: pageCtx.category || ''
+  };
+
+  // Deterministic prompt-injection protection: titles/descriptions attempting
+  // to instruct the model never trigger an automatic allow.
+  const injection = detectMetadataInjection(pageCtx);
+  if (injection.detected) {
+    const outcome = resolveVideoJudgeOutcome(null, {
+      inQuietHours,
+      durationSeconds: videoMeta.durationSeconds,
+      studyPassCapMinutes,
+      injectionDetected: true
+    });
+    return { status: 'judged', ...outcome, pageScope, video: videoMeta };
+  }
+
+  const cacheKey = `${videoId}|${studyProfileFingerprint(studyProfile, stored.contextProjects, stored.userContext)}`;
+  const cached = videoJudgeCache.get(cacheKey);
+  let verdict = (cached && cached.expiresAt > Date.now()) ? cached.verdict : null;
+  let balanceCredits = null;
+
+  if (!verdict) {
+    const system = buildVideoJudgeSystemPrompt({
+      pageContext: pageCtx,
+      studyProfile,
+      contextProjects: stored.contextProjects,
+      userContext: stored.userContext
+    });
+    let llmResponse;
+    try {
+      llmResponse = await callLLM({
+        provider: access.provider,
+        apiKey: access.apiKey,
+        model: access.route === 'hosted'
+          ? ''
+          : fastModelFor(access.provider, stored.fastModel, access.model),
+        accessToken: access.accessToken,
+        backendUrl: access.backendUrl,
+        tier: 'fast',
+        timeoutMs: VIDEO_JUDGE_TIMEOUT_MS,
+        system,
+        messages: [{ role: 'user', content: 'Classify this YouTube video using classify_video.' }],
+        tools: [JUDGE_VIDEO_TOOL]
+      });
+    } catch (e) {
+      if (isEntitlementError(e)) {
+        await markEntitlementStale(e.code);
+        return { status: 'fallback', reason: 'locked', video: videoMeta };
+      }
+      return { status: 'fallback', reason: isNetworkError(e) ? 'offline' : 'error', video: videoMeta };
+    }
+
+    balanceCredits = await applyHostedBalance(access, llmResponse);
+    verdict = parseVideoJudgeResponse(llmResponse);
+    if (!verdict) {
+      return {
+        status: 'fallback',
+        reason: 'malformed',
+        video: videoMeta,
+        balanceCredits: balanceCredits === null ? undefined : balanceCredits,
+        lowCredit: balanceCredits !== null && balanceCredits > 0 && balanceCredits <= LOW_CREDIT_CREDITS
+      };
+    }
+
+    if (videoJudgeCache.size >= VIDEO_JUDGE_CACHE_MAX) {
+      videoJudgeCache.delete(videoJudgeCache.keys().next().value);
+    }
+    videoJudgeCache.set(cacheKey, { verdict, expiresAt: Date.now() + VIDEO_JUDGE_CACHE_TTL_MS });
+  }
+
+  const outcome = resolveVideoJudgeOutcome(verdict, {
+    inQuietHours,
+    durationSeconds: videoMeta.durationSeconds,
+    studyPassCapMinutes,
+    injectionDetected: false
+  });
+
+  if (outcome.action === 'study_pass') {
+    const reason = outcome.matchedTopic
+      ? `Study: ${outcome.matchedTopic}${videoMeta.videoTitle ? ` \u2014 ${videoMeta.videoTitle}` : ''}`
+      : (videoMeta.videoTitle ? `Study: ${videoMeta.videoTitle}` : 'Study video');
+    storeStudyOffer(tabId, {
+      domain: offerDomain,
+      scopeKey: pageScope.key,
+      pageScope,
+      minutes: outcome.suggestedMinutes,
+      reason: reason.slice(0, 240),
+      startedOn: onScreenTitle(pageCtx, null),
+      durationSeconds: videoMeta.durationSeconds
+    });
+  }
+
+  return {
+    status: 'judged',
+    cached: !!(cached && cached.expiresAt > Date.now()),
+    ...outcome,
+    pageScope,
+    video: videoMeta,
+    balanceCredits: balanceCredits === null ? undefined : balanceCredits,
+    lowCredit: balanceCredits !== null && balanceCredits > 0 && balanceCredits <= LOW_CREDIT_CREDITS
+  };
+}
+
+async function claimStudyPass({ tabId, domain, scopeKey, studyPlayer = false }) {
+  const cleanKey = typeof scopeKey === 'string' ? scopeKey.trim() : '';
+  if (!cleanKey || !domain) return { denied: 'not verified' };
+  const now = Date.now();
+  const { focusSession = null, blockedDomains = [], blockedApps = [] } = await getStorage(['focusSession', 'blockedDomains', 'blockedApps']);
+  const focusLive = getFocusState(focusSession, now);
+  const blockedByFocus = !!(focusLive && focusLive.phase === 'work' && (
+    focusBlocksHost(focusLive, domain, blockedDomains, now) ||
+    (isYouTubeTarget(domain) && (
+      focusBlocksHost(focusLive, YOUTUBE_DOMAIN, blockedDomains, now) ||
+      focusBlocksApp(focusLive, YOUTUBE_APP_PACKAGE, blockedApps, now)
+    ))
+  ));
+  if (blockedByFocus) {
+    return { denied: 'focus_active', focusActive: true, focusSession: focusLive };
+  }
+  const slot = `${tabId != null ? tabId : 'any'}:${cleanKey}`;
+  const offer = verifiedStudyOffers.get(slot) || verifiedStudyOffers.get(`any:${cleanKey}`);
+  const domainMatches = offer && (
+    domain === offer.domain ||
+    hostOnDomain(domain, offer.domain) ||
+    (isYouTubeTarget(domain) && isYouTubeTarget(offer.domain))
+  );
+  if (!offer || offer.expiresAt <= now || !domainMatches) {
+    return { denied: 'not verified' };
+  }
+  verifiedStudyOffers.delete(slot);
+  verifiedStudyOffers.delete(`any:${cleanKey}`);
+  const sessionKey = sessionKeyFor(tabId, domain, { studyPlayer });
+  if (!sessionKey) return { denied: 'no session target' };
+  const grantedSession = await grantSession({
+    sessionKey,
+    tabId,
+    domain,
+    isApp: false,
+    minutes: offer.minutes,
+    reason: offer.reason,
+    scope: offer.pageScope,
+    negotiated: false,
+    category: 'worthwhile',
+    source: 'study',
+    startedOn: offer.startedOn,
+    studyPlayer
+  });
+  return { grantedSession };
+}
 
 // The two change types whose value is a part rule ({ scope, parts }) rather
 // than a number or a string. They need naming once because the settings gate
@@ -3141,8 +4833,28 @@ function onScreenTitle(pageCtx, appCtx) {
   return String(fromApp || fromPage || '').slice(0, 200);
 }
 
-async function handleChat({ tabId, mode, domain, isApp, appLabel, userMessage, changeType, currentValue, newValue, pageContext, screenContext, androidForegroundTime }) {
-  const { userContext, contextProjects, contextReasons, coachInstructions, coachPersonality, coachObservations = [], serviceReasons = {} } = await getStorage(['userContext', 'contextProjects', 'contextReasons', 'coachInstructions', 'coachPersonality', 'coachObservations', 'serviceReasons']);
+async function handleChat({ tabId, mode, domain, isApp, appLabel, userMessage, changeType, currentValue, newValue, pageContext, screenContext, androidForegroundTime, studyPlayer = false }) {
+  const { userContext, contextProjects, contextReasons, studyProfile, studyPassCapMinutes, coachInstructions, coachPersonality, coachObservations = [], serviceReasons = {}, focusSession = null, blockedDomains = [], blockedApps = [] } = await getStorage(['userContext', 'contextProjects', 'contextReasons', 'studyProfile', 'studyPassCapMinutes', 'coachInstructions', 'coachPersonality', 'coachObservations', 'serviceReasons', 'focusSession', 'blockedDomains', 'blockedApps']);
+  // Focus Mode short-circuits gate/check-in chats locally (0 credits) while
+  // never interfering with settings_gate / uninstall (docs/LEAVING.md).
+  if ((mode === 'gate' || mode === 'checkin') && domain) {
+    const now = Date.now();
+    const focusLive = getFocusState(focusSession, now);
+    const blockedByFocus = focusLive && focusLive.phase === 'work' && (
+      studyPlayer && isYouTubeTarget(domain)
+        ? (focusBlocksHost(focusLive, YOUTUBE_DOMAIN, blockedDomains, now) || focusBlocksApp(focusLive, YOUTUBE_APP_PACKAGE, blockedApps, now))
+        : (isApp
+          ? focusBlocksApp(focusLive, domain, blockedApps, now)
+          : focusBlocksHost(focusLive, domain, blockedDomains, now))
+    );
+    if (blockedByFocus) {
+      return {
+        error: 'Focus mode is running. Finish the block or end focus early first.',
+        focusActive: true,
+        focusSession: focusLive
+      };
+    }
+  }
   // What the user said this particular service is for, written during setup
   // when they were nowhere near it. One lookup covers both gates: `domain` is
   // a hostname on the web and a package name in an app, and serviceKeyFor
@@ -3155,7 +4867,7 @@ async function handleChat({ tabId, mode, domain, isApp, appLabel, userMessage, c
   }
 
   // Resolve and enrich page context (video title, duration, Reddit thread, etc.)
-  const isAppTarget = isApp || APP_CHANGE_TYPES.includes(changeType);
+  const isAppTarget = (!studyPlayer && isApp) || APP_CHANGE_TYPES.includes(changeType);
   let pageCtx = pageContext || null;
   if (!pageCtx && tabId != null) {
     const nav = await readNavContext(tabId);
@@ -3173,7 +4885,12 @@ async function handleChat({ tabId, mode, domain, isApp, appLabel, userMessage, c
   // used only when the user has said the coach may — see screenContextFor.
   const screen = await screenContextFor(screenContext);
   if (screen && !isAppTarget && !pageCtx) pageCtx = pageContextFromScreen(screen, domain);
-  if (pageCtx && !isAppTarget && !pageContextMatchesDomain(pageCtx, domain)) pageCtx = null;
+  if (pageCtx && !isAppTarget && !pageContextMatchesDomain(pageCtx, domain, { studyPlayer })) pageCtx = null;
+  if (pageCtx && !isAppTarget && typeof pageCtx.url === 'string' && !pageCtx.contentType &&
+      typeof extractPageContextFromUrl === 'function') {
+    const urlCtx = extractPageContextFromUrl(pageCtx.url);
+    if (urlCtx) pageCtx = { ...urlCtx, ...pageCtx };
+  }
   if (pageCtx && typeof enrichPageContext === 'function') {
     try {
       pageCtx = await enrichPageContext(pageCtx);
@@ -3190,6 +4907,7 @@ async function handleChat({ tabId, mode, domain, isApp, appLabel, userMessage, c
   const pageScope = (!isAppTarget && pageCtx && typeof pageCtx.url === 'string')
     ? pageScopeFor(pageCtx.url, pageCtx)
     : null;
+  const studyPassEligible = !isAppTarget && isEligibleForStudyPass(pageCtx, pageScope);
 
   // Which part of the site they are on, and what they told Intention to do
   // about it. Web targets only, and deliberately so: on Android the part would
@@ -3198,18 +4916,18 @@ async function handleChat({ tabId, mode, domain, isApp, appLabel, userMessage, c
   // whole app behind an opaque token so there is no part to name at all. An
   // app target is therefore told nothing rather than told a guess.
   const partContext = (!isAppTarget && pageCtx && typeof pageCtx.url === 'string')
-    ? describePartContext(limitEntryFor(domain, await getStorage(['domainLimits'])), pageCtx.url)
+    ? describePartContext(limitEntryFor(studyPlayer && isYouTubeTarget(domain) ? YOUTUBE_DOMAIN : domain, await getStorage(['domainLimits'])), pageCtx.url)
     : null;
 
   // For apps, `domain` is the storage/stats key (an Android package name, or
   // the pseudo-target "apps" for the iOS Screen Time pass); prompts get a
   // human-readable display name instead.
-  let displayName = domain;
+  let displayName = studyPlayer && isYouTubeTarget(domain) ? 'YouTube' : domain;
   // Apps get their own context block in place of the page one — there is no
   // page to describe, and saying nothing let the coach invent a screen it
   // cannot see. See renderAppContextBlock.
   let appCtx = null;
-  if (isApp || APP_CHANGE_TYPES.includes(changeType)) {
+  if (isAppTarget) {
     const { appLabels = {} } = await getStorage(['appLabels']);
     const label = appLabel || appLabels[domain];
     displayName = label ? `the ${label} app` : 'a blocked app';
@@ -3217,7 +4935,7 @@ async function handleChat({ tabId, mode, domain, isApp, appLabel, userMessage, c
     if (screen) appCtx.screen = screen;
   }
 
-  const sessionKey = sessionKeyFor(tabId, domain);
+  const sessionKey = sessionKeyFor(tabId, domain, { studyPlayer });
 
   const historyKey = transcriptKeyFor(mode, { domain, changeType });
   if (!historyKey) return { error: 'No history context' };
@@ -3251,14 +4969,17 @@ async function handleChat({ tabId, mode, domain, isApp, appLabel, userMessage, c
       userContext,
       contextProjects,
       contextReasons,
+      studyProfile,
       siteReason,
       coachInstructions,
       coachPersonality,
-      grantsToday: stats.grantsToday,
+      grantsToday: stats.negotiatedToday || 0,
       grantsCap: limits.opens,
       minutesEach: limits.minutesEach,
       dailyTimeMinutes: limits.mode === 'dailyTime' ? limits.dailyMinutes : null,
       minutesTodaySite: stats.minutesToday,
+      worthwhileMinutesToday: stats.worthwhileMinutesToday || 0,
+      leisureMinutesToday: stats.leisureMinutesToday || 0,
       minutesTodayAll: stats.minutesTodayAll,
       minutesWeekAll: stats.minutesWeekAll,
       minutesWeekSite: stats.minutesWeek,
@@ -3274,15 +4995,18 @@ async function handleChat({ tabId, mode, domain, isApp, appLabel, userMessage, c
       pageContext: pageCtx,
       appContext: appCtx,
       pageScope,
+      studyPassEligible,
       partContext
     });
-    tools = isAppTarget ? [GRANT_TOOL, NOTE_OBSERVATION_TOOL] : [GRANT_TOOL, OPEN_PAGE_TOOL, NOTE_OBSERVATION_TOOL];
+    tools = isAppTarget
+      ? [GRANT_TOOL, NOTE_OBSERVATION_TOOL]
+      : (studyPassEligible ? [GRANT_STUDY_PASS_TOOL, GRANT_TOOL, OPEN_PAGE_TOOL, NOTE_OBSERVATION_TOOL] : [GRANT_TOOL, OPEN_PAGE_TOOL, NOTE_OBSERVATION_TOOL]);
   } else if (mode === 'checkin') {
     const { activeSessions = {} } = await getStorage(['activeSessions']);
     // Deliberately live: false — by check-in time the native ports have
     // already marked this one ended, and its reason is what we're after.
     // Still domain-scoped, so the coach can't quote another site's reason.
-    const session = readSession(activeSessions, tabId, domain, { live: false }) || {};
+    const session = readSession(activeSessions, tabId, domain, { live: false, studyPlayer }) || {};
     const stats = await getStatsForDomain(domain);
     const limits = await getLimitsForDomain(domain);
     systemPrompt = buildCheckinSystemPrompt({
@@ -3291,6 +5015,7 @@ async function handleChat({ tabId, mode, domain, isApp, appLabel, userMessage, c
       userContext,
       contextProjects,
       contextReasons,
+      studyProfile,
       siteReason,
       coachInstructions,
       coachPersonality,
@@ -3302,7 +5027,7 @@ async function handleChat({ tabId, mode, domain, isApp, appLabel, userMessage, c
       // the ended session rather than recomputed, because by check-in time the
       // tab may be somewhere else entirely.
       endedScope: session.scope || null,
-      grantsToday: stats.grantsToday,
+      grantsToday: stats.negotiatedToday || 0,
       grantsCap: limits.opens,
       minutesEach: limits.minutesEach,
       dailyTimeMinutes: limits.mode === 'dailyTime' ? limits.dailyMinutes : null,
@@ -3323,7 +5048,9 @@ async function handleChat({ tabId, mode, domain, isApp, appLabel, userMessage, c
       pageScope,
       partContext
     });
-    tools = isAppTarget ? [GRANT_TOOL, NOTE_OBSERVATION_TOOL] : [GRANT_TOOL, OPEN_PAGE_TOOL, NOTE_OBSERVATION_TOOL];
+    tools = isAppTarget
+      ? [GRANT_TOOL, NOTE_OBSERVATION_TOOL]
+      : (studyPassEligible ? [GRANT_STUDY_PASS_TOOL, GRANT_TOOL, OPEN_PAGE_TOOL, NOTE_OBSERVATION_TOOL] : [GRANT_TOOL, OPEN_PAGE_TOOL, NOTE_OBSERVATION_TOOL]);
   } else if (mode === 'settings_gate') {
     const stats = await getStatsForDomain(domain);
     // A part rule is the one change value that is an object. Rendered to the
@@ -3334,10 +5061,16 @@ async function handleChat({ tabId, mode, domain, isApp, appLabel, userMessage, c
     // object, and must not be handed prose.
     const isScopeChange = SCOPE_CHANGE_TYPES.includes(changeType);
     const isIntentionChange = changeType === 'increase_limit' || changeType === 'increase_app_limit';
+    const isLongerAllowanceChange = changeType === 'loosen_longer_allowance' || changeType === 'loosen_app_longer_allowance';
+    const isScheduleChange = changeType === 'loosen_schedule' || changeType === 'loosen_app_schedule';
     // An allowlist's values are lists of handles, and the new one carries only
     // the additions — so the coach reads the list as it would stand after.
     const isAccountChange = changeType === 'allow_accounts';
+    const isChannelIdChange = changeType === 'allow_channel_ids';
+    const isPlaylistChange = changeType === 'allow_playlists';
+    const isStudyProfileChange = changeType === 'loosen_study_profile';
     const isRedditChange = changeType === 'allow_reddit';
+    const isHideUiChange = changeType === 'loosen_hide_ui';
     // The leaving conversation is about the install, not about a target, so it
     // is the one settings gate that needs the aggregate picture: how long they
     // have been at this and how much is on their list. Read only for the two
@@ -3364,23 +5097,39 @@ async function handleChat({ tabId, mode, domain, isApp, appLabel, userMessage, c
         daysActive: startedAt ? Math.max(0, Math.floor((Date.now() - startedAt) / 86400000)) : 0
       };
     }
+    const unwrapLonger = (v) => (v && typeof v === 'object' && 'longerAllowance' in v ? v.longerAllowance : v);
+    const unwrapSchedule = (v) => (v && typeof v === 'object' && 'schedule' in v ? v.schedule : v);
     systemPrompt = buildSettingsGateSystemPrompt({
       domain: displayName,
       changeType,
       currentValue: isScopeChange ? describeScopeForHuman(currentValue, displayName)
         : isIntentionChange ? describeIntentionForHuman(currentValue)
-          : isAccountChange ? describeAllowedAccountsForHuman(currentValue, displayName)
-            : isRedditChange ? describeRedditAllowForHuman(currentValue) : currentValue,
+          : isLongerAllowanceChange ? describeLongerAllowance(unwrapLonger(currentValue))
+            : isScheduleChange ? describeSchedule(unwrapSchedule(currentValue))
+              : isAccountChange ? describeAllowedAccountsForHuman(currentValue, displayName)
+                : isChannelIdChange ? describeAllowedChannelIdsForHuman(currentValue, displayName)
+                  : isPlaylistChange ? describeAllowedPlaylistsForHuman(currentValue, displayName)
+                    : isStudyProfileChange ? describeStudyProfileForHuman(currentValue)
+                      : isRedditChange ? describeRedditAllowForHuman(currentValue)
+                        : isHideUiChange ? describeHideUiForHuman(currentValue, displayName, domain) : currentValue,
       newValue: isScopeChange ? describeScopeForHuman(newValue, displayName)
         : isIntentionChange ? describeIntentionForHuman(newValue)
-          : isAccountChange ? describeAllowedAccountsForHuman(
-            sanitizeAllowedAccounts(currentValue).concat(sanitizeAllowedAccounts(newValue)), displayName)
-            : isRedditChange ? describeRedditAllowForHuman({
-              subreddits: sanitizeAllowedSubreddits((currentValue && currentValue.subreddits) || [])
-                .concat(sanitizeAllowedSubreddits(newValue && newValue.subreddits)),
-              posts: sanitizeAllowedRedditPosts((currentValue && currentValue.posts) || [])
-                .concat(sanitizeAllowedRedditPosts(newValue && newValue.posts))
-            }) : newValue,
+          : isLongerAllowanceChange ? describeLongerAllowance(unwrapLonger(newValue))
+            : isScheduleChange ? describeSchedule(unwrapSchedule(newValue))
+              : isAccountChange ? describeAllowedAccountsForHuman(
+                sanitizeAllowedAccounts(currentValue).concat(sanitizeAllowedAccounts(newValue)), displayName)
+                : isChannelIdChange ? describeAllowedChannelIdsForHuman(
+                  sanitizeAllowedChannelIds(currentValue).concat(sanitizeAllowedChannelIds(newValue)), displayName)
+                  : isPlaylistChange ? describeAllowedPlaylistsForHuman(
+                    sanitizeAllowedPlaylists(currentValue).concat(sanitizeAllowedPlaylists(newValue)), displayName)
+                    : isStudyProfileChange ? describeStudyProfileForHuman(newValue)
+                      : isRedditChange ? describeRedditAllowForHuman({
+                        subreddits: sanitizeAllowedSubreddits((currentValue && currentValue.subreddits) || [])
+                          .concat(sanitizeAllowedSubreddits(newValue && newValue.subreddits)),
+                        posts: sanitizeAllowedRedditPosts((currentValue && currentValue.posts) || [])
+                          .concat(sanitizeAllowedRedditPosts(newValue && newValue.posts))
+                      })
+                        : isHideUiChange ? describeHideUiForHuman(newValue, displayName, domain) : newValue,
       userContext,
       contextProjects,
       contextReasons,
@@ -3470,6 +5219,47 @@ async function handleChat({ tabId, mode, domain, isApp, appLabel, userMessage, c
         settingApproved = await applySettingChange({ domain, changeType, newValue });
         continue;
       }
+      if (tc.name === 'grant_study_pass' && (mode === 'gate' || mode === 'checkin')) {
+        const scope = (!isAppTarget && pageCtx && typeof pageCtx.url === 'string')
+          ? pageScopeFor(pageCtx.url, pageCtx)
+          : null;
+        if (isAppTarget || !isEligibleForStudyPass(pageCtx, scope)) {
+          systemNote = 'A study pass only applies to a single concrete video or page, never a feed or Short.';
+          correction = 'Your grant_study_pass call was NOT applied: this destination is a feed, a Short, an app, or not a single concrete page. Tell the user plainly and ask them to open the specific video or thread directly.';
+          continue;
+        }
+        const cap = normalizeStudyPassCap(studyPassCapMinutes);
+        const durSecs = Number(pageCtx && pageCtx.durationSeconds) || 0;
+        let minutes;
+        if (durSecs > 0) {
+          // Deterministic duration from verified video length (+10% + 5 min, capped).
+          minutes = computeStudyPassMinutes(durSecs, cap);
+        } else {
+          const fallbackCap = Math.min(cap, STUDY_PASS_FALLBACK_MINUTES);
+          const requested = Math.round(Number(input.minutes) || fallbackCap);
+          minutes = Math.max(5, Math.min(fallbackCap, requested));
+        }
+        const topic = typeof input.matched_topic === 'string' ? input.matched_topic.trim().slice(0, 100) : '';
+        const rawReason = String(input.reason || '').trim().slice(0, 200);
+        const reason = (topic && !rawReason.toLowerCase().includes(topic.toLowerCase())
+          ? `${topic}: ${rawReason || 'Study pass'}`
+          : (rawReason || 'Study pass')).slice(0, 240);
+        grantedSession = await grantSession({
+          sessionKey,
+          tabId,
+          domain,
+          isApp: false,
+          minutes,
+          reason,
+          scope,
+          negotiated: false,
+          category: 'worthwhile',
+          source: 'study',
+          startedOn: onScreenTitle(pageCtx, appCtx),
+          studyPlayer
+        });
+        continue;
+      }
       if ((tc.name === 'grant_access' || tc.name === 'open_page') && (mode === 'gate' || mode === 'checkin')) {
         const intention = await getIntention(domain);
 
@@ -3496,7 +5286,7 @@ async function handleChat({ tabId, mode, domain, isApp, appLabel, userMessage, c
         // Screen Time shield both work at the whole-app level — so the coach
         // is told scoped passes are unavailable there and a `scope: 'page'` it
         // asks for anyway downgrades with the correction below.
-        const wantsPage = input.scope === 'page';
+        const wantsPage = input.scope === 'page' || studyPlayer;
         let scope = (wantsPage && !isAppTarget && pageCtx && typeof pageCtx.url === 'string')
           ? pageScopeFor(pageCtx.url, pageCtx)
           : null;
@@ -3512,7 +5302,7 @@ async function handleChat({ tabId, mode, domain, isApp, appLabel, userMessage, c
           scope = dest.scope;
           navigateTo = dest.scope.url;
         }
-        if (wantsPage && !scope) {
+        if (wantsPage && !scope && !studyPlayer) {
           systemNote = 'There was no single page to pin that to, so your pass covers the whole site for the full time.';
           correction = 'Your grant_access call asked for scope "page", but Intention could not identify a single page to scope it to: the destination is a feed, an app, or its address was not recorded. The pass was granted for the WHOLE SITE instead. Tell the user that, honestly and in your own words.';
         }
@@ -3554,8 +5344,8 @@ async function handleChat({ tabId, mode, domain, isApp, appLabel, userMessage, c
         // feeds stats.grantsToday and reasonsToday, so an inlined version that
         // skips it silently disables both the daily cap checked above and the
         // escalating skepticism the check-in prompt is built on.
-        grantedSession = await grantSession({ sessionKey, tabId, domain, isApp, minutes, reason,
-          scope, negotiated: true, startedOn: onScreenTitle(pageCtx, appCtx), androidForegroundTime });
+        grantedSession = await grantSession({ sessionKey, tabId, domain, isApp: studyPlayer ? false : isApp, minutes, reason,
+          scope, negotiated: true, startedOn: onScreenTitle(pageCtx, appCtx), androidForegroundTime, studyPlayer });
       } else if (tc.name === 'note_observation' && (mode === 'gate' || mode === 'checkin')) {
         // The coach's cross-day memory. Capped, deduplicated, and readable in
         // settings — a bounded notepad, not a dossier. Thirty, not ten: with
@@ -3600,19 +5390,30 @@ async function handleChat({ tabId, mode, domain, isApp, appLabel, userMessage, c
       // A scoped pass has to say what it is scoped TO, or the badge's "this
       // page only" and the re-gate that follows read as the tool going wrong
       // rather than as the thing they just agreed to.
-      acceptanceFallback = grantedSession.scope
-        ? `Okay, you've got ${mins} minute${mins === 1 ? '' : 's'} on that page${r}. Leave it and the block comes straight back, and you keep the minutes you don't use.`
-        : `Okay, you've got ${mins} minute${mins === 1 ? '' : 's'}${r}. Make it count; I'll check in when the time's up.`;
+      acceptanceFallback = grantedSession.category === 'worthwhile'
+        ? `Study pass opened for ${mins} minute${mins === 1 ? '' : 's'} on this page${r}. It is pinned here and will not count against your daily limit or streak.`
+        : grantedSession.scope
+          ? `Okay, you've got ${mins} minute${mins === 1 ? '' : 's'} on that page${r}. Leave it and the block comes straight back, and you keep the minutes you don't use.`
+          : `Okay, you've got ${mins} minute${mins === 1 ? '' : 's'}${r}. Make it count; I'll check in when the time's up.`;
     } else if (settingApproved) {
       if (changeType === 'remove' || changeType === 'remove_app') acceptanceFallback = `Alright, I'm convinced. I've removed ${displayName} from your blocklist.`;
       else if (changeType === 'increase_limit' || changeType === 'increase_app_limit') acceptanceFallback = `Okay, you've made your case. Your new intention for ${displayName} starts now.`;
+      else if (changeType === 'loosen_longer_allowance' || changeType === 'loosen_app_longer_allowance') acceptanceFallback = `Okay, you've made your case. Your new longer allowance for ${displayName} starts now.`;
+      else if (changeType === 'loosen_schedule' || changeType === 'loosen_app_schedule') acceptanceFallback = `Okay, you've made your case. Your new blocking schedule for ${displayName} starts now.`;
       else if (changeType === 'edit_site_purpose' || changeType === 'edit_site_legitimate') acceptanceFallback = `Okay, that's a fair correction. I've saved your new wording for ${displayName}.`;
       // Named rather than left to the generic line below, because "I've made
       // that change" after a conversation about which SECTIONS stay blocked
       // tells the user nothing about what is now open to them.
       else if (changeType === 'narrow_block_scope' || changeType === 'narrow_app_block_scope') acceptanceFallback = `Alright, I've changed which parts of ${displayName} are blocked. The rest is yours.`;
       else if (changeType === 'allow_accounts') acceptanceFallback = `Alright, that account stays open on ${displayName} from now on.`;
+      else if (changeType === 'allow_channel_ids') acceptanceFallback = `Alright, that channel stays open on ${displayName} from now on.`;
+      else if (changeType === 'allow_playlists') acceptanceFallback = `Alright, that verified playlist stays open on ${displayName} from now on.`;
+      else if (changeType === 'loosen_study_profile') acceptanceFallback = `Okay, I've updated your study modules and projects.`;
+      else if (changeType === 'enable_auto_judge_youtube') acceptanceFallback = `Alright, automatic YouTube checking is on.`;
+      else if (changeType === 'enable_study_player') acceptanceFallback = `Alright, Watch with Intention is back on.`;
+      else if (changeType === 'increase_study_pass_cap') acceptanceFallback = `Alright, I've raised the maximum study pass length.`;
       else if (changeType === 'allow_reddit') acceptanceFallback = 'Alright, those Reddit pages stay open from now on.';
+      else if (changeType === 'loosen_hide_ui') acceptanceFallback = `Okay, I've updated which distractions are hidden on ${displayName}.`;
       else if (changeType === 'disable_all') acceptanceFallback = `Understood, I've turned off blocking for now. Be intentional with it.`;
       // Two shapes, because approving a removal with a cool-off set does not
       // remove anything — and a farewell line under a screen that still says
@@ -3865,6 +5666,37 @@ async function applySettingChange({ domain, changeType, newValue }) {
     return { changeType, domain, appLimits: limits, intention: resolveIntention(limits[domain]) };
   }
 
+  if (changeType === 'loosen_longer_allowance' || changeType === 'loosen_app_longer_allowance') {
+    const isApp = changeType === 'loosen_app_longer_allowance';
+    const key = isApp ? 'appLimits' : 'domainLimits';
+    const raw = (newValue && typeof newValue === 'object' && 'longerAllowance' in newValue)
+      ? newValue.longerAllowance : newValue;
+    const clean = sanitizeLongerAllowance(raw);
+    if (!clean) return null;
+    const limits = { ...(isApp ? appLimits : domainLimits) };
+    const entry = { ...(limits[domain] || { ...INTENTION_DEFAULTS }) };
+    entry.longerAllowance = clean;
+    limits[domain] = entry;
+    await setStorage({ [key]: limits });
+    return { changeType, domain, [key]: limits, longerAllowance: clean };
+  }
+
+  if (changeType === 'loosen_schedule' || changeType === 'loosen_app_schedule') {
+    const isApp = changeType === 'loosen_app_schedule';
+    const key = isApp ? 'appLimits' : 'domainLimits';
+    const raw = (newValue && typeof newValue === 'object' && 'schedule' in newValue)
+      ? newValue.schedule : newValue;
+    const clean = sanitizeSchedule(raw);
+    if (!clean) return null;
+    const limits = { ...(isApp ? appLimits : domainLimits) };
+    const entry = { ...(limits[domain] || { ...INTENTION_DEFAULTS }) };
+    entry.schedule = clean;
+    limits[domain] = entry;
+    await setStorage({ [key]: limits });
+    if (!isApp) await syncBlockingRules();
+    return { changeType, domain, [key]: limits, schedule: clean };
+  }
+
   // Rewriting one of the two things the user told the coach this service is
   // for. Keyed per SERVICE, not per target — serviceKeyFor folds the X app and
   // x.com onto one answer, which is what the row's "Shared with …" note is
@@ -3944,6 +5776,82 @@ async function applySettingChange({ domain, changeType, newValue }) {
     // Which hosts carry a redirect depends on whether they have a page rule.
     await syncBlockingRules();
     return { changeType, domain, domainLimits: limits, allowedAccounts: merged };
+  }
+
+  if (changeType === 'allow_channel_ids') {
+    if (!domain || !youtubeChannelsSupportedFor(domain)) return null;
+    const adds = sanitizeAllowedChannelIds(Array.isArray(newValue) ? newValue : [newValue]);
+    if (!adds.length) return null;
+    const limits = { ...domainLimits };
+    const entry = { ...(limits[domain] || { maxGrants: INTENTION_DEFAULTS.maxGrants }) };
+    const merged = sanitizeAllowedChannelIds(sanitizeAllowedChannelIds(entry.allowedChannelIds).concat(adds));
+    entry.allowedChannelIds = merged;
+    limits[domain] = entry;
+    await setStorage({ domainLimits: limits });
+    await syncBlockingRules();
+    return { changeType, domain, domainLimits: limits, allowedChannelIds: merged };
+  }
+
+  if (changeType === 'allow_playlists') {
+    if (!domain || !youtubeChannelsSupportedFor(domain)) return null;
+    const adds = sanitizeAllowedPlaylists(Array.isArray(newValue) ? newValue : [newValue]);
+    if (!adds.length) return null;
+    const limits = { ...domainLimits };
+    const entry = { ...(limits[domain] || { maxGrants: INTENTION_DEFAULTS.maxGrants }) };
+    const existing = sanitizeAllowedPlaylists(entry.allowedPlaylists);
+    const byId = new Map(existing.map(p => [p.id, { ...p, videoIds: [...p.videoIds] }]));
+    for (const p of adds) {
+      const prev = byId.get(p.id);
+      if (prev) {
+        const union = [...new Set([...prev.videoIds, ...p.videoIds])].slice(0, PLAYLIST_VIDEOS_MAX);
+        byId.set(p.id, { ...prev, ...p, videoIds: union });
+      } else {
+        byId.set(p.id, p);
+      }
+    }
+    const merged = sanitizeAllowedPlaylists([...byId.values()]);
+    entry.allowedPlaylists = merged;
+    limits[domain] = entry;
+    await setStorage({ domainLimits: limits });
+    await syncBlockingRules();
+    return { changeType, domain, domainLimits: limits, allowedPlaylists: merged };
+  }
+
+  if (changeType === 'loosen_study_profile') {
+    const clean = sanitizeStudyProfile(newValue);
+    await setStorage({ studyProfile: clean });
+    return { changeType, studyProfile: clean };
+  }
+
+  if (changeType === 'enable_auto_judge_youtube') {
+    await setStorage({ autoJudgeYouTube: true });
+    return { changeType, autoJudgeYouTube: true };
+  }
+
+  if (changeType === 'enable_study_player') {
+    await setStorage({ studyPlayerEnabled: true });
+    return { changeType, studyPlayerEnabled: true };
+  }
+
+  if (changeType === 'increase_study_pass_cap') {
+    const { studyPassCapMinutes } = await getStorage(['studyPassCapMinutes']);
+    const current = normalizeStudyPassCap(studyPassCapMinutes);
+    const next = normalizeStudyPassCap(newValue);
+    if (next <= current) return null;
+    await setStorage({ studyPassCapMinutes: next });
+    return { changeType, studyPassCapMinutes: next, previousStudyPassCapMinutes: current };
+  }
+
+  if (changeType === 'loosen_hide_ui') {
+    if (!domain || !hideUiSupportedFor(domain)) return null;
+    const nextHide = sanitizeHideUi(newValue, domain);
+    const limits = { ...domainLimits };
+    const entry = { ...(limits[domain] || { ...INTENTION_DEFAULTS }) };
+    if (nextHide.length) entry.hideUi = nextHide;
+    else delete entry.hideUi;
+    limits[domain] = entry;
+    await setStorage({ domainLimits: limits });
+    return { changeType, domain, domainLimits: limits, hideUi: nextHide };
   }
 
   if (changeType === 'allow_reddit') {
@@ -4063,10 +5971,13 @@ async function applySettingChange({ domain, changeType, newValue }) {
 // recordGrant still accepts a { quickCheck } option and tracking.js still
 // keeps that tally — see the note there. Nothing passes it any more: every
 // grant is a normal grant now, so every grant counts against the daily cap.
-async function grantSession({ sessionKey, tabId, domain, isApp, minutes, reason, scope, negotiated, source, startedOn, wallExpiresAt, androidForegroundTime }) {
+async function grantSession({ sessionKey, tabId, domain, isApp, minutes, reason, scope, negotiated, category, source, startedOn, wallExpiresAt, androidForegroundTime, studyPlayer = false }) {
+  const cat = normalizeSessionCategory(category);
+  const isWaste = isWasteCategory(cat);
   const grantOptions = {};
   if (scope) grantOptions.scope = 'page';
-  if (negotiated) grantOptions.negotiated = true;
+  if (isWaste && negotiated) grantOptions.negotiated = true;
+  if (!isWaste) grantOptions.category = cat;
   await recordGrant(domain, minutes, reason, Object.keys(grantOptions).length ? grantOptions : undefined);
 
   // Granting replaces whatever session held this key (a check-in extending
@@ -4076,10 +5987,12 @@ async function grantSession({ sessionKey, tabId, domain, isApp, minutes, reason,
   const previous = activeSessions[sessionKey];
   if (previous && !isBanked(previous)) {
     const elapsed = sessionElapsedMs(previous) / 60000;
-    await recordSessionMinutes(previous.domain, Math.min(elapsed, previous.intervalMinutes), 'extended', previous.startTime);
+    await recordSessionMinutes(previous.domain, Math.min(elapsed, previous.intervalMinutes), 'extended', previous.startTime, previous.category);
   }
 
   const session = { domain, reason, intervalMinutes: minutes, startTime: Date.now() };
+  if (!isWaste) session.category = cat;
+  if (studyPlayer) session.surface = 'study_player';
   // What was on screen when the pass began (a video title, a post), so the
   // check-in can tell "finished what they came for" from "drifted to
   // something else". Page- or screen-derived, so clamped like any page field.
@@ -4092,7 +6005,7 @@ async function grantSession({ sessionKey, tabId, domain, isApp, minutes, reason,
   // written before it existed has none, which extensionFor reads as "not
   // something the user's own allowance can top up".
   session.source = source || (negotiated ? 'coach' : 'intention');
-  if (androidForegroundTime && tabId == null) session.pausedAt = session.startTime;
+  if (androidForegroundTime && tabId == null && !studyPlayer) session.pausedAt = session.startTime;
   if (tabId == null && wallExpiresAt) session.wallExpiresAt = wallExpiresAt;
   // Written ONLY when there is one. Absence is the third state and it is the
   // entire migration story: every session already in storage, every site pass
@@ -4121,20 +6034,47 @@ async function grantSession({ sessionKey, tabId, domain, isApp, minutes, reason,
 // it goes through grantSession — so it counts toward the day the same way.
 const intentionGrantLocks = new Map();
 
-async function intentionGrant({ tabId, domain, isApp, reason, minutes, useLongerAllowance, startedOn, androidForegroundTime }) {
+async function intentionGrant({ tabId, domain, isApp, reason, minutes, useLongerAllowance, startedOn, androidForegroundTime, studyPlayer = false, url = '' }) {
   // Serialize grants for a target. Two tabs can ask while both getIntention
   // reads are in flight; only the second may see the first one's reservation.
   const prior = intentionGrantLocks.get(domain) || Promise.resolve();
   const work = prior.catch(() => {}).then(() => intentionGrantUnlocked({ tabId, domain, isApp,
-    reason, minutes, useLongerAllowance, startedOn, androidForegroundTime }));
+    reason, minutes, useLongerAllowance, startedOn, androidForegroundTime, studyPlayer, url }));
   intentionGrantLocks.set(domain, work);
   try { return await work; }
   finally { if (intentionGrantLocks.get(domain) === work) intentionGrantLocks.delete(domain); }
 }
 
-async function intentionGrantUnlocked({ tabId, domain, isApp, reason, minutes, useLongerAllowance, startedOn, androidForegroundTime }) {
-  const sessionKey = sessionKeyFor(tabId, domain);
+async function intentionGrantUnlocked({ tabId, domain, isApp, reason, minutes, useLongerAllowance, startedOn, androidForegroundTime, studyPlayer = false, url = '' }) {
+  const sessionKey = sessionKeyFor(tabId, domain, { studyPlayer });
   if (!sessionKey) return { denied: 'no session target' };
+
+  const { focusSession = null, blockedDomains = [], blockedApps = [] } = await getStorage(['focusSession', 'blockedDomains', 'blockedApps']);
+  const nowFocus = Date.now();
+  const focusLive = getFocusState(focusSession, nowFocus);
+  const blockedByFocus = focusLive && focusLive.phase === 'work' && (
+    studyPlayer && isYouTubeTarget(domain)
+      ? (focusBlocksHost(focusLive, YOUTUBE_DOMAIN, blockedDomains, nowFocus) || focusBlocksApp(focusLive, YOUTUBE_APP_PACKAGE, blockedApps, nowFocus))
+      : (isApp
+        ? focusBlocksApp(focusLive, domain, blockedApps, nowFocus)
+        : focusBlocksHost(focusLive, domain, blockedDomains, nowFocus))
+  );
+  if (blockedByFocus) {
+    return { denied: 'focus_active', focusActive: true, focusSession: focusLive };
+  }
+
+  // Study Player visits are always pinned to the concrete video URL resolved
+  // here (never trusting a caller-crafted scope object).
+  let scope = null;
+  if (studyPlayer && url) {
+    const parsed = canonicalYouTubeWatchUrl(url);
+    if (parsed) {
+      const ctx = typeof extractPageContextFromUrl === 'function'
+        ? extractPageContextFromUrl(parsed.canonicalUrl)
+        : { url: parsed.canonicalUrl, contentType: parsed.isShort ? 'YouTube Short' : 'YouTube Video' };
+      scope = pageScopeFor(parsed.canonicalUrl, ctx);
+    }
+  }
 
   const intention = await getIntention(domain);
   if (useLongerAllowance) {
@@ -4159,7 +6099,7 @@ async function intentionGrantUnlocked({ tabId, domain, isApp, reason, minutes, u
     });
     const grantedSession = await grantSession({
       sessionKey, tabId, domain, isApp, minutes: requested, reason: why,
-      source: 'longer', startedOn, androidForegroundTime
+      scope, source: 'longer', startedOn, androidForegroundTime, studyPlayer
     });
     if (longer.midpointCheckin && requested > 30 && tabId != null) {
       chrome.alarms.create(`midpoint-${sessionKey}`, {
@@ -4187,7 +6127,7 @@ async function intentionGrantUnlocked({ tabId, domain, isApp, reason, minutes, u
     }
     const grantedSession = await grantSession({
       sessionKey, tabId, domain, isApp, minutes: requested, reason: why,
-      wallExpiresAt: nextDayStart(), startedOn, androidForegroundTime
+      scope, wallExpiresAt: nextDayStart(), startedOn, androidForegroundTime, studyPlayer
     });
     return { grantedSession };
   }
@@ -4201,7 +6141,7 @@ async function intentionGrantUnlocked({ tabId, domain, isApp, reason, minutes, u
 
   const grantedSession = await grantSession({
     sessionKey, tabId, domain, isApp, minutes: length, reason: why,
-    startedOn, androidForegroundTime
+    scope, startedOn, androidForegroundTime, studyPlayer
   });
   return { grantedSession };
 }
@@ -4223,8 +6163,20 @@ async function intentionGrantUnlocked({ tabId, domain, isApp, reason, minutes, u
 // the longer allowance either, which is a one-off with its own reflection.
 
 // What can be added to this session now, and if nothing, why not.
-function extensionFor(session, intention, now = Date.now()) {
+function extensionFor(session, intention, now = Date.now(), { videoDurationSeconds = 0, studyPassCapMinutes = DEFAULT_STUDY_PASS_CAP_MINUTES } = {}) {
   if (!session || !activeSession(session)) return { available: false, why: 'no pass' };
+  // A study pass that started with unknown video duration (30-min fallback)
+  // can top up cleanly once the player reports the real video length, capped
+  // at studyPassCapMinutes, without spending waste budget or opens.
+  if (session.source === 'study' || session.category === 'worthwhile') {
+    const cap = normalizeStudyPassCap(studyPassCapMinutes);
+    const durSecs = Number(videoDurationSeconds);
+    if (!Number.isFinite(durSecs) || durSecs <= 0) return { available: false, why: 'not extendable' };
+    const targetMinutes = computeStudyPassMinutes(durSecs, cap);
+    const maxMinutes = Math.max(0, targetMinutes - Math.floor(Number(session.intervalMinutes) || 0));
+    if (maxMinutes < 1) return { available: false, why: 'not extendable' };
+    return { available: true, mode: 'study', maxMinutes, studyTargetMinutes: targetMinutes };
+  }
   if (session.source !== 'intention') {
     return { available: false, why: session.source === 'coach' ? 'coach pass' : 'not extendable' };
   }
@@ -4245,31 +6197,31 @@ function extensionFor(session, intention, now = Date.now()) {
   return { available: true, mode: 'opens', maxMinutes: intention.minutesEach, opensLeft: intention.opensLeft };
 }
 
-async function getExtension({ tabId, domain }) {
-  const sessionKey = sessionKeyFor(tabId, domain);
+async function getExtension({ tabId, domain, videoDurationSeconds, studyPlayer = false }) {
+  const sessionKey = sessionKeyFor(tabId, domain, { studyPlayer });
   if (!sessionKey) return { available: false, why: 'no pass' };
-  const { activeSessions = {} } = await getStorage(['activeSessions']);
+  const { activeSessions = {}, studyPassCapMinutes } = await getStorage(['activeSessions', 'studyPassCapMinutes']);
   const intention = await getIntention(domain);
-  return extensionFor(activeSessions[sessionKey], intention);
+  return extensionFor(activeSessions[sessionKey], intention, Date.now(), { videoDurationSeconds, studyPassCapMinutes });
 }
 
-async function extendSession({ tabId, domain, minutes }) {
+async function extendSession({ tabId, domain, minutes, videoDurationSeconds, studyPlayer = false }) {
   // Shares the grant lock: an extension and a fresh open for the same target
   // read the same remaining allowance, so they must not interleave.
   const prior = intentionGrantLocks.get(domain) || Promise.resolve();
-  const work = prior.catch(() => {}).then(() => extendSessionUnlocked({ tabId, domain, minutes }));
+  const work = prior.catch(() => {}).then(() => extendSessionUnlocked({ tabId, domain, minutes, videoDurationSeconds, studyPlayer }));
   intentionGrantLocks.set(domain, work);
   try { return await work; }
   finally { if (intentionGrantLocks.get(domain) === work) intentionGrantLocks.delete(domain); }
 }
 
-async function extendSessionUnlocked({ tabId, domain, minutes }) {
-  const sessionKey = sessionKeyFor(tabId, domain);
+async function extendSessionUnlocked({ tabId, domain, minutes, videoDurationSeconds, studyPlayer = false }) {
+  const sessionKey = sessionKeyFor(tabId, domain, { studyPlayer });
   if (!sessionKey) return { denied: 'no pass' };
-  const { activeSessions = {} } = await getStorage(['activeSessions']);
+  const { activeSessions = {}, studyPassCapMinutes } = await getStorage(['activeSessions', 'studyPassCapMinutes']);
   const session = activeSessions[sessionKey];
   const intention = await getIntention(domain);
-  const ext = extensionFor(session, intention);
+  const ext = extensionFor(session, intention, Date.now(), { videoDurationSeconds, studyPassCapMinutes });
   if (!ext.available) return { denied: ext.why, extension: ext };
   const requested = Number(minutes);
   if (!Number.isInteger(requested) || requested < 1 || requested > ext.maxMinutes) {
@@ -4286,7 +6238,7 @@ async function extendSessionUnlocked({ tabId, domain, minutes }) {
     extended = { ...current };
   });
   if (!extended) return { denied: 'no pass' };
-  await recordExtension(domain, requested, { spendsOpen: ext.mode === 'opens', startedAt: session.startTime });
+  await recordExtension(domain, requested, { spendsOpen: ext.mode === 'opens', startedAt: session.startTime, category: session.category });
   // Same alarm name, so this replaces the check-in armed at grant time.
   if (Number.isFinite(sessionExpiryTime(extended))) {
     chrome.alarms.create(`checkin-${sessionKey}`, { when: sessionExpiryTime(extended) });
@@ -4317,8 +6269,11 @@ const IMMEDIATE_CHANGE_TYPES = ['edit_site_purpose', 'edit_site_legitimate', 'un
 
 const DEFERRED_CHANGE_TYPES = [
   'remove', 'remove_app', 'increase_limit', 'increase_app_limit',
-  'narrow_block_scope', 'narrow_app_block_scope', 'allow_accounts', 'allow_reddit', 'disable_all', 'decrease_leave_delay',
-  'increase_reason_free_minutes'
+  'loosen_longer_allowance', 'loosen_app_longer_allowance',
+  'loosen_schedule', 'loosen_app_schedule',
+  'narrow_block_scope', 'narrow_app_block_scope', 'allow_accounts', 'allow_channel_ids', 'allow_playlists',
+  'allow_reddit', 'loosen_hide_ui', 'disable_all', 'decrease_leave_delay',
+  'increase_reason_free_minutes', 'loosen_study_profile', 'enable_auto_judge_youtube', 'enable_study_player', 'increase_study_pass_cap'
 ];
 
 async function requestSettingChange({ changeType, domain, newValue }) {
@@ -4394,46 +6349,79 @@ async function applyDuePendingChanges(now = Date.now()) {
 async function dropSupersededRaises(partial) {
   const stored = await getStorage(['domainLimits', 'appLimits', 'pendingChanges']);
   if (!Array.isArray(stored.pendingChanges) || !stored.pendingChanges.length) return;
-  const changed = (key) => {
+  const changedBy = (key, predicate) => {
     const next = partial[key];
     if (!next) return new Set();
     const before = stored[key] || {};
-    return new Set(Object.keys(next).filter(t => {
-      const a = resolveIntention(before[t]);
-      const b = resolveIntention(next[t]);
-      return a.mode !== b.mode || a.dailyMinutes !== b.dailyMinutes ||
-        a.opens !== b.opens || a.minutesEach !== b.minutesEach;
-    }));
+    return new Set(Object.keys(next).filter(t => predicate(before[t], next[t])));
   };
-  const sites = changed('domainLimits');
-  const apps = changed('appLimits');
-  if (!sites.size && !apps.size) return;
+  const baseChanged = (aEntry, bEntry) => {
+    const a = resolveIntention(aEntry);
+    const b = resolveIntention(bEntry);
+    return a.mode !== b.mode || a.dailyMinutes !== b.dailyMinutes ||
+      a.opens !== b.opens || a.minutesEach !== b.minutesEach;
+  };
+  const longerChanged = (aEntry, bEntry) =>
+    JSON.stringify(sanitizeLongerAllowance(aEntry && aEntry.longerAllowance)) !==
+    JSON.stringify(sanitizeLongerAllowance(bEntry && bEntry.longerAllowance));
+  const scheduleChanged = (aEntry, bEntry) =>
+    JSON.stringify(sanitizeSchedule(aEntry && aEntry.schedule)) !==
+    JSON.stringify(sanitizeSchedule(bEntry && bEntry.schedule));
+  const hideUiChanged = (aEntry, bEntry) =>
+    JSON.stringify(sanitizeHideUi(aEntry && aEntry.hideUi)) !==
+    JSON.stringify(sanitizeHideUi(bEntry && bEntry.hideUi));
+
+  const sitesBase = changedBy('domainLimits', baseChanged);
+  const appsBase = changedBy('appLimits', baseChanged);
+  const sitesLonger = changedBy('domainLimits', longerChanged);
+  const appsLonger = changedBy('appLimits', longerChanged);
+  const sitesSchedule = changedBy('domainLimits', scheduleChanged);
+  const appsSchedule = changedBy('appLimits', scheduleChanged);
+  const sitesHideUi = changedBy('domainLimits', hideUiChanged);
+  if (!sitesBase.size && !appsBase.size && !sitesLonger.size && !appsLonger.size && !sitesSchedule.size && !appsSchedule.size && !sitesHideUi.size) return;
   await mutateStorage('pendingChanges', (current) => (Array.isArray(current) ? current : []).filter(p => !(
-    p && ((p.changeType === 'increase_limit' && sites.has(p.domain)) ||
-          (p.changeType === 'increase_app_limit' && apps.has(p.domain)))
+    p && ((p.changeType === 'increase_limit' && sitesBase.has(p.domain)) ||
+          (p.changeType === 'increase_app_limit' && appsBase.has(p.domain)) ||
+          (p.changeType === 'loosen_longer_allowance' && sitesLonger.has(p.domain)) ||
+          (p.changeType === 'loosen_app_longer_allowance' && appsLonger.has(p.domain)) ||
+          (p.changeType === 'loosen_schedule' && sitesSchedule.has(p.domain)) ||
+          (p.changeType === 'loosen_app_schedule' && appsSchedule.has(p.domain)) ||
+          (p.changeType === 'loosen_hide_ui' && sitesHideUi.has(p.domain)))
   )), []);
 }
 
 // A limits entry with a new intention written onto it, keeping everything
-// else the entry carries (its part rule, above all). `value` is an intention
-// object from the settings sheet; anything unreadable leaves that field as it
-// was rather than resetting it to a default.
+// else the entry carries (its part rule, longerAllowance and schedule).
+// `value` is an intention object from the settings sheet; anything unreadable
+// leaves that field as it was rather than resetting it to a default.
 function withIntention(entry, value) {
   const base = entry ? { ...entry } : { ...INTENTION_DEFAULTS };
   const v = (value && typeof value === 'object') ? value : {};
+  const hasBaseFields = v.intentionMode !== undefined || v.dailyTimeMinutes !== undefined ||
+    v.maxGrants !== undefined || v.passMinutes !== undefined;
   if (v.intentionMode === 'dailyTime') {
     const next = resolveIntention({ intentionMode: 'dailyTime', dailyTimeMinutes: v.dailyTimeMinutes });
     base.intentionMode = 'dailyTime';
     base.dailyTimeMinutes = next.dailyMinutes;
-    return base;
+  } else if (hasBaseFields || !entry) {
+    const next = resolveIntention({
+      maxGrants: v.maxGrants !== undefined ? v.maxGrants : base.maxGrants,
+      passMinutes: v.passMinutes !== undefined ? v.passMinutes : base.passMinutes
+    });
+    base.maxGrants = next.opens;
+    base.passMinutes = next.minutesEach;
+    if (base.intentionMode === 'dailyTime' || v.intentionMode === 'opens') base.intentionMode = 'opens';
   }
-  const next = resolveIntention({
-    maxGrants: v.maxGrants !== undefined ? v.maxGrants : base.maxGrants,
-    passMinutes: v.passMinutes !== undefined ? v.passMinutes : base.passMinutes
-  });
-  base.maxGrants = next.opens;
-  base.passMinutes = next.minutesEach;
-  if (base.intentionMode === 'dailyTime' || v.intentionMode === 'opens') base.intentionMode = 'opens';
+  if ('longerAllowance' in v) {
+    const cleanLonger = sanitizeLongerAllowance(v.longerAllowance);
+    if (cleanLonger) base.longerAllowance = cleanLonger;
+    else delete base.longerAllowance;
+  }
+  if ('schedule' in v) {
+    const cleanSchedule = sanitizeSchedule(v.schedule);
+    if (cleanSchedule) base.schedule = cleanSchedule;
+    else delete base.schedule;
+  }
   return base;
 }
 
@@ -4476,7 +6464,7 @@ async function retireSessionKey(sessionKey, outcome) {
       const resolved = outcome === 'ended'
         ? (used < session.intervalMinutes - 0.5 ? 'closed_early' : 'finished')
         : outcome;
-      await recordSessionMinutes(session.domain, used, resolved, session.startTime);
+      await recordSessionMinutes(session.domain, used, resolved, session.startTime, session.category);
     }
     await mutateStorage('activeSessions', (sessions) => { delete sessions[sessionKey]; });
   }
@@ -4506,11 +6494,14 @@ async function settleTabRule(tabId) {
   for (const session of live) await registerSessionRule(tabId, session);
 }
 
-async function endSession({ tabId, domain, reason }) {
+async function endSession({ tabId, domain, reason, studyPlayer = false }) {
   const { activeSessions = {} } = await getStorage(['activeSessions']);
-  const session = readSession(activeSessions, tabId, domain, { live: false });
+  const spKey = studyPlayer && domain ? sessionKeyFor(tabId, domain, { studyPlayer: true }) : null;
+  const session = spKey
+    ? (activeSessions[spKey] || (reason !== 'walked_away' ? readSession(activeSessions, tabId, domain, { live: true }) : null))
+    : readSession(activeSessions, tabId, domain, { live: false });
   const sessionKey = (session && Object.keys(activeSessions).find(key => activeSessions[key] === session)) ||
-    sessionKeyFor(tabId, domain);
+    sessionKeyFor(tabId, domain, { studyPlayer });
   if (!sessionKey) return { ok: true };
 
   if (reason === 'walked_away') {
@@ -4520,8 +6511,10 @@ async function endSession({ tabId, domain, reason }) {
     // and falls through to the normal retire path below. No retire and no tab
     // close here — the client shows its walk-away moment first and owns the
     // close timing, so closing the tab from this side would cut it off.
-    const { activeSessions = {} } = await getStorage(['activeSessions']);
-    if (!readSession(activeSessions, tabId, domain, { live: false })) {
+    const existing = spKey
+      ? activeSessions[spKey]
+      : readSession(activeSessions, tabId, domain, { live: false });
+    if (!existing) {
       await recordWalkAway(domain);
       return { ok: true };
     }

@@ -152,6 +152,15 @@
              credit for it here rather than discovering it on a blocked page.
              Filled by renderAccessStep in options-wizard.js. -->
         <div id="setup-access-offer" class="setup-scroll" hidden><div id="setup-access-paywall"></div></div>
+        <!-- Opt-in, unticked by default. Plain-language disclosure of what is
+             sent and where; also in Settings → Coach → Automatic YouTube check. -->
+        <label class="setup-optin" for="setup-auto-judge-yt">
+          <input type="checkbox" id="setup-auto-judge-yt">
+          <span class="setup-optin-text">
+            <span class="setup-optin-title">Let AI check blocked YouTube videos for study (optional)</span>
+            <span class="setup-optin-sub" id="setup-auto-judge-yt-sub">If ticked, when you open a blocked YouTube video Intention sends its title, channel, length, category and description, plus your modules, projects and “about you” notes, to an AI model through Intention’s server, so study videos get a 1-tap pass. Unticked, nothing is sent. Change it any time in Settings → Coach.</span>
+          </span>
+        </label>
       </section>
 
       <!-- Mac app only. Blocking never depends on the app running — Safari
@@ -260,6 +269,80 @@
               <button id="ios-request-time-btn" class="secondary" style="width: 100%;" hidden>Ask your coach for time on a blocked app</button>
             </section>
 
+            <section class="card focus-card" id="focus-card" data-section="today">
+              <div class="card-head">
+                <h2>Focus mode</h2>
+                <span class="micro-label" id="focus-card-badge">Zero coaching credit</span>
+              </div>
+
+              <div id="focus-idle-view">
+                <p class="subtitle">Lock out distractions for a timed sprint or Pomodoro rounds. Gates stay local and use zero coaching credit.</p>
+                <div class="focus-presets" id="focus-presets" role="group" aria-label="Focus presets"></div>
+                <div class="focus-form">
+                  <div class="focus-kind-row" role="group" aria-label="Focus timer type">
+                    <button type="button" class="chip selected" id="focus-kind-timer" aria-pressed="true">Single timer</button>
+                    <button type="button" class="chip" id="focus-kind-pomodoro" aria-pressed="false">Pomodoro rounds</button>
+                  </div>
+                  <div class="focus-mode-row" role="group" aria-label="Focus blocking mode">
+                    <button type="button" class="chip selected" id="focus-mode-blocklist" aria-pressed="true">Block my list</button>
+                    <button type="button" class="chip" id="focus-mode-allowlist" aria-pressed="false">Allowlist only</button>
+                  </div>
+                  <div class="focus-fields" id="focus-timer-fields">
+                    <label class="focus-field-label">
+                      <span class="micro-label">Minutes</span>
+                      <input type="number" id="focus-duration-input" min="5" max="240" value="45">
+                    </label>
+                  </div>
+                  <div class="focus-fields" id="focus-pomodoro-fields" hidden>
+                    <label class="focus-field-label">
+                      <span class="micro-label">Work (min)</span>
+                      <input type="number" id="focus-work-input" min="5" max="120" value="25">
+                    </label>
+                    <label class="focus-field-label">
+                      <span class="micro-label">Break (min)</span>
+                      <input type="number" id="focus-break-input" min="1" max="30" value="5">
+                    </label>
+                    <label class="focus-field-label">
+                      <span class="micro-label">Rounds</span>
+                      <input type="number" id="focus-rounds-input" min="1" max="12" value="4">
+                    </label>
+                  </div>
+                  <div class="focus-allowlist-wrap" id="focus-allowlist-wrap" hidden>
+                    <label class="focus-field-label" for="focus-allowlist-input">
+                      <span class="micro-label">Allowed websites during focus</span>
+                    </label>
+                    <input type="text" id="focus-allowlist-input" placeholder="docs.python.org, scholar.google.com">
+                    <p class="subtitle focus-allowlist-hint">Everything else is blocked until this focus block finishes. Localhost stays open.</p>
+                  </div>
+                  <div class="focus-start-row">
+                    <input type="text" id="focus-label-input" placeholder="What are you focusing on? (optional)" aria-label="Focus session label">
+                    <button type="button" class="primary" id="focus-start-btn">Start focus</button>
+                  </div>
+                </div>
+              </div>
+
+              <div id="focus-running-view" hidden>
+                <p class="focus-phase-line" id="focus-phase-line"></p>
+                <p class="focus-countdown" id="focus-countdown">00:00</p>
+                <p class="subtitle" id="focus-running-meta"></p>
+                <div class="focus-running-actions">
+                  <button type="button" class="primary" id="focus-skip-break-btn" hidden>Start next round now</button>
+                  <button type="button" class="secondary" id="focus-end-early-toggle">End focus early</button>
+                </div>
+                <div id="focus-early-exit-panel" class="focus-early-exit" hidden>
+                  <p class="subtitle" id="focus-early-exit-note">Pause briefly and note why you are ending early. This session will be logged as incomplete.</p>
+                  <input type="text" id="focus-early-exit-reason" placeholder="Short reason (e.g. urgent call, finished early)" aria-label="Reason for ending focus early">
+                  <button type="button" class="secondary" id="focus-early-exit-confirm" disabled>Wait 10s…</button>
+                </div>
+              </div>
+
+              <div id="focus-stats-wrap" class="focus-stats" hidden>
+                <p class="focus-stats-summary" id="focus-stats-summary"></p>
+                <ul class="focus-history-list" id="focus-history-list"></ul>
+              </div>
+              <div id="focus-status" class="status"></div>
+            </section>
+
             <section class="card today-card" id="today-card" data-section="today">
               <div class="card-head">
                 <h2>Time today</h2>
@@ -328,6 +411,89 @@
               </button>
             </section>
 
+            <section class="card" id="study-profile-card" data-section="coach">
+              <div class="card-head">
+                <h2>Modules &amp; projects</h2>
+                <span class="micro-label">What counts as study</span>
+              </div>
+              <p class="subtitle">List the courses, modules and active projects you are working on. Intention uses this to recognise lectures and tutorials automatically. Removing a topic saves now; once set, adding a new one waits until tomorrow or needs the coach.</p>
+              <div class="study-group">
+                <span class="micro-label">Courses &amp; modules</span>
+                <div id="study-modules-list" class="row-parts-chips study-topics-list"></div>
+                <div class="study-add-row">
+                  <input type="text" id="study-module-input" placeholder="e.g. COMP301 Distributed Systems" maxlength="100" aria-label="Course or module name">
+                  <input type="text" id="study-module-notes-input" placeholder="Optional note (e.g. Raft, consensus)" maxlength="200" aria-label="Module note">
+                  <button type="button" id="add-study-module-btn" class="secondary">Add</button>
+                </div>
+              </div>
+              <div class="study-group">
+                <span class="micro-label">Active projects</span>
+                <div id="study-projects-list" class="row-parts-chips study-topics-list"></div>
+                <div class="study-add-row">
+                  <input type="text" id="study-project-input" placeholder="e.g. Rust CLI tool" maxlength="100" aria-label="Project name">
+                  <input type="text" id="study-project-notes-input" placeholder="Optional note (e.g. async Tokio)" maxlength="200" aria-label="Project note">
+                  <button type="button" id="add-study-project-btn" class="secondary">Add</button>
+                </div>
+              </div>
+              <div class="study-quiet-section">
+                <button type="button" class="setup-switch" id="study-quiet-hours-btn" role="switch" aria-checked="false">
+                  <span class="setup-switch-text">
+                    <span class="setup-switch-title">Ask before auto-granting during quiet hours</span>
+                    <span class="setup-switch-sub">Late at night, even a likely lecture asks one quick question instead of offering a 1-tap study pass.</span>
+                  </span>
+                  <span class="setup-switch-track" aria-hidden="true"><span class="setup-switch-knob"></span></span>
+                </button>
+                <div id="study-quiet-times" class="schedule-time-row study-quiet-times" hidden>
+                  <label class="study-time-label">
+                    <span class="micro-label">From</span>
+                    <input type="time" id="study-quiet-start" class="schedule-time-input" value="23:30">
+                  </label>
+                  <label class="study-time-label">
+                    <span class="micro-label">Until</span>
+                    <input type="time" id="study-quiet-end" class="schedule-time-input" value="07:00">
+                  </label>
+                  <button type="button" id="study-quiet-save-btn" class="secondary">Save hours</button>
+                </div>
+              </div>
+              <div id="study-profile-status" class="status" role="status" aria-live="polite"></div>
+            </section>
+
+            <section class="card" id="auto-judge-card" data-section="coach">
+              <div class="card-head">
+                <h2>Automatic YouTube check</h2>
+                <span class="micro-label">Lectures &amp; study passes</span>
+              </div>
+              <button type="button" class="setup-switch" id="auto-judge-yt-btn" role="switch" aria-checked="false">
+                <span class="setup-switch-text">
+                  <span class="setup-switch-title">Check YouTube videos automatically</span>
+                  <span class="setup-switch-sub">Off unless you turn it on. When it’s on and you open a blocked YouTube video, Intention sends that video’s title, channel, length, category and description, with your modules, projects and “about you” notes, to an AI model: through Intention’s server on coaching credit, or straight to your own AI provider if you use your own key. Lectures then open with a 1-tap study pass that never counts against your distraction limits or streak. Shorts and feeds are never auto-allowed. Turning this off saves now; turning it on waits until tomorrow.</span>
+                </span>
+                <span class="setup-switch-track" aria-hidden="true"><span class="setup-switch-knob"></span></span>
+              </button>
+              <div class="auto-judge-cap-row">
+                <label for="study-pass-cap-select" class="micro-label">Maximum study pass length</label>
+                <div class="auto-judge-cap-control">
+                  <select id="study-pass-cap-select">
+                    <option value="60">60 min</option>
+                    <option value="90">90 min</option>
+                    <option value="120">120 min</option>
+                    <option value="150">150 min (default)</option>
+                    <option value="180">180 min</option>
+                    <option value="240">240 min</option>
+                  </select>
+                  <span class="muted auto-judge-cap-hint">Video length + 10% + 5 min, up to this cap. Lowering saves now; raising waits until tomorrow.</span>
+                </div>
+              </div>
+              <button type="button" class="setup-switch" id="study-player-enabled-btn" role="switch" aria-checked="true" hidden>
+                <span class="setup-switch-text">
+                  <span class="setup-switch-title">Watch with Intention (share player)</span>
+                  <span class="setup-switch-sub">Share any YouTube video link from another app to "Watch with Intention" to play it in a clean in-app player with no recommendations, Shorts, or comments, using the same judging and pass rules. Turning this off saves now; turning it back on waits until tomorrow.</span>
+                </span>
+                <span class="setup-switch-track" aria-hidden="true"><span class="setup-switch-knob"></span></span>
+              </button>
+              <div id="auto-judge-status" class="status" role="status" aria-live="polite"></div>
+            </section>
+
             <section class="card" id="coach-style-card" data-section="coach">
               <h2>Coach style</h2>
               <p class="subtitle">Choose how your coach talks to you at the gate. All styles hold the same line on granting time.</p>
@@ -392,6 +558,48 @@
               <h2>Reasons</h2>
               <p class="subtitle">Short visits open with a tap. Anything longer asks what it is for. Asking sooner saves now; asking later is saved for tomorrow.</p>
               <div id="reason-free-control"></div>
+            </section>
+
+            <section class="card" id="planned-events-card" data-section="intentions">
+              <div class="card-head">
+                <h2>Planned events</h2>
+                <span class="micro-label">3 hours’ notice · up to 3 a week</span>
+              </div>
+              <p class="subtitle">Pre-plan a film night, match or live stream at least 3 hours ahead. It opens automatically during its window, stays out of your distraction limits and streak, and never overrides an active Focus session.</p>
+              <ul id="planned-events-list" class="planned-events-list"></ul>
+              <div class="planned-event-form" id="planned-event-form">
+                <div class="planned-field">
+                  <label for="planned-event-title" class="micro-label">What are you planning?</label>
+                  <input type="text" id="planned-event-title" placeholder="e.g. Friday film night with Jess" maxlength="120">
+                </div>
+                <div class="planned-event-grid">
+                  <div class="planned-field">
+                    <label for="planned-event-date" class="micro-label">Date</label>
+                    <input type="date" id="planned-event-date">
+                  </div>
+                  <div class="planned-field">
+                    <label for="planned-event-start" class="micro-label">Start time</label>
+                    <input type="time" id="planned-event-start">
+                  </div>
+                  <div class="planned-field">
+                    <label for="planned-event-duration" class="micro-label">Duration</label>
+                    <select id="planned-event-duration">
+                      <option value="30">30 min</option>
+                      <option value="60">1 hour</option>
+                      <option value="90">1 hr 30 min</option>
+                      <option value="120" selected>2 hours</option>
+                      <option value="180">3 hours</option>
+                      <option value="240">4 hours</option>
+                    </select>
+                  </div>
+                </div>
+                <div class="planned-field">
+                  <span class="micro-label">Sites or apps for this event</span>
+                  <div id="planned-event-targets" class="planned-event-targets"></div>
+                </div>
+                <button type="button" id="add-planned-event-btn" class="secondary" style="width: 100%;">Schedule planned event</button>
+                <div id="planned-event-status" class="status" role="status" aria-live="polite"></div>
+              </div>
             </section>
 
             <section class="card" id="apps-card" data-section="intentions" hidden>

@@ -278,6 +278,8 @@ const ROW_KINDS = {
     persistKey: 'domainLimits',
     increaseLimit: 'increase_limit',
     narrowScope: 'narrow_block_scope',
+    loosenLongerAllowance: 'loosen_longer_allowance',
+    loosenSchedule: 'loosen_schedule',
     // Both lists offer section rules, and the two of them mean it differently.
     // A site row is answered from the address bar, which every platform has;
     // an app row is answered by reading the app's own screen, which only
@@ -294,6 +296,8 @@ const ROW_KINDS = {
     persistKey: 'appLimits',
     increaseLimit: 'increase_app_limit',
     narrowScope: 'narrow_app_block_scope',
+    loosenLongerAllowance: 'loosen_app_longer_allowance',
+    loosenSchedule: 'loosen_app_schedule',
     hasParts: true,
     isApp: true
   }
@@ -1086,16 +1090,21 @@ function accountsExplainerFor(target) {
 
 function buildRowAccountsField(target, label, limitInfo, rerender) {
   const stored = sanitizeAllowedAccounts(limitInfo && limitInfo.allowedAccounts);
+  const isYouTube = youtubeChannelsSupportedFor(target);
+  const storedChannelIds = isYouTube ? sanitizeAllowedChannelIds(limitInfo && limitInfo.allowedChannelIds) : [];
 
   const field = document.createElement('div');
   field.className = 'row-field row-parts-field row-accounts-field';
-  field.appendChild(microLabel('Always allowed'));
+  field.appendChild(microLabel(isYouTube ? 'Trusted channels' : 'Always allowed'));
 
   const helper = document.createElement('p');
   helper.className = 'row-parts-helper';
-  helper.textContent = stored.length
-    ? `${describeAllowedAccountsForHuman(stored, label)}. ${accountsExplainerFor(target)}`
-    : `No accounts yet. Add one to keep their pages open on ${label}. ${accountsExplainerFor(target)}`;
+  const summaryParts = [];
+  if (stored.length) summaryParts.push(describeAllowedAccountsForHuman(stored, label));
+  if (storedChannelIds.length) summaryParts.push(describeAllowedChannelIdsForHuman(storedChannelIds, label));
+  helper.textContent = summaryParts.length
+    ? `${summaryParts.join('; ')}. ${accountsExplainerFor(target)}`
+    : `No ${isYouTube ? 'trusted channels' : 'accounts'} yet. Add one to keep their pages open on ${label}. ${accountsExplainerFor(target)}`;
 
   const chips = document.createElement('div');
   chips.className = 'row-parts-chips';
@@ -1124,17 +1133,41 @@ function buildRowAccountsField(target, label, limitInfo, rerender) {
     chip.append(text, remove);
     chips.appendChild(chip);
   }
+  for (const channelId of storedChannelIds) {
+    const chip = document.createElement('span');
+    chip.className = 'row-part-chip';
+    const text = document.createElement('span');
+    text.textContent = channelId;
+    const remove = document.createElement('button');
+    remove.type = 'button';
+    remove.className = 'row-part-chip-remove';
+    remove.textContent = '×';
+    remove.setAttribute('aria-label', `Stop always allowing channel ${channelId} on ${label}`);
+    remove.addEventListener('click', async () => {
+      const state = await getConfig();
+      const currentLimits = state.domainLimits || {};
+      const entry = { ...(currentLimits[target] || limitInfo || {}) };
+      const next = sanitizeAllowedChannelIds(entry.allowedChannelIds).filter(id => id !== channelId);
+      if (next.length) entry.allowedChannelIds = next;
+      else delete entry.allowedChannelIds;
+      currentLimits[target] = entry;
+      await sendBg({ action: 'saveSettings', config: { domainLimits: currentLimits } });
+      await rerender();
+    });
+    chip.append(text, remove);
+    chips.appendChild(chip);
+  }
 
   const group = document.createElement('div');
   group.className = 'input-group row-allow-input row-accounts-input';
   const input = document.createElement('input');
   input.type = 'text';
-  input.placeholder = '@username';
+  input.placeholder = isYouTube ? '@channel or youtube.com/channel/UC…' : '@username';
   input.setAttribute('aria-label', `An account to always allow on ${label}`);
   const addBtn = document.createElement('button');
   addBtn.type = 'button';
   addBtn.className = 'secondary row-parts-add';
-  addBtn.textContent = 'Add account';
+  addBtn.textContent = isYouTube ? 'Add channel' : 'Add account';
   group.append(input, addBtn);
 
   const error = document.createElement('p');
@@ -1146,9 +1179,38 @@ function buildRowAccountsField(target, label, limitInfo, rerender) {
   // is replaced rather than stacked — asking for a second account must not
   // quietly cancel the first.
   const submit = async () => {
+    const channelId = isYouTube ? normalizeChannelIdInput(input.value, target) : null;
+    if (channelId) {
+      error.hidden = true;
+      if (storedChannelIds.includes(channelId)) {
+        input.value = '';
+        return;
+      }
+      const state = await getConfig();
+      const waiting = ((state && state.pendingChanges) || [])
+        .filter(p => p && p.changeType === 'allow_channel_ids' && p.domain === target)
+        .flatMap(p => sanitizeAllowedChannelIds(p.newValue));
+      const adds = sanitizeAllowedChannelIds(waiting.concat([channelId]));
+      input.value = '';
+      requestLoosening({
+        isApp: false,
+        changeType: 'allow_channel_ids',
+        domain: target,
+        currentValue: storedChannelIds,
+        newValue: adds,
+        title: `Always allow ${channelId}?`,
+        subtitle: `Right now ${describeAllowedChannelIdsForHuman(storedChannelIds, label)}. ` +
+          `This keeps videos from channel ${channelId} open on ${label} without an intention.`,
+        onApproved: rerender
+      });
+      return;
+    }
+
     const handle = normalizeAccountInput(input.value, target);
     if (!handle) {
-      error.textContent = `That doesn't look like an account on ${label}. Type the username, or paste a link to their profile.`;
+      error.textContent = isYouTube
+        ? `That doesn't look like a YouTube channel. Type @handle, paste a channel link, or paste a UC… channel ID.`
+        : `That doesn't look like an account on ${label}. Type the username, or paste a link to their profile.`;
       error.hidden = false;
       return;
     }
@@ -1172,6 +1234,112 @@ function buildRowAccountsField(target, label, limitInfo, rerender) {
       title: `Always allow @${handle}?`,
       subtitle: `Right now ${describeAllowedAccountsForHuman(stored, label)}. ` +
         `This keeps @${handle}'s pages on ${label} open to you without an intention in front of them.`,
+      onApproved: rerender
+    });
+  };
+  addBtn.addEventListener('click', submit);
+  input.addEventListener('keydown', (e) => { if (e.key === 'Enter') submit(); });
+
+  field.append(helper, chips, group, error);
+  return field;
+}
+
+function buildRowPlaylistsField(target, label, limitInfo, rerender) {
+  const stored = sanitizeAllowedPlaylists(limitInfo && limitInfo.allowedPlaylists);
+
+  const field = document.createElement('div');
+  field.className = 'row-field row-parts-field row-playlists-field';
+  field.appendChild(microLabel('Trusted playlists'));
+
+  const helper = document.createElement('p');
+  helper.className = 'row-parts-helper';
+  helper.textContent = stored.length
+    ? `${describeAllowedPlaylistsForHuman(stored, label)}. Only videos verified in the playlist open without an intention; additions wait until tomorrow or coach approval.`
+    : 'No trusted playlists yet. Paste a public YouTube playlist link (such as a lecture series) — Intention verifies its video IDs so other videos cannot spoof the link.';
+
+  const chips = document.createElement('div');
+  chips.className = 'row-parts-chips';
+  for (const playlist of stored) {
+    const chip = document.createElement('span');
+    chip.className = 'row-part-chip';
+    const text = document.createElement('span');
+    text.textContent = `${playlist.title} (${playlist.videoIds.length})`;
+    const remove = document.createElement('button');
+    remove.type = 'button';
+    remove.className = 'row-part-chip-remove';
+    remove.textContent = '×';
+    remove.setAttribute('aria-label', `Stop always allowing playlist ${playlist.title} on ${label}`);
+    remove.addEventListener('click', async () => {
+      const state = await getConfig();
+      const currentLimits = state.domainLimits || {};
+      const entry = { ...(currentLimits[target] || limitInfo || {}) };
+      const next = sanitizeAllowedPlaylists(entry.allowedPlaylists).filter(p => p.id !== playlist.id);
+      if (next.length) entry.allowedPlaylists = next;
+      else delete entry.allowedPlaylists;
+      currentLimits[target] = entry;
+      await sendBg({ action: 'saveSettings', config: { domainLimits: currentLimits } });
+      await rerender();
+    });
+    chip.append(text, remove);
+    chips.appendChild(chip);
+  }
+
+  const group = document.createElement('div');
+  group.className = 'input-group row-allow-input row-playlists-input';
+  const input = document.createElement('input');
+  input.type = 'text';
+  input.placeholder = 'youtube.com/playlist?list=PL…';
+  input.setAttribute('aria-label', `A verified YouTube playlist to always allow on ${label}`);
+  const addBtn = document.createElement('button');
+  addBtn.type = 'button';
+  addBtn.className = 'secondary row-parts-add';
+  addBtn.textContent = 'Verify & add';
+  group.append(input, addBtn);
+
+  const error = document.createElement('p');
+  error.className = 'int-pw-error';
+  error.hidden = true;
+
+  const submit = async () => {
+    const playlistId = normalizePlaylistIdInput(input.value);
+    if (!playlistId) {
+      error.textContent = 'Paste a YouTube playlist URL or playlist ID starting with PL.';
+      error.hidden = false;
+      return;
+    }
+    error.hidden = true;
+    addBtn.disabled = true;
+    const prevLabel = addBtn.textContent;
+    addBtn.textContent = 'Verifying…';
+    let res = null;
+    try {
+      res = await sendBg({ action: 'fetchYouTubePlaylist', playlist: playlistId });
+    } catch (e) {
+      res = { error: 'Could not verify that playlist right now.' };
+    } finally {
+      addBtn.disabled = false;
+      addBtn.textContent = prevLabel;
+    }
+    if (!res || res.error || !res.playlist) {
+      error.textContent = (res && res.error) || 'Could not verify that playlist.';
+      error.hidden = false;
+      return;
+    }
+    const state = await getConfig();
+    const waiting = ((state && state.pendingChanges) || [])
+      .filter(p => p && p.changeType === 'allow_playlists' && p.domain === target)
+      .flatMap(p => sanitizeAllowedPlaylists(p.newValue));
+    const adds = sanitizeAllowedPlaylists(waiting.filter(p => p.id !== res.playlist.id).concat([res.playlist]));
+    input.value = '';
+    requestLoosening({
+      isApp: false,
+      changeType: 'allow_playlists',
+      domain: target,
+      currentValue: stored,
+      newValue: adds,
+      title: `Always allow "${res.playlist.title}"?`,
+      subtitle: `Verified ${res.playlist.videoIds.length} ${res.playlist.videoIds.length === 1 ? 'video' : 'videos'} in this playlist. ` +
+        `Adding a trusted playlist waits until tomorrow or coach approval.`,
       onApproved: rerender
     });
   };
@@ -1349,10 +1517,10 @@ function buildRowLongerAllowanceField(target, label, limitInfo, kind, rerender) 
     requestLoosening({
       isApp: kind.isApp,
       appLabel: kind.isApp ? label : undefined,
-      changeType: kind.increaseLimit,
+      changeType: kind.loosenLongerAllowance,
       domain: target,
-      currentValue: before,
-      newValue: nextEntry,
+      currentValue: sanitizeLongerAllowance(before.longerAllowance),
+      newValue: cleanNext,
       title: `Longer allowance on ${label}?`,
       subtitle: `From ${describeLongerAllowance(before.longerAllowance)} to ${describeLongerAllowance(cleanNext)}.`,
       onApproved: rerender
@@ -1493,12 +1661,12 @@ function buildRowLongerAllowanceField(target, label, limitInfo, kind, rerender) 
 
 function buildRowScheduleField(target, label, limitInfo, kind, rerender) {
   const saved = sanitizeSchedule(limitInfo && limitInfo.schedule);
-  let draft = saved ? { ...saved, days: [...saved.days] } : {
-    days: [1, 2, 3, 4, 5],
-    startMinutes: 9 * 60,
-    endMinutes: 17 * 60
-  };
+  let draftWindows = saved
+    ? scheduleWindowsOf(saved).map(w => ({ days: [...w.days], startMinutes: w.startMinutes, endMinutes: w.endMinutes }))
+    : [{ days: [1, 2, 3, 4, 5], startMinutes: 9 * 60, endMinutes: 17 * 60 }];
   let enabled = !!saved;
+
+  const draftPayload = () => (draftWindows.length === 1 ? draftWindows[0] : { windows: draftWindows });
 
   const wrap = document.createElement('div');
   wrap.className = 'row-schedule';
@@ -1521,10 +1689,10 @@ function buildRowScheduleField(target, label, limitInfo, kind, rerender) {
     requestLoosening({
       isApp: kind.isApp,
       appLabel: kind.isApp ? label : undefined,
-      changeType: kind.increaseLimit,
+      changeType: kind.loosenSchedule,
       domain: target,
-      currentValue: before,
-      newValue: nextEntry,
+      currentValue: sanitizeSchedule(before.schedule),
+      newValue: cleanNext,
       title: `Limit blocking hours on ${label}?`,
       subtitle: `From ${describeSchedule(before.schedule)} to ${describeSchedule(cleanNext)}.`,
       onApproved: rerender
@@ -1541,30 +1709,6 @@ function buildRowScheduleField(target, label, limitInfo, kind, rerender) {
   body.className = 'row-schedule-body';
   body.hidden = !enabled;
 
-  const dayChips = document.createElement('div');
-  dayChips.className = 'day-chips';
-  const dayBtns = DAY_SHORT_NAMES.map((dayName, idx) => {
-    const b = document.createElement('button');
-    b.type = 'button';
-    b.className = 'chip day-chip' + (draft.days.includes(idx) ? ' selected' : '');
-    b.textContent = dayName;
-    b.setAttribute('aria-pressed', String(draft.days.includes(idx)));
-    b.addEventListener('click', () => {
-      const set = new Set(draft.days);
-      if (set.has(idx)) {
-        if (set.size > 1) set.delete(idx);
-      } else {
-        set.add(idx);
-      }
-      draft.days = [...set].sort((a, b2) => a - b2);
-      b.classList.toggle('selected', set.has(idx));
-      b.setAttribute('aria-pressed', String(set.has(idx)));
-      paintSummary();
-    });
-    dayChips.appendChild(b);
-    return b;
-  });
-
   const parseTime = (val, fallback) => {
     const m = /^(\d{1,2}):(\d{2})$/.exec(String(val || '').trim());
     if (!m) return fallback;
@@ -1573,43 +1717,114 @@ function buildRowScheduleField(target, label, limitInfo, kind, rerender) {
     return h * 60 + min;
   };
 
-  const timeRow = document.createElement('div');
-  timeRow.className = 'schedule-time-row';
-  const startInput = document.createElement('input');
-  startInput.type = 'time';
-  startInput.className = 'schedule-time-input';
-  startInput.value = formatClockMinutes(draft.startMinutes);
-  startInput.setAttribute('aria-label', `Start time for ${label}`);
-  startInput.addEventListener('change', () => {
-    draft.startMinutes = parseTime(startInput.value, draft.startMinutes);
-    paintSummary();
-  });
-
-  const endInput = document.createElement('input');
-  endInput.type = 'time';
-  endInput.className = 'schedule-time-input';
-  endInput.value = formatClockMinutes(draft.endMinutes === 1440 ? 0 : draft.endMinutes);
-  endInput.setAttribute('aria-label', `End time for ${label}`);
-  endInput.addEventListener('change', () => {
-    const parsed = parseTime(endInput.value, draft.endMinutes);
-    draft.endMinutes = parsed === 0 && draft.startMinutes > 0 ? 1440 : parsed;
-    paintSummary();
-  });
-
-  const dash = document.createElement('span');
-  dash.textContent = 'to';
-  dash.className = 'micro-label';
-  timeRow.append(startInput, dash, endInput);
+  const windowsContainer = document.createElement('div');
+  windowsContainer.className = 'schedule-windows-list';
 
   const summary = document.createElement('p');
   summary.className = 'intention-summary';
   const paintSummary = () => {
-    const desc = describeSchedule(draft);
+    const desc = describeSchedule(draftPayload());
     summary.textContent = desc === 'Always on'
       ? 'Blocks at all hours.'
       : `Blocks during ${desc}. Open outside these hours.`;
   };
-  paintSummary();
+
+  const addWindowBtn = document.createElement('button');
+  addWindowBtn.type = 'button';
+  addWindowBtn.className = 'secondary schedule-add-window';
+  addWindowBtn.textContent = '+ Add time window';
+
+  const renderWindows = () => {
+    while (windowsContainer.children.length) windowsContainer.children[0].remove();
+    draftWindows.forEach((win, winIdx) => {
+      const card = document.createElement('div');
+      card.className = 'schedule-window-item';
+
+      const dayChips = document.createElement('div');
+      dayChips.className = 'day-chips';
+      DAY_SHORT_NAMES.forEach((dayName, idx) => {
+        const b = document.createElement('button');
+        b.type = 'button';
+        b.className = 'chip day-chip' + (win.days.includes(idx) ? ' selected' : '');
+        b.textContent = dayName;
+        b.setAttribute('aria-pressed', String(win.days.includes(idx)));
+        b.addEventListener('click', () => {
+          const set = new Set(win.days);
+          if (set.has(idx)) {
+            if (set.size > 1) set.delete(idx);
+          } else {
+            set.add(idx);
+          }
+          win.days = [...set].sort((a, b2) => a - b2);
+          b.classList.toggle('selected', set.has(idx));
+          b.setAttribute('aria-pressed', String(set.has(idx)));
+          paintSummary();
+        });
+        dayChips.appendChild(b);
+      });
+
+      const timeRow = document.createElement('div');
+      timeRow.className = 'schedule-time-row';
+      const startInput = document.createElement('input');
+      startInput.type = 'time';
+      startInput.className = 'schedule-time-input';
+      startInput.value = formatClockMinutes(win.startMinutes);
+      startInput.setAttribute('aria-label', `Start time for window ${winIdx + 1} on ${label}`);
+      startInput.addEventListener('change', () => {
+        win.startMinutes = parseTime(startInput.value, win.startMinutes);
+        paintSummary();
+      });
+
+      const endInput = document.createElement('input');
+      endInput.type = 'time';
+      endInput.className = 'schedule-time-input';
+      endInput.value = formatClockMinutes(win.endMinutes === 1440 ? 0 : win.endMinutes);
+      endInput.setAttribute('aria-label', `End time for window ${winIdx + 1} on ${label}`);
+      endInput.addEventListener('change', () => {
+        const parsed = parseTime(endInput.value, win.endMinutes);
+        win.endMinutes = parsed === 0 && win.startMinutes > 0 ? 1440 : parsed;
+        paintSummary();
+      });
+
+      const dash = document.createElement('span');
+      dash.textContent = 'to';
+      dash.className = 'micro-label';
+      timeRow.append(startInput, dash, endInput);
+
+      if (draftWindows.length > 1) {
+        const removeBtn = document.createElement('button');
+        removeBtn.type = 'button';
+        removeBtn.className = 'secondary schedule-window-remove';
+        removeBtn.textContent = 'Remove';
+        removeBtn.setAttribute('aria-label', `Remove time window ${winIdx + 1} on ${label}`);
+        removeBtn.addEventListener('click', () => {
+          draftWindows.splice(winIdx, 1);
+          renderWindows();
+        });
+        timeRow.appendChild(removeBtn);
+      }
+
+      card.append(
+        buildRowField(microLabel(draftWindows.length > 1 ? `Window ${winIdx + 1} days` : 'Active days'), dayChips),
+        buildRowField(microLabel('Active hours'), timeRow)
+      );
+      windowsContainer.appendChild(card);
+    });
+    addWindowBtn.hidden = draftWindows.length >= MAX_SCHEDULE_WINDOWS;
+    paintSummary();
+  };
+
+  addWindowBtn.addEventListener('click', () => {
+    if (draftWindows.length >= MAX_SCHEDULE_WINDOWS) return;
+    const usedDays = new Set(draftWindows.flatMap(w => w.days));
+    const missingWeekend = !usedDays.has(0) && !usedDays.has(6);
+    draftWindows.push(missingWeekend
+      ? { days: [0, 6], startMinutes: 10 * 60, endMinutes: 14 * 60 }
+      : { days: [1, 2, 3, 4, 5], startMinutes: 14 * 60, endMinutes: 18 * 60 });
+    renderWindows();
+  });
+
+  renderWindows();
 
   const actions = document.createElement('div');
   actions.className = 'schedule-actions';
@@ -1617,7 +1832,7 @@ function buildRowScheduleField(target, label, limitInfo, kind, rerender) {
   saveBtn.type = 'button';
   saveBtn.className = 'secondary';
   saveBtn.textContent = 'Save schedule';
-  saveBtn.addEventListener('click', () => commit(draft));
+  saveBtn.addEventListener('click', () => commit(draftPayload()));
 
   const clearBtn = document.createElement('button');
   clearBtn.type = 'button';
@@ -1625,7 +1840,7 @@ function buildRowScheduleField(target, label, limitInfo, kind, rerender) {
   clearBtn.textContent = 'Always on';
   clearBtn.hidden = !saved;
   clearBtn.addEventListener('click', () => commit(null));
-  actions.append(saveBtn, clearBtn);
+  actions.append(addWindowBtn, saveBtn, clearBtn);
 
   toggle.addEventListener('click', () => {
     enabled = !enabled;
@@ -1634,15 +1849,78 @@ function buildRowScheduleField(target, label, limitInfo, kind, rerender) {
     body.hidden = !enabled;
   });
 
-  void dayBtns;
-  body.append(
-    buildRowField(microLabel('Active days'), dayChips),
-    buildRowField(microLabel('Active hours'), timeRow),
-    summary,
-    actions
-  );
+  body.append(windowsContainer, summary, actions);
   wrap.append(buildRowField(microLabel('Schedule'), toggle), body);
   return wrap;
+}
+
+function buildRowHideUiField(target, label, limitInfo, rerender) {
+  const options = hideUiOptionsFor(target);
+  const stored = hideUiOf(limitInfo, target);
+  const field = document.createElement('div');
+  field.className = 'row-field row-parts-field row-hide-ui-field';
+  field.appendChild(microLabel('Hide distractions'));
+
+  const helper = document.createElement('p');
+  helper.className = 'row-parts-helper';
+  helper.textContent = stored.length
+    ? `${describeHideUiForHuman(stored, label, target)}. Stays active during passes and trusted visits; turning one off waits until tomorrow or coach approval.`
+    : `Hide feeds, recommendations, and autoplay on ${label} — even while a pass is open. Turning one on applies right away.`;
+
+  const chips = document.createElement('div');
+  chips.className = 'day-chips row-hide-ui-chips';
+
+  const commit = async (nextList) => {
+    const state = await getConfig();
+    const currentLimits = state.domainLimits || {};
+    const before = currentLimits[target] || limitInfo || {};
+    const beforeHide = hideUiOf(before, target);
+    const cleanNext = sanitizeHideUi(nextList, target);
+    if (!hideUiEditIsLoosening(beforeHide, cleanNext, target)) {
+      const nextEntry = { ...before };
+      if (cleanNext.length) nextEntry.hideUi = cleanNext;
+      else delete nextEntry.hideUi;
+      currentLimits[target] = nextEntry;
+      await sendBg({ action: 'saveSettings', config: { domainLimits: currentLimits } });
+      await rerender();
+      return;
+    }
+    requestLoosening({
+      isApp: false,
+      changeType: 'loosen_hide_ui',
+      domain: target,
+      currentValue: beforeHide,
+      newValue: cleanNext,
+      title: `Show distractions on ${label}?`,
+      subtitle: `From ${describeHideUiForHuman(beforeHide, label, target)} to ${describeHideUiForHuman(cleanNext, label, target)}.`,
+      onApproved: rerender
+    });
+  };
+
+  for (const opt of options) {
+    const on = stored.includes(opt.id);
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'chip row-hide-ui-chip' + (on ? ' selected' : '');
+    btn.textContent = opt.label;
+    btn.setAttribute('data-hide-id', opt.id);
+    btn.setAttribute('aria-pressed', String(on));
+    btn.addEventListener('click', () => commit(on ? stored.filter(id => id !== opt.id) : stored.concat([opt.id])));
+    chips.appendChild(btn);
+  }
+
+  field.append(helper, chips);
+
+  if (stored.length < options.length) {
+    const allBtn = document.createElement('button');
+    allBtn.type = 'button';
+    allBtn.className = 'secondary row-hide-ui-all';
+    allBtn.textContent = 'Hide all';
+    allBtn.addEventListener('click', () => commit(options.map(o => o.id)));
+    field.appendChild(allBtn);
+  }
+
+  return field;
 }
 
 function buildRowBody({ li, fields, target, label, limitInfo, kind, serviceReasons, rerender }) {
@@ -1662,12 +1940,18 @@ function buildRowBody({ li, fields, target, label, limitInfo, kind, serviceReaso
   if (kind.hasParts) {
     more.appendChild(buildRowPartsField(target, label, limitInfo, kind, rerender));
   }
+  if (!kind.isApp && hideUiSupportedFor(target)) {
+    more.appendChild(buildRowHideUiField(target, label, limitInfo, rerender));
+  }
   more.appendChild(buildRowLongerAllowanceField(target, label, limitInfo, kind, rerender));
   more.appendChild(buildRowScheduleField(target, label, limitInfo, kind, rerender));
   // Which accounts on it are never blocked — the same kind of decision, so it
   // sits directly under the parts.
   if (hasAccounts) {
     more.appendChild(buildRowAccountsField(target, label, limitInfo, rerender));
+  }
+  if (!kind.isApp && youtubeChannelsSupportedFor(target)) {
+    more.appendChild(buildRowPlaylistsField(target, label, limitInfo, rerender));
   }
   if (hasReddit) {
     more.appendChild(buildRowRedditAllowField(target, label, limitInfo, rerender));

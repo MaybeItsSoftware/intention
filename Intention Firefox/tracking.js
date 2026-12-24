@@ -98,7 +98,17 @@ const CONFIG_KEYS = [
   'leaveDelayMinutes',
   // When the gate starts asking for a reason. Same argument: set in the app,
   // enforced by Safari's gate too.
-  'reasonFreeMinutes'
+  'reasonFreeMinutes',
+  // Smart coaching & classification settings (Stage 2).
+  'studyProfile',
+  'plannedEvents',
+  'autoJudgeYouTube',
+  'studyPassCapMinutes',
+  'studyPlayerEnabled',
+  'fastModel',
+  // Focus mode & Pomodoro (Stage 3).
+  'focusSession',
+  'focusPresets'
 ];
 const NATIVE_APP_ID = 'com.intention.app'; // ignored by Safari (single native host per app)
 const NATIVE_PULL_THROTTLE_MS = 30000;
@@ -169,7 +179,13 @@ async function syncConfigFromNative() {
 // much and how often, not what the user told the coach.
 const ACTIVITY_PUSH_THROTTLE_MS = 60000;
 const ACTIVITY_PUSH_DAYS = 35;
-const ACTIVITY_NUMERIC_FIELDS = ['minutes', 'grants', 'negotiated', 'walkedAway', 'quickChecks'];
+const ACTIVITY_NUMERIC_FIELDS = ['minutes', 'grants', 'negotiated', 'walkedAway', 'quickChecks', 'worthwhileMinutes', 'leisureMinutes'];
+
+function normalizeTrackingCategory(value) {
+  const key = typeof value === 'string' ? value.trim().toLowerCase() : '';
+  if (key === 'worthwhile' || key === 'leisure') return key;
+  return 'waste';
+}
 
 let lastActivityPushAt = 0;
 let activityPushTimer = null;
@@ -384,14 +400,23 @@ async function recordGrant(domain, minutes, reason, options) {
   // opens left from grants minus these, and the streak reads a day with any
   // of them as a miss.
   const negotiated = !!(options && options.negotiated);
+  // Three-bucket classification: 'waste' (default), 'worthwhile', or 'leisure'.
+  // Only 'waste' counts against daily intentions (grants / minutes) and streaks
+  // (negotiated). Non-waste passes are recorded on their own lane so study and
+  // planned leisure never look like slips.
+  const category = normalizeTrackingCategory(options && options.category);
+  const isWaste = category === 'waste';
   await withDailyStats((stats, today) => {
     if (!stats[today][domain]) stats[today][domain] = { minutes: 0, grants: 0, sessions: [] };
-    if (quickCheck) stats[today][domain].quickChecks = (stats[today][domain].quickChecks || 0) + 1;
-    else stats[today][domain].grants += 1;
+    if (isWaste) {
+      if (quickCheck) stats[today][domain].quickChecks = (stats[today][domain].quickChecks || 0) + 1;
+      else stats[today][domain].grants += 1;
+    }
     const session = { grantedMinutes: minutes, reason, grantedAt: Date.now() };
-    if (quickCheck) session.quickCheck = true;
+    if (!isWaste) session.category = category;
+    if (isWaste && quickCheck) session.quickCheck = true;
     if (scoped) session.scope = 'page';
-    if (negotiated) {
+    if (isWaste && negotiated) {
       session.negotiated = true;
       stats[today][domain].negotiated = (stats[today][domain].negotiated || 0) + 1;
     }
@@ -405,17 +430,38 @@ async function recordGrant(domain, minutes, reason, options) {
 // much time the next grant deserves. Stamped on the most recent grant for this
 // domain that doesn't have an outcome yet; a pass opened before midnight has
 // no entry in today's list, so this is best-effort by design.
-function stampSessionOutcome(daySites, domain, outcome, usedMinutes) {
+function stampSessionOutcome(daySites, domain, outcome, usedMinutes, category) {
   const sessions = daySites?.[domain]?.sessions;
-  if (!outcome || !Array.isArray(sessions)) return;
+  if (!Array.isArray(sessions)) return normalizeTrackingCategory(category);
+  // A pass with no category is an ordinary (waste) pass: grantSession writes
+  // `category` only for worthwhile/leisure passes. So a missing category must
+  // look for a waste grant, never take whichever grant is newest, or a study
+  // pass opened later on the same site would swallow distraction minutes and
+  // they would escape the daily limit and the all-time stats.
+  const wantedCat = normalizeTrackingCategory(category);
+  let idx = -1;
   for (let i = sessions.length - 1; i >= 0; i--) {
-    if (sessions[i] && !sessions[i].outcome) {
-      sessions[i].outcome = outcome;
-      sessions[i].usedMinutes = Math.round(usedMinutes * 10) / 10;
-      sessions[i].endedAt = Date.now();
-      return;
+    if (sessions[i] && !sessions[i].outcome && normalizeTrackingCategory(sessions[i].category) === wantedCat) {
+      idx = i;
+      break;
     }
   }
+  if (idx === -1) {
+    for (let i = sessions.length - 1; i >= 0; i--) {
+      if (sessions[i] && !sessions[i].outcome) {
+        idx = i;
+        break;
+      }
+    }
+  }
+  const found = idx >= 0 ? sessions[idx] : null;
+  const resolvedCategory = wantedCat;
+  if (outcome && found) {
+    found.outcome = outcome;
+    found.usedMinutes = Math.round(usedMinutes * 10) / 10;
+    found.endedAt = Date.now();
+  }
+  return resolvedCategory;
 }
 
 // A running pass topped up from the user's own allowance (extendSession in
@@ -425,43 +471,53 @@ function stampSessionOutcome(daySites, domain, outcome, usedMinutes) {
 // original open forever. `spendsOpen` is the opens intention's case — the
 // extra time is one more of the day's opens, so it counts as a grant the same
 // way the gate's own opens do (getIntention reads grants minus negotiated).
-async function recordExtension(domain, minutes, { spendsOpen = false, startedAt } = {}) {
+async function recordExtension(domain, minutes, { spendsOpen = false, startedAt, category } = {}) {
   if (!domain || !(minutes > 0)) return;
+  const cat = normalizeTrackingCategory(category);
+  const isWaste = cat === 'waste';
   await withDailyStats((stats, today) => {
     const day = startedAt ? dateKey(new Date(startedAt)) : today;
     if (!stats[day]) stats[day] = {};
     if (!stats[day][domain]) stats[day][domain] = { minutes: 0, grants: 0, sessions: [] };
     const site = stats[day][domain];
-    if (spendsOpen) site.grants += 1;
+    if (isWaste && spendsOpen) site.grants += 1;
     const sessions = Array.isArray(site.sessions) ? site.sessions : [];
     for (let i = sessions.length - 1; i >= 0; i--) {
       const s = sessions[i];
-      if (s && !s.outcome && !s.negotiated) {
-        s.grantedMinutes = (Number(s.grantedMinutes) || 0) + minutes;
-        s.extendedMinutes = (Number(s.extendedMinutes) || 0) + minutes;
-        return;
-      }
+      if (!s || s.outcome) continue;
+      if (isWaste && s.negotiated) continue;
+      if (normalizeTrackingCategory(s.category) !== cat) continue;
+      s.grantedMinutes = (Number(s.grantedMinutes) || 0) + minutes;
+      s.extendedMinutes = (Number(s.extendedMinutes) || 0) + minutes;
+      return;
     }
   });
 }
 
-async function recordSessionMinutes(domain, elapsedMinutes, outcome, startedAt) {
+async function recordSessionMinutes(domain, elapsedMinutes, outcome, startedAt, category) {
   // Closing the tab the instant the pass opens banks no minutes, but it is the
   // single strongest thing the coach can know about someone — so an outcome is
   // still worth writing down when there is no time to record.
   const minutes = elapsedMinutes > 0 ? elapsedMinutes : 0;
   if (!domain || (!minutes && !outcome)) return;
+  let effectiveCategory = normalizeTrackingCategory(category);
   await withDailyStats((stats, today) => {
     // A paused visit can finish after midnight. Its grant and spent time
     // belong to the day it began, even when an inexact alarm banks it late.
     const day = startedAt ? dateKey(new Date(startedAt)) : today;
     if (!stats[day]) stats[day] = {};
     if (!stats[day][domain]) stats[day][domain] = { minutes: 0, grants: 0, sessions: [] };
-    stats[day][domain].minutes += minutes;
-    stampSessionOutcome(stats[day], domain, outcome, minutes);
+    effectiveCategory = stampSessionOutcome(stats[day], domain, outcome, minutes, category);
+    if (effectiveCategory === 'worthwhile') {
+      stats[day][domain].worthwhileMinutes = (stats[day][domain].worthwhileMinutes || 0) + minutes;
+    } else if (effectiveCategory === 'leisure') {
+      stats[day][domain].leisureMinutes = (stats[day][domain].leisureMinutes || 0) + minutes;
+    } else {
+      stats[day][domain].minutes += minutes;
+    }
   });
 
-  if (!minutes) return;
+  if (!minutes || effectiveCategory !== 'waste') return;
 
   await mutateStorage('allTimeStats', async (allTimeStats) => {
     if (allTimeStats[domain] === undefined) {
@@ -540,6 +596,8 @@ async function getStatsForDomain(domain) {
   const olderDays = new Set();
 
   let minutesToday = 0, grantsToday = 0, negotiatedToday = 0, quickChecksToday = 0, minutesWeek = 0, minutesMonth = 0, minutesYear = 0;
+  let worthwhileMinutesToday = 0, worthwhileMinutesWeek = 0;
+  let leisureMinutesToday = 0, leisureMinutesWeek = 0;
   let minutesTodayAll = 0, minutesWeekAll = 0;
   let walkedAwayToday = 0, walkedAwayWeek = 0;
   let reasonsToday = [];
@@ -553,43 +611,54 @@ async function getStatsForDomain(domain) {
       if (d === domain) {
         if (k === todayKey) {
           minutesToday = site.minutes || 0;
+          worthwhileMinutesToday = site.worthwhileMinutes || 0;
+          leisureMinutesToday = site.leisureMinutes || 0;
           grantsToday = site.grants || 0;
           negotiatedToday = site.negotiated || 0;
           quickChecksToday = site.quickChecks || 0;
           walkedAwayToday = site.walkedAway || 0;
           reasonsToday = (site.sessions || [])
-            .map(s => (s && s.reason ? String(s.reason).trim() : ''))
+            .filter(s => s && normalizeTrackingCategory(s.category) === 'waste')
+            .map(s => (s.reason ? String(s.reason).trim() : ''))
             .filter(Boolean);
           sessionsToday = (site.sessions || [])
             .filter(Boolean)
-            .map(s => ({
-              reason: s.reason ? String(s.reason).trim() : '',
-              grantedMinutes: s.grantedMinutes || 0,
-              grantedAt: s.grantedAt || null,
-              usedMinutes: typeof s.usedMinutes === 'number' ? s.usedMinutes : null,
-              outcome: s.outcome || null,
-              quickCheck: !!s.quickCheck,
-              // null rather than undefined for a session banked before scoped
-              // passes existed, so renderSessionsToday reads one shape.
-              scope: s.scope || null,
-              // Without this the "back Nm later" annotation in prompts.js had
-              // nothing to compute a gap from — stampSessionOutcome writes
-              // endedAt, but the mapping here silently dropped it.
-              endedAt: s.endedAt || null
-            }));
+            .map(s => {
+              const out = {
+                reason: s.reason ? String(s.reason).trim() : '',
+                grantedMinutes: s.grantedMinutes || 0,
+                grantedAt: s.grantedAt || null,
+                usedMinutes: typeof s.usedMinutes === 'number' ? s.usedMinutes : null,
+                outcome: s.outcome || null,
+                quickCheck: !!s.quickCheck,
+                // null rather than undefined for a session banked before scoped
+                // passes existed, so renderSessionsToday reads one shape.
+                scope: s.scope || null,
+                // Without this the "back Nm later" annotation in prompts.js had
+                // nothing to compute a gap from — stampSessionOutcome writes
+                // endedAt, but the mapping here silently dropped it.
+                endedAt: s.endedAt || null
+              };
+              const cat = normalizeTrackingCategory(s.category);
+              if (cat !== 'waste') out.category = cat;
+              return out;
+            });
         } else if (weekKeys.includes(k)) {
           recentDays.push({
             date: k,
             minutes: Math.round(site.minutes || 0),
             grants: site.grants || 0,
             reasons: (site.sessions || [])
-              .map(s => (s && s.reason ? String(s.reason).trim() : ''))
+              .filter(s => s && normalizeTrackingCategory(s.category) === 'waste')
+              .map(s => (s.reason ? String(s.reason).trim() : ''))
               .filter(Boolean),
-            // How each day's passes actually ended, as a tally — "ran the
+            // How each day's waste passes actually ended, as a tally — "ran the
             // clock out twice yesterday" is a pattern minutes alone can't
             // show, and the trust computation reads it directly.
             outcomes: (site.sessions || []).reduce((tally, s) => {
-              if (s && s.outcome) tally[s.outcome] = (tally[s.outcome] || 0) + 1;
+              if (s && s.outcome && normalizeTrackingCategory(s.category) === 'waste') {
+                tally[s.outcome] = (tally[s.outcome] || 0) + 1;
+              }
               return tally;
             }, {}),
             walkedAway: site.walkedAway || 0,
@@ -598,13 +667,18 @@ async function getStatsForDomain(domain) {
         }
         if (logKeys.has(k) && !weekKeySet.has(k)) {
           for (const s of site.sessions || []) {
-            const reason = s && s.reason ? String(s.reason).trim() : '';
+            if (!s || normalizeTrackingCategory(s.category) !== 'waste') continue;
+            const reason = s.reason ? String(s.reason).trim() : '';
             if (!reason) continue;
             olderReasons.push({ date: k, reason, outcome: s.outcome || null });
             olderDays.add(k);
           }
         }
-        if (weekKeys.includes(k)) minutesWeek += site.minutes || 0;
+        if (weekKeys.includes(k)) {
+          minutesWeek += site.minutes || 0;
+          worthwhileMinutesWeek += site.worthwhileMinutes || 0;
+          leisureMinutesWeek += site.leisureMinutes || 0;
+        }
         // Includes today deliberately: "3 walk-aways this week" should count
         // the one from an hour ago, or the streak the coach names is stale.
         if (weekKeys.includes(k)) walkedAwayWeek += site.walkedAway || 0;
@@ -645,6 +719,10 @@ async function getStatsForDomain(domain) {
     minutesMonth: Math.round(minutesMonth),
     minutesYear: Math.round(minutesYear),
     minutesAllTime: Math.round(minutesAllTime),
+    worthwhileMinutesToday: Math.round(worthwhileMinutesToday),
+    worthwhileMinutesWeek: Math.round(worthwhileMinutesWeek),
+    leisureMinutesToday: Math.round(leisureMinutesToday),
+    leisureMinutesWeek: Math.round(leisureMinutesWeek),
     grantsToday,
     negotiatedToday,
     quickChecksToday,
@@ -689,6 +767,8 @@ async function getStatsSummary() {
   const weekKeys = daysAgoKeys(7);
 
   let minutesToday = 0, minutesWeek = 0;
+  let worthwhileMinutesToday = 0, worthwhileMinutesWeek = 0;
+  let leisureMinutesToday = 0, leisureMinutesWeek = 0;
   const perSiteToday = {};
   // The Today tab measures each target against its own intention, which needs
   // opens as well as minutes. `grants` counts every pass and `negotiated` the
@@ -700,14 +780,25 @@ async function getStatsSummary() {
     for (const [domain, site] of Object.entries(entries)) {
       if (k === todayKey) {
         minutesToday += site.minutes || 0;
+        worthwhileMinutesToday += site.worthwhileMinutes || 0;
+        leisureMinutesToday += site.leisureMinutes || 0;
         perSiteToday[domain] = (perSiteToday[domain] || 0) + (site.minutes || 0);
-        perTargetToday[domain] = {
+        const targetEntry = {
           minutes: Math.round(site.minutes || 0),
           grants: Number(site.grants) || 0,
           negotiated: Number(site.negotiated) || 0
         };
+        const wm = Math.round(site.worthwhileMinutes || 0);
+        const lm = Math.round(site.leisureMinutes || 0);
+        if (wm > 0) targetEntry.worthwhileMinutes = wm;
+        if (lm > 0) targetEntry.leisureMinutes = lm;
+        perTargetToday[domain] = targetEntry;
       }
-      if (weekKeys.includes(k)) minutesWeek += site.minutes || 0;
+      if (weekKeys.includes(k)) {
+        minutesWeek += site.minutes || 0;
+        worthwhileMinutesWeek += site.worthwhileMinutes || 0;
+        leisureMinutesWeek += site.leisureMinutes || 0;
+      }
     }
   }
 
@@ -731,14 +822,25 @@ async function getStatsSummary() {
   }
   const week = weekKeys.slice().reverse().map(date => {
     const entries = dailyStats[date] || {};
-    let minutes = 0;
-    for (const site of Object.values(entries)) minutes += (site && site.minutes) || 0;
-    return { date, minutes: Math.round(minutes), kept: dayKept(entries), counted: date >= startKey };
+    let minutes = 0, wm = 0, lm = 0;
+    for (const site of Object.values(entries)) {
+      minutes += (site && site.minutes) || 0;
+      wm += (site && site.worthwhileMinutes) || 0;
+      lm += (site && site.leisureMinutes) || 0;
+    }
+    const dayObj = { date, minutes: Math.round(minutes), kept: dayKept(entries), counted: date >= startKey };
+    if (Math.round(wm) > 0) dayObj.worthwhileMinutes = Math.round(wm);
+    if (Math.round(lm) > 0) dayObj.leisureMinutes = Math.round(lm);
+    return dayObj;
   });
 
   return {
     minutesToday: Math.round(minutesToday),
     minutesWeek: Math.round(minutesWeek),
+    worthwhileMinutesToday: Math.round(worthwhileMinutesToday),
+    worthwhileMinutesWeek: Math.round(worthwhileMinutesWeek),
+    leisureMinutesToday: Math.round(leisureMinutesToday),
+    leisureMinutesWeek: Math.round(leisureMinutesWeek),
     perSiteToday,
     perTargetToday,
     perTargetWeekMinutes,
