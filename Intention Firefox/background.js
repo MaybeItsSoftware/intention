@@ -2129,6 +2129,7 @@ async function checkPageMatch(host, tabId, pageContext, url) {
       partId: null,
       partRule: null,
       hideUi: [],
+      grayscale: isGrayscaleOn(partEntry, now),
       setupComplete: !!setupComplete,
       accessRoute: null,
       session: null,
@@ -2145,6 +2146,7 @@ async function checkPageMatch(host, tabId, pageContext, url) {
       partId: null,
       partRule: null,
       hideUi: hideUiOf(partEntry, matchedDomain),
+      grayscale: isGrayscaleOn(partEntry, now),
       setupComplete: !!setupComplete,
       accessRoute: null,
       session: null,
@@ -2206,6 +2208,7 @@ async function checkPageMatch(host, tabId, pageContext, url) {
     partRule,
     trustedAllowed,
     hideUi,
+    grayscale: isGrayscaleOn(partEntry, now),
     setupComplete: !!setupComplete,
     accessRoute: access.route,
     autoJudgeYouTube: stored.autoJudgeYouTube === true,
@@ -2630,10 +2633,10 @@ function sanitizeLimitsPartRules(limits) {
   const out = {};
   for (const [target, entry] of Object.entries(limits)) {
     if (!entry || typeof entry !== 'object') { out[target] = entry; continue; }
-    const withAccounts = sanitizeLimitsHideUi(
+    const withAccounts = sanitizeLimitsGrayscale(sanitizeLimitsHideUi(
       sanitizeLimitsSchedule(sanitizeLimitsLongerAllowance(sanitizeLimitsRedditAllow(sanitizeLimitsAllowedAccounts(entry)))),
       target
-    );
+    ));
     if (!('scope' in withAccounts) && !('parts' in withAccounts)) { out[target] = withAccounts; continue; }
     const clean = sanitizePartRule(withAccounts);
     const next = { ...withAccounts };
@@ -2719,6 +2722,13 @@ function sanitizeLimitsHideUi(entry, target) {
   return next;
 }
 
+function sanitizeLimitsGrayscale(entry) {
+  if (!('grayscale' in entry) || grayscaleOf(entry)) return entry;
+  const next = { ...entry };
+  delete next.grayscale;
+  return next;
+}
+
 // The DIRECTION half of the same choke point.
 //
 // A part rule is the one field on a row whose direction is not implied by the
@@ -2786,8 +2796,21 @@ async function limitsForWrite(key, limits) {
   const storedAll = await getStorage([key, listKey]);
   const stored = storedAll[key];
   const existingTargets = new Set(Array.isArray(storedAll[listKey]) ? storedAll[listKey] : []);
-  return holdHideUiDirection(holdRedditAllowDirection(holdAllowedAccountsDirection(
-    holdIntentionDirection(holdPartRuleDirection(cleaned, stored), stored, existingTargets), stored), stored), stored);
+  return holdGrayscaleDirection(holdHideUiDirection(holdRedditAllowDirection(holdAllowedAccountsDirection(
+    holdIntentionDirection(holdPartRuleDirection(cleaned, stored), stored, existingTargets), stored), stored), stored), stored);
+}
+
+// Bringing the colour back waits like any other loosening ('loosen_grayscale').
+function holdGrayscaleDirection(next, stored) {
+  if (!next || typeof next !== 'object') return next;
+  const before = stored && typeof stored === 'object' ? stored : {};
+  const out = {};
+  for (const [target, entry] of Object.entries(next)) {
+    const was = grayscaleOf(before[target]);
+    out[target] = entry && typeof entry === 'object' && isGrayscaleLoosening(was, grayscaleOf(entry))
+      ? { ...entry, grayscale: was } : entry;
+  }
+  return out;
 }
 
 // Turning on an in-page distraction hider is a tightening and saves at once;
@@ -3770,6 +3793,8 @@ function sanitizeImportedLimitsEntry(raw, isApp, target) {
     if (posts.length) entry.allowedRedditPosts = posts;
     const hideUi = sanitizeHideUi(raw.hideUi, target);
     if (hideUi.length) entry.hideUi = hideUi;
+    const grayscale = grayscaleOf(raw);
+    if (grayscale) entry.grayscale = grayscale;
   }
   return entry;
 }
@@ -3959,6 +3984,9 @@ async function importBlocklist(config) {
         if (hideUiEditIsLoosening(wasHide, wantHide, target)) {
           deferred.push({ changeType: 'loosen_hide_ui', domain: target, newValue: wantHide });
         }
+      }
+      if (!isApp && isGrayscaleLoosening(grayscaleOf(prior), grayscaleOf(candidate))) {
+        deferred.push({ changeType: 'loosen_grayscale', domain: target, newValue: grayscaleOf(candidate) });
       }
     }
     return nextMap;
@@ -5128,6 +5156,7 @@ async function handleChat({ tabId, mode, domain, isApp, appLabel, userMessage, c
     const isStudyProfileChange = changeType === 'loosen_study_profile';
     const isRedditChange = changeType === 'allow_reddit';
     const isHideUiChange = changeType === 'loosen_hide_ui';
+    const isGrayscaleChange = changeType === 'loosen_grayscale';
     // The leaving conversation is about the install, not about a target, so it
     // is the one settings gate that needs the aggregate picture: how long they
     // have been at this and how much is on their list. Read only for the two
@@ -5168,7 +5197,8 @@ async function handleChat({ tabId, mode, domain, isApp, appLabel, userMessage, c
                   : isPlaylistChange ? describeAllowedPlaylistsForHuman(currentValue, displayName)
                     : isStudyProfileChange ? describeStudyProfileForHuman(currentValue)
                       : isRedditChange ? describeRedditAllowForHuman(currentValue)
-                        : isHideUiChange ? describeHideUiForHuman(currentValue, displayName, domain) : currentValue,
+                        : isHideUiChange ? describeHideUiForHuman(currentValue, displayName, domain)
+                          : isGrayscaleChange ? describeGrayscale(currentValue) : currentValue,
       newValue: isScopeChange ? describeScopeForHuman(newValue, displayName)
         : isIntentionChange ? describeIntentionForHuman(newValue)
           : isLongerAllowanceChange ? describeLongerAllowance(unwrapLonger(newValue))
@@ -5186,7 +5216,8 @@ async function handleChat({ tabId, mode, domain, isApp, appLabel, userMessage, c
                         posts: sanitizeAllowedRedditPosts((currentValue && currentValue.posts) || [])
                           .concat(sanitizeAllowedRedditPosts(newValue && newValue.posts))
                       })
-                        : isHideUiChange ? describeHideUiForHuman(newValue, displayName, domain) : newValue,
+                        : isHideUiChange ? describeHideUiForHuman(newValue, displayName, domain)
+                          : isGrayscaleChange ? describeGrayscale(newValue) : newValue,
       userContext,
       contextProjects,
       contextReasons,
@@ -5470,6 +5501,7 @@ async function handleChat({ tabId, mode, domain, isApp, appLabel, userMessage, c
       else if (changeType === 'enable_study_player') acceptanceFallback = `Alright, Watch with Intention is back on.`;
       else if (changeType === 'increase_study_pass_cap') acceptanceFallback = `Alright, I've raised the maximum study pass length.`;
       else if (changeType === 'allow_reddit') acceptanceFallback = 'Alright, those Reddit pages stay open from now on.';
+      else if (changeType === 'loosen_grayscale') acceptanceFallback = `Okay, ${displayName} is ${describeGrayscale(newValue)} from now on.`;
       else if (changeType === 'loosen_hide_ui') acceptanceFallback = `Okay, I've updated which distractions are hidden on ${displayName}.`;
       else if (changeType === 'disable_all') acceptanceFallback = `Understood, I've turned off blocking for now. Be intentional with it.`;
       // Two shapes, because approving a removal with a cool-off set does not
@@ -5911,6 +5943,18 @@ async function applySettingChange({ domain, changeType, newValue }) {
     return { changeType, domain, domainLimits: limits, hideUi: nextHide };
   }
 
+  if (changeType === 'loosen_grayscale') {
+    const current = domainLimits[domain];
+    const next = grayscaleOf({ grayscale: newValue });
+    if (!current || !isGrayscaleLoosening(grayscaleOf(current), next)) return null;
+    const entry = { ...current };
+    if (next) entry.grayscale = next;
+    else delete entry.grayscale;
+    const limits = { ...domainLimits, [domain]: entry };
+    await setStorage({ domainLimits: limits });
+    return { changeType, domain, domainLimits: limits, grayscale: next };
+  }
+
   if (changeType === 'allow_reddit') {
     if (!domain || !redditSupportedFor(domain)) return null;
     const addsSubs = sanitizeAllowedSubreddits(newValue && newValue.subreddits);
@@ -6329,7 +6373,7 @@ const DEFERRED_CHANGE_TYPES = [
   'loosen_longer_allowance', 'loosen_app_longer_allowance',
   'loosen_schedule', 'loosen_app_schedule',
   'narrow_block_scope', 'narrow_app_block_scope', 'allow_accounts', 'allow_channel_ids', 'allow_playlists',
-  'allow_reddit', 'loosen_hide_ui', 'disable_all', 'decrease_leave_delay',
+  'allow_reddit', 'loosen_hide_ui', 'loosen_grayscale', 'disable_all', 'decrease_leave_delay',
   'increase_reason_free_minutes', 'loosen_study_profile', 'enable_auto_judge_youtube', 'enable_study_player', 'increase_study_pass_cap'
 ];
 
@@ -6435,7 +6479,8 @@ async function dropSupersededRaises(partial) {
   const sitesSchedule = changedBy('domainLimits', scheduleChanged);
   const appsSchedule = changedBy('appLimits', scheduleChanged);
   const sitesHideUi = changedBy('domainLimits', hideUiChanged);
-  if (!sitesBase.size && !appsBase.size && !sitesLonger.size && !appsLonger.size && !sitesSchedule.size && !appsSchedule.size && !sitesHideUi.size) return;
+  const sitesGrayscale = changedBy('domainLimits', (a, b) => grayscaleOf(a) !== grayscaleOf(b));
+  if (!sitesBase.size && !appsBase.size && !sitesLonger.size && !appsLonger.size && !sitesSchedule.size && !appsSchedule.size && !sitesHideUi.size && !sitesGrayscale.size) return;
   await mutateStorage('pendingChanges', (current) => (Array.isArray(current) ? current : []).filter(p => !(
     p && ((p.changeType === 'increase_limit' && sitesBase.has(p.domain)) ||
           (p.changeType === 'increase_app_limit' && appsBase.has(p.domain)) ||
@@ -6443,7 +6488,8 @@ async function dropSupersededRaises(partial) {
           (p.changeType === 'loosen_app_longer_allowance' && appsLonger.has(p.domain)) ||
           (p.changeType === 'loosen_schedule' && sitesSchedule.has(p.domain)) ||
           (p.changeType === 'loosen_app_schedule' && appsSchedule.has(p.domain)) ||
-          (p.changeType === 'loosen_hide_ui' && sitesHideUi.has(p.domain)))
+          (p.changeType === 'loosen_hide_ui' && sitesHideUi.has(p.domain)) ||
+          (p.changeType === 'loosen_grayscale' && sitesGrayscale.has(p.domain)))
   )), []);
 }
 

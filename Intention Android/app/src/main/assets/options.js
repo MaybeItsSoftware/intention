@@ -1577,6 +1577,7 @@ function describePendingChange(p, labels) {
       const value = p.newValue || {};
       return `Reddit: ${describeRedditAllowForHuman(value)}`;
     }
+    case 'loosen_grayscale': return `${name}: ${describeGrayscale(p.newValue)}`;
     case 'loosen_hide_ui': return `${name}: ${describeHideUiForHuman(p.newValue, name, p.domain)}`;
     case 'disable_all': return 'Clear all blocking rules';
     case 'decrease_leave_delay': return `Cool-off: ${formatLeaveDelay(p.newValue) || 'none'}`;

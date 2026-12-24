@@ -744,6 +744,38 @@ function describeSchedule(raw) {
 
 
 // ===========================================================================
+// GRAYSCALE — a site drawn without its colour
+// ===========================================================================
+//
+// For the page itself, whenever it is open: during a pass, on a part or account
+// that is never blocked, and (in 'always') outside the hours the site is
+// blocked at all, where nothing else of Intention's would touch it. The two
+// modes only differ on a site with a schedule. Absent means off.
+
+const GRAYSCALE_MODES = ['hours', 'always'];
+
+function grayscaleOf(entry) {
+  const mode = entry && entry.grayscale;
+  return GRAYSCALE_MODES.includes(mode) ? mode : null;
+}
+
+// indexOf puts "off" at -1, below both modes.
+function isGrayscaleLoosening(current, next) {
+  return GRAYSCALE_MODES.indexOf(next) < GRAYSCALE_MODES.indexOf(current);
+}
+
+function isGrayscaleOn(entry, now = Date.now()) {
+  const mode = grayscaleOf(entry);
+  return mode === 'always' || (mode === 'hours' && isScheduleActive(entry, now));
+}
+
+function describeGrayscale(mode) {
+  return mode === 'always' ? 'black and white all the time'
+    : mode === 'hours' ? 'black and white during blocking hours' : 'in colour';
+}
+
+
+// ===========================================================================
 // THREE CATEGORIES — worthwhile, planned leisure, and waste (P1.1)
 // ===========================================================================
 //

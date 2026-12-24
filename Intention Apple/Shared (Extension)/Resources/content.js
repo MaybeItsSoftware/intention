@@ -1020,6 +1020,8 @@ let matchedPartId = null;
 // cannot ask the part half without the rule.
 let matchedPartRule = null;
 let matchedTrustedAllowed = false;
+// Nothing is over this page because it is outside the site's blocking hours.
+let openBySchedule = false;
 let focusTeardown = null;
 let handled = false;
 // The best look at this page we have managed to get. It has to be captured
@@ -1165,6 +1167,7 @@ function askBackground(message, timeoutMs) {
 
 async function runCheck() {
   if (handled) return;
+  openBySchedule = false;
   if (checking) {
     recheckQueued = true;
     return;
@@ -1444,6 +1447,30 @@ function stopXForYouHiding() {
   }
 }
 
+// Black and white. On the root element, because a filter anywhere below it
+// would become the containing block for the page's fixed headers and players
+// and move them; the root is the one place the CSS spec exempts. A video sent
+// full screen leaves the root's box, so it is named separately.
+let grayscaleStyle = null;
+
+function applyGrayscale(on) {
+  try {
+    if (!on) {
+      if (grayscaleStyle) grayscaleStyle.remove();
+      grayscaleStyle = null;
+      return;
+    }
+    if (grayscaleStyle) return;
+    const style = document.createElement("style");
+    style.id = "intention-grayscale";
+    style.textContent = "html, :fullscreen { filter: grayscale(1) !important; }";
+    document.documentElement.appendChild(style);
+    grayscaleStyle = style;
+  } catch {
+    // Non-fatal: the page is simply in colour.
+  }
+}
+
 function applyPageEnvironment({ rule = null, hideUi = null, host = "", session = null, trustedAllowed = false } = {}) {
   const effective = Array.isArray(hideUi)
     ? (typeof sanitizeHideUi === "function" ? sanitizeHideUi(hideUi, host) : hideUi)
@@ -1480,6 +1507,16 @@ function applyCheckResult(response) {
         handled = false;
         runCheck();
       }, waitMs);
+    }
+    if (response.setupComplete && response.matchedDomain) {
+      applyGrayscale(response.grayscale);
+      if (response.scheduleInactive) {
+        // Open for now. Remembered so a change to this site's rules in another
+        // tab reaches this one (see subscribePartRuleChanges).
+        openBySchedule = true;
+        matchedDomain = response.matchedDomain;
+        subscribePartRuleChanges();
+      }
     }
     // ...but the host may still be ON the blocklist, with a part rule, trusted
     // channel/playlist, or UI-hiding rule that leaves this particular address
@@ -1546,6 +1583,7 @@ function applyCheckResult(response) {
     if (handled) return;
     markHandled();
     currentSession = response.session;
+    applyGrayscale(response.grayscale);
     // Distraction hiding + autoplay killer stay active DURING passes too (P2.1).
     applyPageEnvironment({
       rule: matchedPartRule,
@@ -1676,6 +1714,8 @@ async function checkFromStorage(host) {
   // Same resolution the background worker would have run, from rules.js — the
   // point of this whole path is reaching that verdict with the worker dead.
   const partEntry = limitEntryFor(matched, stored);
+  // Taken off again by ensureBodyAndHush if this page turns out to be gated.
+  if (!setupIncomplete) applyGrayscale(isGrayscaleOn(partEntry));
   if (!isScheduleActive(partEntry, Date.now())) {
     const nextAt = typeof nextScheduleActivationAt === "function" ? nextScheduleActivationAt(partEntry, Date.now()) : null;
     if (nextAt && nextAt > Date.now()) {
@@ -2087,6 +2127,11 @@ function subscribePartRuleChanges() {
     chrome.storage.onChanged.addListener((changes, area) => {
       if (area !== "local" || !changes || !changes.domainLimits || !matchedDomain) return;
       const entry = limitEntryFor(matchedDomain, { domainLimits: changes.domainLimits.newValue || {} });
+      if ((currentSession || !handled) && !document.getElementById("intention-root")) applyGrayscale(isGrayscaleOn(entry));
+      if (openBySchedule) {
+        if (isScheduleActive(entry)) runCheck();
+        return;
+      }
       // Always re-apply UI hiding & autoplay settings live (including during active passes).
       if (currentSession || !handled) {
         applyPageEnvironment({
@@ -2244,6 +2289,7 @@ function ensureBodyAndHush() {
   // usually mid-video.
   stopAutoplayKiller();
   stopXForYouHiding();
+  applyGrayscale(false);
   hushPage();
   document.documentElement.style.overflow = "hidden";
   if (!document.body) {

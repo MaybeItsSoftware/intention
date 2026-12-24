@@ -1405,3 +1405,34 @@ describe('Stage 2 options UI: YouTube UC... channel IDs, verified playlists, exp
     });
   });
 });
+
+describe('the black and white control', () => {
+  const build = (entry) => {
+    config.blockedDomains = ['x.com'];
+    config.domainLimits = { 'x.com': entry };
+    return find(ctx.buildRowGrayscaleField('x.com', 'x.com', entry, async () => {}), 'row-grayscale-select');
+  };
+  const HOURS = { days: [1], startMinutes: 540, endMinutes: 1020 };
+
+  it('is on or off without a schedule, and offers the hours with one', () => {
+    expect(build({ maxGrants: 2 }).children.map(o => o.textContent)).toEqual(['Off', 'On']);
+    expect(build({ maxGrants: 2, schedule: HOURS }).children.map(o => o.value)).toEqual(['', 'hours', 'always']);
+    // Set for the hours, then the hours were taken away: it is simply on.
+    expect(build({ maxGrants: 2, grayscale: 'hours' }).value).toBe('always');
+  });
+
+  it('turns on at once and asks before turning off', async () => {
+    const off = build({ maxGrants: 2 });
+    off.value = 'always';
+    await fire(off, 'change');
+    expect(saved[0].domainLimits['x.com']).toEqual({ maxGrants: 2, grayscale: 'always' });
+    expect(gates).toEqual([]);
+
+    const on = build({ maxGrants: 2, grayscale: 'always' });
+    on.value = '';
+    await fire(on, 'change');
+    expect(saved).toHaveLength(1);
+    expect(gates[0]).toMatchObject({ changeType: 'loosen_grayscale', domain: 'x.com', currentValue: 'always', newValue: null });
+    expect(on.value).toBe('always');
+  });
+});

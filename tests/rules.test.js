@@ -943,3 +943,30 @@ describe('Stage 3 P1.7: multi-window and per-weekday schedules', () => {
     expect(clean[0].earlyExitReason.length).toBe(200);
   });
 });
+
+describe('grayscale', () => {
+  const now = new Date(2026, 5, 10, 12, 0).getTime(); // a Wednesday
+  const weekendOnly = { days: [0, 6], startMinutes: 540, endMinutes: 1020 };
+
+  it('reads anything it does not know as off', () => {
+    for (const v of [undefined, null, true, 1, 'on', {}]) expect(R.grayscaleOf({ grayscale: v })).toBeNull();
+    expect(R.grayscaleOf(null)).toBeNull();
+    expect(R.grayscaleOf({ grayscale: 'hours' })).toBe('hours');
+  });
+
+  it('only counts losing some of it as a loosening', () => {
+    expect(R.isGrayscaleLoosening('always', 'hours')).toBe(true);
+    expect(R.isGrayscaleLoosening('hours', null)).toBe(true);
+    expect(R.isGrayscaleLoosening(null, 'hours')).toBe(false);
+    expect(R.isGrayscaleLoosening('hours', 'always')).toBe(false);
+    expect(R.isGrayscaleLoosening('always', 'always')).toBe(false);
+    expect(R.isGrayscaleLoosening(null, null)).toBe(false);
+  });
+
+  it('keeps to the blocking hours unless it is for all the time', () => {
+    expect(R.isGrayscaleOn({ grayscale: 'hours', schedule: weekendOnly }, now)).toBe(false);
+    expect(R.isGrayscaleOn({ grayscale: 'always', schedule: weekendOnly }, now)).toBe(true);
+    expect(R.isGrayscaleOn({ grayscale: 'hours' }, now)).toBe(true);
+    expect(R.isGrayscaleOn({}, now)).toBe(false);
+  });
+});

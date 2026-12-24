@@ -7452,3 +7452,55 @@ describe('Automatic YouTube check is opt-in (off unless explicitly chosen)', () 
     expect(chrome.storage._store.autoJudgeYouTube).toBe(false);
   });
 });
+
+describe('grayscale', () => {
+  const entry = (extra) => ({ maxGrants: 2, passMinutes: 5, ...extra });
+  const seed = (extra) => ({ ...CONFIGURED, setupComplete: true, blockedDomains: ['x.com'], domainLimits: { 'x.com': entry(extra) } });
+  const stored = (chrome) => chrome.storage._store.domainLimits['x.com'].grayscale;
+  const save = (ctx, extra) => ctx.saveSettings({ domainLimits: { 'x.com': entry(extra) } });
+
+  it('goes on at once, and holds against a write that takes it off', async () => {
+    const { ctx, chrome } = loadBackground({ seed: seed() });
+    await save(ctx, { grayscale: 'always' });
+    expect(stored(chrome)).toBe('always');
+    await save(ctx, {});
+    expect(stored(chrome)).toBe('always');
+    await save(ctx, { grayscale: 'hours' });
+    expect(stored(chrome)).toBe('always');
+  });
+
+  it('drops a value it does not know rather than storing it', async () => {
+    const { ctx, chrome } = loadBackground({ seed: seed() });
+    await save(ctx, { grayscale: 'purple' });
+    expect('grayscale' in chrome.storage._store.domainLimits['x.com']).toBe(false);
+  });
+
+  it('comes off tomorrow when asked for, unless a later tightening takes that back', async () => {
+    const { ctx, chrome } = loadBackground({ seed: seed({ grayscale: 'hours' }) });
+    await ctx.requestSettingChange({ changeType: 'loosen_grayscale', domain: 'x.com', newValue: null });
+    expect(stored(chrome)).toBe('hours');
+    await ctx.applyDuePendingChanges(Date.now() + 2 * 86400000);
+    expect(stored(chrome)).toBeUndefined();
+
+    const again = loadBackground({ seed: seed({ grayscale: 'hours' }) });
+    await again.ctx.requestSettingChange({ changeType: 'loosen_grayscale', domain: 'x.com', newValue: null });
+    await save(again.ctx, { grayscale: 'always' });
+    expect(again.chrome.storage._store.pendingChanges).toEqual([]);
+  });
+
+  it('waits until tomorrow when a restored backup has less of it', async () => {
+    const { ctx, chrome } = loadBackground({ seed: seed({ grayscale: 'always' }) });
+    await ctx.importBlocklist({ blockedDomains: ['x.com'], blockedApps: [], domainLimits: { 'x.com': entry() }, appLimits: {} });
+    expect(stored(chrome)).toBe('always');
+    expect(chrome.storage._store.pendingChanges.map(p => p.changeType)).toEqual(['loosen_grayscale']);
+  });
+
+  it('is reported for an open page outside blocking hours only when set for all the time', async () => {
+    const schedule = { days: [(new Date().getDay() + 3) % 7], startMinutes: 540, endMinutes: 600 };
+    for (const [grayscale, want] of [['always', true], ['hours', false]]) {
+      const { ctx } = loadBackground({ seed: seed({ grayscale, schedule }) });
+      const verdict = await ctx.checkPageMatch('x.com', 1, null, 'https://x.com/');
+      expect(verdict).toMatchObject({ isBlocked: false, scheduleInactive: true, grayscale: want });
+    }
+  });
+});

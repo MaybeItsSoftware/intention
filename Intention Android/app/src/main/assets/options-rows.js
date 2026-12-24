@@ -1923,6 +1923,51 @@ function buildRowHideUiField(target, label, limitInfo, rerender) {
   return field;
 }
 
+// Black and white. With no schedule on the site the two modes are the same
+// thing, so the choice is simply on or off.
+function buildRowGrayscaleField(target, label, limitInfo, rerender) {
+  const current = grayscaleOf(limitInfo);
+  const hasHours = !!sanitizeSchedule(limitInfo && limitInfo.schedule);
+  const select = document.createElement('select');
+  select.className = 'row-grayscale-select';
+  select.setAttribute('aria-label', `Black and white on ${label}`);
+  const choices = hasHours
+    ? [['', 'Off'], ['hours', 'During blocking hours'], ['always', 'All the time']]
+    : [['', 'Off'], ['always', 'On']];
+  const shown = hasHours ? (current || '') : (current ? 'always' : '');
+  for (const [value, text] of choices) {
+    const option = document.createElement('option');
+    option.value = value;
+    option.textContent = text;
+    option.selected = value === shown;
+    select.appendChild(option);
+  }
+  select.value = shown;
+  select.addEventListener('change', async () => {
+    const next = select.value || null;
+    const { domainLimits = {} } = await getConfig();
+    const before = domainLimits[target] || limitInfo || {};
+    if (!isGrayscaleLoosening(grayscaleOf(before), next)) {
+      await sendBg({ action: 'saveSettings', config: { domainLimits: { ...domainLimits, [target]: { ...before, grayscale: next } } } });
+      await rerender();
+      return;
+    }
+    // The control keeps showing the rule in force until the change lands.
+    select.value = shown;
+    requestLoosening({
+      isApp: false,
+      changeType: 'loosen_grayscale',
+      domain: target,
+      currentValue: grayscaleOf(before),
+      newValue: next,
+      title: `Bring back colour on ${label}?`,
+      subtitle: `From ${describeGrayscale(grayscaleOf(before))} to ${describeGrayscale(next)}.`,
+      onApproved: rerender
+    });
+  });
+  return buildRowField(microLabel('Black and white'), select);
+}
+
 function buildRowBody({ li, fields, target, label, limitInfo, kind, serviceReasons, rerender }) {
   fields.appendChild(buildSavedIntentionField({ target, label, limitInfo, kind, rerender }));
 
@@ -1943,6 +1988,7 @@ function buildRowBody({ li, fields, target, label, limitInfo, kind, serviceReaso
   if (!kind.isApp && hideUiSupportedFor(target)) {
     more.appendChild(buildRowHideUiField(target, label, limitInfo, rerender));
   }
+  if (!kind.isApp) more.appendChild(buildRowGrayscaleField(target, label, limitInfo, rerender));
   more.appendChild(buildRowLongerAllowanceField(target, label, limitInfo, kind, rerender));
   more.appendChild(buildRowScheduleField(target, label, limitInfo, kind, rerender));
   // Which accounts on it are never blocked — the same kind of decision, so it

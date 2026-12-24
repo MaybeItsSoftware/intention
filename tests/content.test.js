@@ -2474,3 +2474,45 @@ describe('Focus Mode overlay short-circuit (P2.2)', () => {
     expect(dom.document.getElementById('intention-part-hide').textContent).toContain('ytd-watch-flexy #secondary');
   });
 });
+
+describe('grayscale on the page', () => {
+  afterEach(() => { vi.useRealTimers(); });
+  const styles = (dom) => dom.document.documentElement.children.filter(c => c.id === 'intention-grayscale');
+  const page = (reply, storage = {}) => loadContent({
+    storage: { setupComplete: true, blockedDomains: ['x.com'], ...storage },
+    dom: { href: 'https://x.com/home' },
+    sendMessage(msg, cb) {
+      if (msg.action === 'checkPageMatch' && reply) cb({ setupComplete: true, matchedDomain: 'x.com', accessRoute: 'hosted', ...reply });
+    }
+  });
+  const change = (dom, entry) => dom.chrome.storage._fireChange({ domainLimits: { newValue: { 'x.com': entry } } }, 'local');
+
+  it('covers a page on a pass, and follows a change made in another tab', async () => {
+    vi.useFakeTimers();
+    const session = { domain: 'x.com', startTime: Date.now() - 1000, intervalMinutes: 10 };
+    const dom = page({ isBlocked: true, session, grayscale: true });
+    await vi.advanceTimersByTimeAsync(200);
+    expect(styles(dom)).toHaveLength(1);
+    expect(styles(dom)[0].textContent).toContain('html, :fullscreen');
+    change(dom, { maxGrants: 2 });
+    expect(styles(dom)).toHaveLength(0);
+    change(dom, { maxGrants: 2, grayscale: 'hours' });
+    expect(styles(dom)).toHaveLength(1);
+  });
+
+  it('covers a page that is open because it is outside blocking hours', async () => {
+    vi.useFakeTimers();
+    const dom = page({ isBlocked: false, scheduleInactive: true, grayscale: true });
+    await vi.advanceTimersByTimeAsync(200);
+    expect(styles(dom)).toHaveLength(1);
+    expect(gated(dom)).toBe(false);
+  });
+
+  it('never colours the gate itself, even with the background unreachable', async () => {
+    vi.useFakeTimers();
+    const dom = page(null, { domainLimits: { 'x.com': { maxGrants: 2, grayscale: 'always' } } });
+    await vi.advanceTimersByTimeAsync(20000);
+    expect(gated(dom)).toBe(true);
+    expect(styles(dom)).toHaveLength(0);
+  });
+});
