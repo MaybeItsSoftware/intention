@@ -182,6 +182,10 @@ async function enforceGateBackstop(tabId, url) {
   const matchedDomain = matchBlockedDomain(host, blockedDomains);
   if (!matchedDomain && !focusBlocked) return;
   if (!focusBlocked && activePlannedEventFor(matchedDomain, plannedEvents, now, { focusSession })) return;
+  // Outside the hours the user set, the site is simply open: the content script
+  // renders nothing and so never reports an overlay, which without this line
+  // reads exactly like one that failed.
+  if (!focusBlocked && !isScheduleActive(limitEntryFor(matchedDomain, { domainLimits }), now)) return;
   // Where the tab is NOW, which is not always where it committed. A
   // single-page app rewrites the address with pushState inside the grace
   // period as a matter of course — YouTube settles its watch URL, Instagram
