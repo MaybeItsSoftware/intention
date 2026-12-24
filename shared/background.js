@@ -2445,6 +2445,25 @@ async function getAccess(sender) {
 // one object the gate paints from. Any loosening that has come due is applied
 // first, so the first visit of a new day sees the rule the user asked for
 // yesterday rather than the one it replaced.
+// Minutes of the passes running on a target now, which dailyStats does not
+// have yet: how much of them has been used, and how much they hold in all.
+function liveMinutes(activeSessions, domain, now) {
+  let used = 0, reserved = 0;
+  for (const session of Object.values(activeSessions || {})) {
+    if (!session || session.domain !== domain || isBanked(session) ||
+        !isWasteCategory(session.category) ||
+        (session.wallExpiresAt && now >= Number(session.wallExpiresAt))) continue;
+    // A browser pass has no wallExpiresAt, and one left on its check-in
+    // overnight is still here in the morning. Its minutes will be banked to
+    // the day it began (recordSessionMinutes), so it reserves none of today.
+    if (session.startTime && dateKey(new Date(Number(session.startTime))) !== dateKey(new Date(now))) continue;
+    const duration = Math.max(0, Number(session.intervalMinutes) || 0);
+    used += Math.min(sessionElapsedMs(session, now) / 60000, duration);
+    reserved += duration;
+  }
+  return { elapsed: used, reserved };
+}
+
 async function getIntention(domain) {
   await applyDuePendingChanges();
   const stored = await getStorage(['domainLimits', 'appLimits', 'activeSessions', 'reasonFreeMinutes', 'longerAllowanceUses', 'gatePauseSeconds', 'gateLine']);
@@ -2467,20 +2486,7 @@ async function getIntention(domain) {
     // remaining minutes. Closing one early banks only what was used and
     // releases the rest for a later visit.
     const now = Date.now();
-    let liveElapsed = 0, liveReserved = 0;
-    for (const session of Object.values(stored.activeSessions || {})) {
-      if (!session || session.domain !== domain || isBanked(session) ||
-          !isWasteCategory(session.category) ||
-          (session.wallExpiresAt && now >= Number(session.wallExpiresAt))) continue;
-      // A browser pass has no wallExpiresAt, and one left on its check-in
-      // overnight is still here in the morning. Its minutes will be banked to
-      // the day it began (recordSessionMinutes), so it reserves none of today.
-      if (session.startTime && dateKey(new Date(Number(session.startTime))) !== dateKey(new Date(now))) continue;
-      const elapsed = sessionElapsedMs(session, now) / 60000;
-      const duration = Math.max(0, Number(session.intervalMinutes) || 0);
-      liveElapsed += Math.min(elapsed, duration);
-      liveReserved += duration;
-    }
+    const { elapsed: liveElapsed, reserved: liveReserved } = liveMinutes(stored.activeSessions, domain, now);
     const display = await getDisplayStats();
     const banked = Math.max(0, Number(display.dailyStats?.[dateKey()]?.[domain]?.minutes) || 0);
     return {
@@ -2513,7 +2519,9 @@ async function getIntention(domain) {
   const byMinutes = minutesEach > 0 ? Math.ceil(Math.round(freeMinutes * 10) / 10 / minutesEach) : 0;
   const byGrants = Math.max(0, stats.grantsToday - (stats.negotiatedToday || 0));
   const opensUsed = Math.min(opens, Math.max(byGrants, byMinutes));
-  return { ...resolved, opensUsed, minutesUsed: Math.round(Number(display.dailyStats?.[dateKey()]?.[domain]?.minutes) || 0), opensLeft: Math.max(0, opens - opensUsed), ...longerExtra,
+  const minutesUsed = Math.round((Number(display.dailyStats?.[dateKey()]?.[domain]?.minutes) || 0) +
+    liveMinutes(stored.activeSessions, domain, Date.now()).elapsed);
+  return { ...resolved, opensUsed, minutesUsed, opensLeft: Math.max(0, opens - opensUsed), ...longerExtra,
     ...lastVisitFor(display.dailyStats, domain) };
 }
 

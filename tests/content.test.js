@@ -2589,3 +2589,44 @@ describe('the gate of a site that never opens', () => {
     }
   });
 });
+
+describe("today's numbers in the badge", () => {
+  afterEach(() => { vi.useRealTimers(); });
+  const badge = (intention, session = {}) => loadContent({
+    storage: { setupComplete: true, blockedDomains: ['x.com'] },
+    dom: { href: 'https://x.com/home' },
+    sendMessage(msg, cb) {
+      if (msg.action === 'checkPageMatch') {
+        cb({ setupComplete: true, isBlocked: true, matchedDomain: 'x.com', accessRoute: 'hosted', intention,
+          session: { domain: 'x.com', startTime: Date.now(), intervalMinutes: 10, ...session } });
+      }
+      if (msg.action === 'getBlockInfo') cb({ intention });
+    }
+  });
+  const line = (dom) => dom.created.find(el => el.id === 'intention-badge-today');
+
+  it('keeps counting through the pass, up to the day\'s allowance', async () => {
+    vi.useFakeTimers();
+    const dom = badge({ mode: 'dailyTime', dailyMinutes: 30, minutesUsed: 27, minutesLeft: 3 });
+    await vi.advanceTimersByTimeAsync(500);
+    expect(line(dom).textContent).toBe('27 of 30 min used today');
+    await vi.advanceTimersByTimeAsync(2 * 60000);
+    expect(line(dom).textContent).toBe('29 of 30 min used today');
+    await vi.advanceTimersByTimeAsync(5 * 60000);
+    expect(line(dom).textContent).toBe('30 of 30 min used today');
+  });
+
+  it('says how many opens are left on a site counted in opens', async () => {
+    vi.useFakeTimers();
+    const dom = badge({ opens: 3, opensUsed: 2, opensLeft: 1, minutesEach: 10, minutesUsed: 14 });
+    await vi.advanceTimersByTimeAsync(500);
+    expect(line(dom).textContent).toBe('14 min today, 1 open left');
+  });
+
+  it('stays out of a study pass, which the limits do not count', async () => {
+    vi.useFakeTimers();
+    const dom = badge({ opens: 3, opensLeft: 3, minutesUsed: 0 }, { category: 'worthwhile' });
+    await vi.advanceTimersByTimeAsync(500);
+    expect(line(dom).hidden).toBe(true);
+  });
+});

@@ -7598,3 +7598,11 @@ describe('a site that never opens', () => {
     expect(chrome.storage._store.domainLimits['x.com']).toEqual({ maxGrants: 3, passMinutes: 5 });
   });
 });
+
+it("counts the running pass in an opens site's minutes today", async () => {
+  const { ctx } = loadBackground({ seed: { ...CONFIGURED, setupComplete: true, blockedDomains: ['x.com'],
+    domainLimits: { 'x.com': { maxGrants: 3, passMinutes: 10 } },
+    dailyStats: { [today()]: { 'x.com': { minutes: 6, grants: 2, sessions: [] } } },
+    activeSessions: { 'tab:1:x.com': { domain: 'x.com', startTime: Date.now() - 4 * 60000, intervalMinutes: 10 } } } });
+  expect(await ctx.getIntention('x.com')).toMatchObject({ minutesUsed: 10, opensLeft: 1 });
+});

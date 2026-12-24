@@ -717,6 +717,8 @@ const OVERLAY_CSS = `/* The gate and status badge's own tokens, declared on thei
   color: var(--text-muted);
 }
 
+#intention-badge-today[hidden] { display: none; }
+#intention-badge-today,
 #intention-badge-reason {
   display: block;
   max-width: 280px;
@@ -3133,6 +3135,14 @@ function renderStatusBadge(session) {
     badge.appendChild(reasonEl);
   }
 
+  // Study and planned time are kept out of the day's limits, so a line about
+  // those limits would only be wrong there.
+  const todayEl = document.createElement("span");
+  todayEl.id = "intention-badge-today";
+  todayEl.hidden = true;
+  badge.appendChild(todayEl);
+  let today = null;
+
   const finishBtn = document.createElement("button");
   finishBtn.id = "intention-badge-finish";
   finishBtn.type = "button";
@@ -3253,6 +3263,23 @@ function renderStatusBadge(session) {
     } catch (e) {}
   }
 
+  function refreshToday() {
+    if (!isWasteCategory(session.category)) return;
+    try {
+      chrome.runtime.sendMessage({ action: "getBlockInfo", domain: session.domain }, (resp) => {
+        if (chrome.runtime.lastError || !resp || !resp.intention) return;
+        today = { intention: resp.intention, at: Date.now() };
+        paintToday();
+      });
+    } catch (e) {}
+  }
+
+  function paintToday() {
+    const line = today ? todaySoFarLine(today.intention, (Date.now() - today.at) / 60000) : "";
+    if (todayEl.textContent !== line) todayEl.textContent = line;
+    todayEl.hidden = !line;
+  }
+
   function extend(minutes) {
     if (extending) return;
     extending = true;
@@ -3276,6 +3303,7 @@ function renderStatusBadge(session) {
         extendRow.hidden = true;
         update();
         refreshOffer(false);
+        refreshToday();
       },
     );
   }
@@ -3306,6 +3334,7 @@ function renderStatusBadge(session) {
       ? ` · ${scope.verb || "On"} "${scope.label || "this page"}"`
       : "";
     timeEl.textContent = `⏱ ${timeStr}${boundary}${tail}`;
+    paintToday();
 
     // The warning: once, as the last minute starts. The page keeps running —
     // this is notice, not a block — and the ways to finish properly or to add
@@ -3320,6 +3349,7 @@ function renderStatusBadge(session) {
   }
   update();
   refreshOffer(false);
+  refreshToday();
   // The badge's own tick is also what ends a site pass on the page. The
   // check-in alarm was the only other thing that could, and it does not
   // survive Safari quitting: reopened, the restored tab came back under a live
