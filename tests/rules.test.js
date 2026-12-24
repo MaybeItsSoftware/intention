@@ -990,3 +990,11 @@ describe('the wait and the line at the gate', () => {
     expect(R.fillGateLine('{used_today}', null)).toBe('0 min');
   });
 });
+
+describe('what a daily habit comes to', () => {
+  it('counts waking days, not twenty-four hour ones', () => {
+    expect(R.yearOf(120)).toEqual({ hours: 730, wakingDays: 46 });
+    expect(R.yearOf(30)).toEqual({ hours: 183, wakingDays: 11 });
+    expect(R.yearOf('nope')).toEqual({ hours: 0, wakingDays: 0 });
+  });
+});

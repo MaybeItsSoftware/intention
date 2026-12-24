@@ -272,6 +272,13 @@ function gateExtras(stored) {
   return extras;
 }
 
+// What a daily habit comes to over a year, in hours and in waking days of
+// sixteen hours: a day of twenty-four would flatter it.
+function yearOf(minutesPerDay) {
+  const hours = Math.max(0, Number(minutesPerDay) || 0) * 365 / 60;
+  return { hours: Math.round(hours), wakingDays: Math.round(hours / 16) };
+}
+
 // What is left of today, as "2 opens" or "12 min".
 function leftTodayLabel(intention) {
   if (!intention) return '';

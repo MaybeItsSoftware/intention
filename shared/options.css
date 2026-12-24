@@ -1398,6 +1398,9 @@ html:has(#setup-view:not([hidden])) .container {
 
 #setup-step-intention .setup-mark { margin-bottom: 12px; }
 #setup-intention-mode { grid-template-columns: repeat(2, 1fr); margin: 0 0 4px; }
+#setup-time-choices { grid-template-columns: repeat(auto-fit, minmax(88px, 1fr)); margin-top: 24px; }
+.setup-year { margin-top: 32px; }
+.setup-year .setup-counter-unit { margin-left: 8px; }
 .setup-mode-chip {
   min-height: 44px;
   border: 1px solid var(--border-input);

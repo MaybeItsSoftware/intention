@@ -49,6 +49,10 @@ async function main() {
       await page.screenshot({ path: join(OUT, `wizard-sites-${scheme}.png`) });
 
       await page.click('#setup-next-btn');
+      await page.click('#setup-time-choices button:nth-child(3)');
+      await page.waitForTimeout(100);
+      await page.screenshot({ path: join(OUT, `wizard-time-${scheme}.png`) });
+      await page.click('#setup-next-btn');
       await page.click('#setup-next-btn');
       await page.waitForTimeout(100);
       await page.screenshot({ path: join(OUT, `wizard-purpose-${scheme}.png`) });
