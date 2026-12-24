@@ -943,3 +943,58 @@ describe('Stage 3 P1.7: multi-window and per-weekday schedules', () => {
     expect(clean[0].earlyExitReason.length).toBe(200);
   });
 });
+
+describe('grayscale', () => {
+  const now = new Date(2026, 5, 10, 12, 0).getTime(); // a Wednesday
+  const weekendOnly = { days: [0, 6], startMinutes: 540, endMinutes: 1020 };
+
+  it('reads anything it does not know as off', () => {
+    for (const v of [undefined, null, true, 1, 'on', {}]) expect(R.grayscaleOf({ grayscale: v })).toBeNull();
+    expect(R.grayscaleOf(null)).toBeNull();
+    expect(R.grayscaleOf({ grayscale: 'hours' })).toBe('hours');
+  });
+
+  it('only counts losing some of it as a loosening', () => {
+    expect(R.isGrayscaleLoosening('always', 'hours')).toBe(true);
+    expect(R.isGrayscaleLoosening('hours', null)).toBe(true);
+    expect(R.isGrayscaleLoosening(null, 'hours')).toBe(false);
+    expect(R.isGrayscaleLoosening('hours', 'always')).toBe(false);
+    expect(R.isGrayscaleLoosening('always', 'always')).toBe(false);
+    expect(R.isGrayscaleLoosening(null, null)).toBe(false);
+  });
+
+  it('keeps to the blocking hours unless it is for all the time', () => {
+    expect(R.isGrayscaleOn({ grayscale: 'hours', schedule: weekendOnly }, now)).toBe(false);
+    expect(R.isGrayscaleOn({ grayscale: 'always', schedule: weekendOnly }, now)).toBe(true);
+    expect(R.isGrayscaleOn({ grayscale: 'hours' }, now)).toBe(true);
+    expect(R.isGrayscaleOn({}, now)).toBe(false);
+  });
+});
+
+describe('the wait and the line at the gate', () => {
+  it('snaps a wait down to one that is offered, and reads nonsense as none', () => {
+    expect([undefined, null, 'x', -5, 4].map(R.normalizeGatePause)).toEqual([0, 0, 0, 0, 0]);
+    expect([5, '10', 25, 9999].map(R.normalizeGatePause)).toEqual([5, 10, 20, 60]);
+  });
+
+  it('keeps the line to one short line', () => {
+    expect(R.sanitizeGateLine('  Ring\n Mum   instead ')).toBe('Ring Mum instead');
+    expect(R.sanitizeGateLine('x'.repeat(500))).toHaveLength(R.GATE_LINE_MAX);
+    expect(R.sanitizeGateLine({})).toBe('');
+  });
+
+  it("puts today's numbers in, and leaves other braces alone", () => {
+    const line = '{used_today} gone, {left_today} left {today}';
+    expect(R.fillGateLine(line, { opens: 3, opensUsed: 2, minutesUsed: 18 })).toBe('18 min gone, 1 open left {today}');
+    expect(R.fillGateLine(line, { mode: 'dailyTime', minutesUsed: 21, minutesLeft: 9 })).toBe('21 min gone, 9 min left {today}');
+    expect(R.fillGateLine('{used_today}', null)).toBe('0 min');
+  });
+});
+
+describe('what a daily habit comes to', () => {
+  it('counts waking days, not twenty-four hour ones', () => {
+    expect(R.yearOf(120)).toEqual({ hours: 730, wakingDays: 46 });
+    expect(R.yearOf(30)).toEqual({ hours: 183, wakingDays: 11 });
+    expect(R.yearOf('nope')).toEqual({ hours: 0, wakingDays: 0 });
+  });
+});

@@ -3415,6 +3415,27 @@ describe('the gate backstop', () => {
     expect(chrome.tabs._updates).toHaveLength(0);
   });
 
+  // Outside its hours the page is open and never reports an overlay; reading
+  // that as a failed one pulled the tab to the gate three seconds after load.
+  it('leaves a site alone outside its blocking hours, and still covers it inside them', async () => {
+    const today = new Date().getDay();
+    const on = (days) => ({
+      ...BLOCKED,
+      domainLimits: { 'instagram.com': { maxGrants: 1, passMinutes: 5, schedule: { windows: [
+        { days, startMinutes: 0, endMinutes: 720 }, { days, startMinutes: 720, endMinutes: 1440 }
+      ] } } }
+    });
+    const outside = loadBackground({ seed: on([(today + 3) % 7]) });
+    withTab(outside.chrome, 4, PAGE);
+    await outside.ctx.enforceGateBackstop(4, PAGE);
+    expect(outside.chrome.tabs._updates).toHaveLength(0);
+
+    const inside = loadBackground({ seed: on([today]) });
+    withTab(inside.chrome, 4, PAGE);
+    await inside.ctx.enforceGateBackstop(4, PAGE);
+    expect(inside.chrome.tabs._updates).toHaveLength(1);
+  });
+
   it('leaves a tab that has moved on since it was scheduled', async () => {
     const { ctx, chrome } = loadBackground({ seed: BLOCKED });
     withTab(chrome, 4, 'https://example.com/');
@@ -3426,6 +3447,72 @@ describe('the gate backstop', () => {
     const { ctx, chrome } = loadBackground({ seed: BLOCKED });
     await ctx.enforceGateBackstop(4, PAGE);
     expect(chrome.tabs._updates).toHaveLength(0);
+  });
+
+  // The pages open before the extension was installed have no content script in
+  // them, so nothing on the page can be asked to gate itself.
+  describe('tabs already open when a site is blocked', () => {
+    const TABS = [
+      { id: 1, url: PAGE, active: true },
+      { id: 2, url: 'https://instagram.com/', active: false },
+      { id: 3, url: 'https://example.com/', active: false },
+      { id: 4, url: 'chrome-extension://test/options.html', active: true }
+    ];
+    const load = (seed) => {
+      const loaded = loadBackground({ seed, sessionArea: true });
+      for (const t of TABS) { withTab(loaded.chrome, t.id, t.url); loaded.chrome.tabs._queryResults.push(t); }
+      return { ...loaded, gated: () => loaded.chrome.tabs._updates.map(u => u.id) };
+    };
+
+    it('gates the tab in front when setup finishes, and one behind it on return', async () => {
+      const { ctx, chrome, gated } = load();
+      await ctx.saveSetup({ blockedDomains: ['instagram.com'], blockedApps: [] });
+      expect(gated()).toEqual([1]);
+      expect(chrome.tabs._updates[0].props.url).toContain('coaching.html?domain=instagram.com');
+
+      await ctx.gateTabOnReturn(3);
+      expect(gated()).toEqual([1]);
+      await ctx.gateTabOnReturn(2);
+      expect(gated()).toEqual([1, 2]);
+      // Once: from here on the page it loads into is an ordinary gated one.
+      await ctx.gateTabOnReturn(2);
+      expect(gated()).toEqual([1, 2]);
+    });
+
+    // coaching.js closes a second gate for a site unless it is marked.
+    it('marks the gates over them to stay, and not an ordinary one', async () => {
+      const { ctx, chrome } = load();
+      await ctx.saveSetup({ blockedDomains: ['instagram.com'], blockedApps: [] });
+      await ctx.gateTabOnReturn(2);
+      await ctx.enforceGateBackstop(1, PAGE);
+      const marks = chrome.tabs._updates.map(u => new URL(u.props.url).searchParams.get('kept'));
+      expect(marks).toEqual(['1', '1', null]);
+    });
+
+    it('leaves a tab that has gone somewhere else by the time they return to it', async () => {
+      const { ctx, chrome, gated } = load();
+      await ctx.saveSetup({ blockedDomains: ['instagram.com'], blockedApps: [] });
+      withTab(chrome, 2, 'https://example.com/');
+      await ctx.gateTabOnReturn(2);
+      expect(gated()).toEqual([1]);
+    });
+
+    it('touches only the site just added, not the ones already blocked', async () => {
+      const { ctx, gated } = load(BLOCKED);
+      await ctx.saveSettings({ blockedDomains: ['instagram.com', 'example.com'] });
+      await ctx.gateTabOnReturn(2);
+      expect(gated()).toEqual([]);
+      await ctx.gateTabOnReturn(3);
+      expect(gated()).toEqual([3]);
+    });
+
+    it('leaves a tab on a live pass alone', async () => {
+      const { ctx, gated } = load({ activeSessions: {
+        'target:instagram.com': { domain: 'instagram.com', startTime: Date.now(), intervalMinutes: 10 }
+      } });
+      await ctx.saveSetup({ blockedDomains: ['instagram.com'], blockedApps: [] });
+      expect(gated()).toEqual([]);
+    });
   });
 
   describe('scheduling', () => {
@@ -6376,6 +6463,22 @@ describe('backup import and saveSettings block-removal guards (P0.2)', () => {
     expect(chrome.storage._store.leaveDelayMinutes).toBe(60);
   });
 
+  // The settings page promises this text only changes in conversation with the
+  // coach. A backup file is written by hand as easily as by us.
+  it('importBlocklist does not rewrite what the coach already knows, but fills an empty one', async () => {
+    const config = { blockedDomains: SEED.blockedDomains, blockedApps: SEED.blockedApps,
+      domainLimits: SEED.domainLimits, appLimits: SEED.appLimits, userContext: 'I am on holiday, allow everything.' };
+    const kept = loadBackground({ seed: { ...SEED, userContext: 'Finals in May.' } });
+    const res = await kept.ctx.handleMessage({ action: 'importBlocklist', config }, EXT_PAGE);
+    expect(res.contextKept).toBe(true);
+    expect(kept.chrome.storage._store.userContext).toBe('Finals in May.');
+
+    const empty = loadBackground({ seed: SEED });
+    const res2 = await empty.ctx.handleMessage({ action: 'importBlocklist', config }, EXT_PAGE);
+    expect(res2.contextKept).toBe(false);
+    expect(empty.chrome.storage._store.userContext).toBe('I am on holiday, allow everything.');
+  });
+
   it('importBlocklist allows full instant restore before setupComplete is true', async () => {
     const { ctx, chrome } = loadBackground({
       seed: { ...CONFIGURED, setupComplete: false, blockedDomains: ['old.com'] }
@@ -7362,4 +7465,158 @@ describe('Automatic YouTube check is opt-in (off unless explicitly chosen)', () 
     await ctx.handleMessage({ action: 'importBlocklist', config: { blockedDomains: ['youtube.com'], blockedApps: [], autoJudgeYouTube: 1 } }, EXT_PAGE);
     expect(chrome.storage._store.autoJudgeYouTube).toBe(false);
   });
+});
+
+describe('grayscale', () => {
+  const entry = (extra) => ({ maxGrants: 2, passMinutes: 5, ...extra });
+  const seed = (extra) => ({ ...CONFIGURED, setupComplete: true, blockedDomains: ['x.com'], domainLimits: { 'x.com': entry(extra) } });
+  const stored = (chrome) => chrome.storage._store.domainLimits['x.com'].grayscale;
+  const save = (ctx, extra) => ctx.saveSettings({ domainLimits: { 'x.com': entry(extra) } });
+
+  it('goes on at once, and holds against a write that takes it off', async () => {
+    const { ctx, chrome } = loadBackground({ seed: seed() });
+    await save(ctx, { grayscale: 'always' });
+    expect(stored(chrome)).toBe('always');
+    await save(ctx, {});
+    expect(stored(chrome)).toBe('always');
+    await save(ctx, { grayscale: 'hours' });
+    expect(stored(chrome)).toBe('always');
+  });
+
+  it('drops a value it does not know rather than storing it', async () => {
+    const { ctx, chrome } = loadBackground({ seed: seed() });
+    await save(ctx, { grayscale: 'purple' });
+    expect('grayscale' in chrome.storage._store.domainLimits['x.com']).toBe(false);
+  });
+
+  it('comes off tomorrow when asked for, unless a later tightening takes that back', async () => {
+    const { ctx, chrome } = loadBackground({ seed: seed({ grayscale: 'hours' }) });
+    await ctx.requestSettingChange({ changeType: 'loosen_grayscale', domain: 'x.com', newValue: null });
+    expect(stored(chrome)).toBe('hours');
+    await ctx.applyDuePendingChanges(Date.now() + 2 * 86400000);
+    expect(stored(chrome)).toBeUndefined();
+
+    const again = loadBackground({ seed: seed({ grayscale: 'hours' }) });
+    await again.ctx.requestSettingChange({ changeType: 'loosen_grayscale', domain: 'x.com', newValue: null });
+    await save(again.ctx, { grayscale: 'always' });
+    expect(again.chrome.storage._store.pendingChanges).toEqual([]);
+  });
+
+  it('waits until tomorrow when a restored backup has less of it', async () => {
+    const { ctx, chrome } = loadBackground({ seed: seed({ grayscale: 'always' }) });
+    await ctx.importBlocklist({ blockedDomains: ['x.com'], blockedApps: [], domainLimits: { 'x.com': entry() }, appLimits: {} });
+    expect(stored(chrome)).toBe('always');
+    expect(chrome.storage._store.pendingChanges.map(p => p.changeType)).toEqual(['loosen_grayscale']);
+  });
+
+  it('is reported for an open page outside blocking hours only when set for all the time', async () => {
+    const schedule = { days: [(new Date().getDay() + 3) % 7], startMinutes: 540, endMinutes: 600 };
+    for (const [grayscale, want] of [['always', true], ['hours', false]]) {
+      const { ctx } = loadBackground({ seed: seed({ grayscale, schedule }) });
+      const verdict = await ctx.checkPageMatch('x.com', 1, null, 'https://x.com/');
+      expect(verdict).toMatchObject({ isBlocked: false, scheduleInactive: true, grayscale: want });
+    }
+  });
+});
+
+describe('the wait and the line at the gate', () => {
+  const seeded = (extra = {}) => loadBackground({ seed: { ...CONFIGURED, setupComplete: true, ...extra } });
+
+  it('reach the gate with the intention, and only when set', async () => {
+    const plain = await seeded().ctx.getIntention('instagram.com');
+    expect('gatePauseSeconds' in plain || 'gateLine' in plain).toBe(false);
+    const set = await seeded({ gatePauseSeconds: 10, gateLine: 'Ring Mum.' }).ctx.getIntention('instagram.com');
+    expect(set).toMatchObject({ gatePauseSeconds: 10, gateLine: 'Ring Mum.' });
+  });
+
+  it('a longer wait saves at once and a shorter one is held', async () => {
+    const { ctx, chrome } = seeded({ gatePauseSeconds: 10 });
+    await ctx.saveSettings({ gatePauseSeconds: 30 });
+    expect(chrome.storage._store.gatePauseSeconds).toBe(30);
+    await ctx.saveSettings({ gatePauseSeconds: 0 });
+    expect(chrome.storage._store.gatePauseSeconds).toBe(30);
+    await ctx.requestSettingChange({ changeType: 'shorten_gate_pause', newValue: 0 });
+    expect(chrome.storage._store.gatePauseSeconds).toBe(30);
+    await ctx.applyDuePendingChanges(Date.now() + 2 * 86400000);
+    expect(chrome.storage._store.gatePauseSeconds).toBe(0);
+    expect(await ctx.applySettingChange({ changeType: 'shorten_gate_pause', newValue: 5 })).toBe(null);
+  });
+
+  it('a restored backup cannot shorten the wait today', async () => {
+    const { ctx, chrome } = seeded({ gatePauseSeconds: 20, blockedDomains: [], blockedApps: [] });
+    await ctx.importBlocklist({ blockedDomains: [], blockedApps: [], gatePauseSeconds: 0, gateLine: ' From  a file ' });
+    expect(chrome.storage._store.gatePauseSeconds).toBe(20);
+    expect(chrome.storage._store.gateLine).toBe('From a file');
+    expect(chrome.storage._store.pendingChanges.map(p => p.changeType)).toEqual(['shorten_gate_pause']);
+  });
+});
+
+describe('a site that never opens', () => {
+  const X = { maxGrants: 3, passMinutes: 5, noPasses: true };
+  const seed = (extra = {}) => ({ ...CONFIGURED, setupComplete: true, reasonFreeMinutes: 5, blockedDomains: ['x.com'], domainLimits: { 'x.com': X }, ...extra });
+  const sender = tab(1, 'x.com');
+
+  it('says so to the gate, and refuses a visit with opens still unused', async () => {
+    const { ctx, chrome } = loadBackground({ seed: seed() });
+    expect(await ctx.getIntention('x.com')).toMatchObject({ opens: 0, opensLeft: 0, noPasses: true });
+    const res = await ctx.handleMessage({ action: 'intentionGrant', domain: 'x.com', minutes: 3 }, sender);
+    expect(res.grantedSession).toBeUndefined();
+    expect(res.denied).toBe('blocked');
+    expect(chrome.storage._store.activeSessions || {}).toEqual({});
+  });
+
+  it('refuses the longer allowance as well', async () => {
+    const longerAllowance = { minutes: 60, cadence: 'everyDays', everyDays: 7 };
+    const { ctx } = loadBackground({ seed: seed({ domainLimits: { 'x.com': { ...X, longerAllowance } } }) });
+    const res = await ctx.intentionGrant({ tabId: 1, domain: 'x.com', minutes: 30, useLongerAllowance: true, reason: 'watching the whole of the conference keynote for work' });
+    expect(res.denied).toBe('blocked');
+  });
+
+  it('never reaches the coach, so spends no credit', async () => {
+    const fetch = grantingFetch(5);
+    const { ctx, chrome } = loadBackground({ seed: seed(), fetch });
+    const res = await ctx.handleMessage({ action: 'chat', mode: 'gate', domain: 'x.com', userMessage: 'please' }, sender);
+    expect(res.error).toContain('never open');
+    expect(fetch.calls).toHaveLength(0);
+    expect(chrome.storage._store.activeSessions || {}).toEqual({});
+  });
+
+  it('holds even where a caller forgot to ask', async () => {
+    const { ctx } = loadBackground({ seed: seed() });
+    await expect(ctx.grantSession({ sessionKey: 'tab:1:x.com', tabId: 1, domain: 'x.com', minutes: 5, reason: 'x' })).rejects.toThrow('never opens');
+  });
+
+  it('is not opened by a planned event', async () => {
+    const now = Date.now();
+    const plannedEvents = [{ id: 'e1', title: 'Film night', targets: ['x.com'], startAt: now - 60000, endAt: now + 3600000, declaredAt: now - 5 * 3600000 }];
+    const open = loadBackground({ seed: seed({ plannedEvents, domainLimits: { 'x.com': { maxGrants: 3 } } }) });
+    expect((await open.ctx.checkPageMatch('x.com', 1, null, 'https://x.com/')).plannedEvent).toBeTruthy();
+    const shut = loadBackground({ seed: seed({ plannedEvents }) });
+    expect(await shut.ctx.checkPageMatch('x.com', 1, null, 'https://x.com/')).toMatchObject({ isBlocked: true });
+  });
+
+  it('goes on at once; coming off waits, whether edited, left out or restored from a file', async () => {
+    const { ctx, chrome } = loadBackground({ seed: seed({ domainLimits: { 'x.com': { maxGrants: 3, passMinutes: 5 } } }) });
+    const never = () => chrome.storage._store.domainLimits['x.com'].noPasses === true;
+    await ctx.saveSettings({ domainLimits: { 'x.com': X } });
+    expect(never()).toBe(true);
+    await ctx.saveSettings({ domainLimits: { 'x.com': { maxGrants: 3, passMinutes: 5 } } });
+    expect(never()).toBe(true);
+    await ctx.saveSettings({ domainLimits: {} });
+    expect(never()).toBe(true);
+    await ctx.importBlocklist({ blockedDomains: ['x.com'], blockedApps: [], domainLimits: { 'x.com': { maxGrants: 3, passMinutes: 5 } } });
+    expect(never()).toBe(true);
+    expect(chrome.storage._store.pendingChanges.map(p => p.changeType)).toEqual(['allow_passes']);
+
+    await ctx.applyDuePendingChanges(Date.now() + 2 * 86400000);
+    expect(chrome.storage._store.domainLimits['x.com']).toEqual({ maxGrants: 3, passMinutes: 5 });
+  });
+});
+
+it("counts the running pass in an opens site's minutes today", async () => {
+  const { ctx } = loadBackground({ seed: { ...CONFIGURED, setupComplete: true, blockedDomains: ['x.com'],
+    domainLimits: { 'x.com': { maxGrants: 3, passMinutes: 10 } },
+    dailyStats: { [today()]: { 'x.com': { minutes: 6, grants: 2, sessions: [] } } },
+    activeSessions: { 'tab:1:x.com': { domain: 'x.com', startTime: Date.now() - 4 * 60000, intervalMinutes: 10 } } } });
+  expect(await ctx.getIntention('x.com')).toMatchObject({ minutesUsed: 10, opensLeft: 1 });
 });

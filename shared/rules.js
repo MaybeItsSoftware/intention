@@ -91,6 +91,27 @@ function resolveIntention(entry) {
   return { opens, minutesEach };
 }
 
+// NO PASSES — a site that never opens, whatever its allowance says.
+//
+// Kept beside the allowance rather than written into it as zero opens: zero
+// opens still leaves the coach as a way through, and the allowance is still
+// there when this is switched off. It closes every way of being granted time,
+// planned events included, or "never" could be undone from the gate by
+// planning something for three hours' time. What the user has marked as never
+// blocked (a part, an account, a subreddit) is not a pass and stays open.
+// Sites only: iOS and Android enforce app limits from their own copy of the
+// allowance and do not know this key.
+function neverOpens(entry) {
+  return !!entry && entry.noPasses === true;
+}
+
+// The intention a target is actually held to.
+function intentionInForce(entry) {
+  return neverOpens(entry)
+    ? { opens: 0, minutesEach: INTENTION_DEFAULTS.passMinutes, noPasses: true }
+    : resolveIntention(entry);
+}
+
 // Whether moving a target's base daily intention (ignoring longerAllowance and
 // schedule) gives the user more time.
 function isBaseIntentionLoosening(current, next) {
@@ -219,6 +240,59 @@ function normalizeReasonFreeMinutes(value) {
 
 function visitNeedsReason(minutes, reasonFreeMinutes) {
   return Number(minutes) > normalizeReasonFreeMinutes(reasonFreeMinutes);
+}
+
+// ===========================================================================
+// AT THE GATE — a wait, and a line in the user's own words
+// ===========================================================================
+//
+// Both are for the whole install. The wait holds the buttons that open the
+// site for a few seconds; leaving is never held. Shortening it is a loosening
+// ('shorten_gate_pause'). The line has no direction, so it saves as written.
+
+const GATE_PAUSE_CHOICES = [0, 5, 10, 20, 30, 60];
+const GATE_LINE_MAX = 140;
+
+function normalizeGatePause(value) {
+  const n = Number(value);
+  return GATE_PAUSE_CHOICES.filter(choice => choice <= n).pop() || 0;
+}
+
+function sanitizeGateLine(value) {
+  return typeof value === 'string' ? value.replace(/\s+/g, ' ').trim().slice(0, GATE_LINE_MAX) : '';
+}
+
+// Both, as the gate reads them alongside the intention: present only when set.
+function gateExtras(stored) {
+  const extras = {};
+  const pause = normalizeGatePause(stored.gatePauseSeconds);
+  const line = sanitizeGateLine(stored.gateLine);
+  if (pause) extras.gatePauseSeconds = pause;
+  if (line) extras.gateLine = line;
+  return extras;
+}
+
+// What a daily habit comes to over a year, in hours and in waking days of
+// sixteen hours: a day of twenty-four would flatter it.
+function yearOf(minutesPerDay) {
+  const hours = Math.max(0, Number(minutesPerDay) || 0) * 365 / 60;
+  return { hours: Math.round(hours), wakingDays: Math.round(hours / 16) };
+}
+
+// What is left of today, as "2 opens" or "12 min".
+function leftTodayLabel(intention) {
+  if (!intention) return '';
+  if (intention.mode === 'dailyTime') return `${Math.max(0, Number(intention.minutesLeft) || 0)} min`;
+  const left = intention.opensLeft != null ? Number(intention.opensLeft) || 0
+    : Math.max(0, (Number(intention.opens) || 0) - (Number(intention.opensUsed) || 0));
+  return `${left} ${left === 1 ? 'open' : 'opens'}`;
+}
+
+// The line with today's numbers put in. Anything else in braces is theirs.
+function fillGateLine(line, intention) {
+  return sanitizeGateLine(line)
+    .replace(/\{used_today\}/gi, `${Math.round(Number(intention && intention.minutesUsed) || 0)} min`)
+    .replace(/\{left_today\}/gi, leftTodayLabel(intention));
 }
 
 // Things people type when they have no reason and know it. Matched against
@@ -740,6 +814,38 @@ function describeSchedule(raw) {
   return groups
     .map(g => `${formatScheduleDaysLabel(g.days)}, ${g.ranges.join(' & ')}`)
     .join('; ');
+}
+
+
+// ===========================================================================
+// GRAYSCALE — a site drawn without its colour
+// ===========================================================================
+//
+// For the page itself, whenever it is open: during a pass, on a part or account
+// that is never blocked, and (in 'always') outside the hours the site is
+// blocked at all, where nothing else of Intention's would touch it. The two
+// modes only differ on a site with a schedule. Absent means off.
+
+const GRAYSCALE_MODES = ['hours', 'always'];
+
+function grayscaleOf(entry) {
+  const mode = entry && entry.grayscale;
+  return GRAYSCALE_MODES.includes(mode) ? mode : null;
+}
+
+// indexOf puts "off" at -1, below both modes.
+function isGrayscaleLoosening(current, next) {
+  return GRAYSCALE_MODES.indexOf(next) < GRAYSCALE_MODES.indexOf(current);
+}
+
+function isGrayscaleOn(entry, now = Date.now()) {
+  const mode = grayscaleOf(entry);
+  return mode === 'always' || (mode === 'hours' && isScheduleActive(entry, now));
+}
+
+function describeGrayscale(mode) {
+  return mode === 'always' ? 'black and white all the time'
+    : mode === 'hours' ? 'black and white during blocking hours' : 'in colour';
 }
 
 

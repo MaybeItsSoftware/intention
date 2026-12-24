@@ -135,6 +135,9 @@ async function checkFitsOnPhones(context, optionsUrl) {
     if (await sitesMore.isVisible()) await sitesMore.click();
     await fits('sites, five picked and the catalogue expanded');
     await tapNext();
+    await page.click('#setup-time-choices button:last-child');
+    await fits('what the time comes to');
+    await tapNext();
     await fits('an intention');
     await page.click('#setup-intention-same-btn');
     await page.waitForTimeout(100);
@@ -208,6 +211,16 @@ async function main() {
       !(await page.locator('#setup-next-btn').isDisabled()));
     step = await visibleStep(page);
     record('picking does not move the page you are on', step.ids.join() === 'setup-step-sites', JSON.stringify(step));
+
+    // ── What it comes to. A guess, asked once and answered on the spot.
+    await next(page);
+    step = await visibleStep(page);
+    record('then asks how long they take now', step.ids.join() === 'setup-step-time', JSON.stringify(step));
+    record('says nothing before there is an answer', await page.locator('#setup-time-year').isHidden());
+    record('and can be passed without one', !(await page.locator('#setup-next-btn').isDisabled()));
+    await page.click('#setup-time-choices button:has-text("2 hr")');
+    record('two hours a day is 46 waking days a year',
+      (await page.textContent('#setup-time-days')) === '46' && /730 hours/.test(await page.textContent('#setup-time-hours')));
 
     // ── One intention page per site.
     await next(page);

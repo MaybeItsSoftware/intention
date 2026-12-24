@@ -717,6 +717,9 @@ const OVERLAY_CSS = `/* The gate and status badge's own tokens, declared on thei
   color: var(--text-muted);
 }
 
+#intention-badge-today { margin-bottom: 5px; }
+#intention-badge-today[hidden] { display: none; }
+#intention-badge-today,
 #intention-badge-reason {
   display: block;
   max-width: 280px;
@@ -1020,6 +1023,8 @@ let matchedPartId = null;
 // cannot ask the part half without the rule.
 let matchedPartRule = null;
 let matchedTrustedAllowed = false;
+// Nothing is over this page because it is outside the site's blocking hours.
+let openBySchedule = false;
 let focusTeardown = null;
 let handled = false;
 // The best look at this page we have managed to get. It has to be captured
@@ -1165,6 +1170,7 @@ function askBackground(message, timeoutMs) {
 
 async function runCheck() {
   if (handled) return;
+  openBySchedule = false;
   if (checking) {
     recheckQueued = true;
     return;
@@ -1444,6 +1450,30 @@ function stopXForYouHiding() {
   }
 }
 
+// Black and white. On the root element, because a filter anywhere below it
+// would become the containing block for the page's fixed headers and players
+// and move them; the root is the one place the CSS spec exempts. A video sent
+// full screen leaves the root's box, so it is named separately.
+let grayscaleStyle = null;
+
+function applyGrayscale(on) {
+  try {
+    if (!on) {
+      if (grayscaleStyle) grayscaleStyle.remove();
+      grayscaleStyle = null;
+      return;
+    }
+    if (grayscaleStyle) return;
+    const style = document.createElement("style");
+    style.id = "intention-grayscale";
+    style.textContent = "html, :fullscreen { filter: grayscale(1) !important; }";
+    document.documentElement.appendChild(style);
+    grayscaleStyle = style;
+  } catch {
+    // Non-fatal: the page is simply in colour.
+  }
+}
+
 function applyPageEnvironment({ rule = null, hideUi = null, host = "", session = null, trustedAllowed = false } = {}) {
   const effective = Array.isArray(hideUi)
     ? (typeof sanitizeHideUi === "function" ? sanitizeHideUi(hideUi, host) : hideUi)
@@ -1480,6 +1510,16 @@ function applyCheckResult(response) {
         handled = false;
         runCheck();
       }, waitMs);
+    }
+    if (response.setupComplete && response.matchedDomain) {
+      applyGrayscale(response.grayscale);
+      if (response.scheduleInactive) {
+        // Open for now. Remembered so a change to this site's rules in another
+        // tab reaches this one (see subscribePartRuleChanges).
+        openBySchedule = true;
+        matchedDomain = response.matchedDomain;
+        subscribePartRuleChanges();
+      }
     }
     // ...but the host may still be ON the blocklist, with a part rule, trusted
     // channel/playlist, or UI-hiding rule that leaves this particular address
@@ -1546,6 +1586,7 @@ function applyCheckResult(response) {
     if (handled) return;
     markHandled();
     currentSession = response.session;
+    applyGrayscale(response.grayscale);
     // Distraction hiding + autoplay killer stay active DURING passes too (P2.1).
     applyPageEnvironment({
       rule: matchedPartRule,
@@ -1595,6 +1636,8 @@ function readGateStorage() {
         "domainLimits",
         "plannedEvents",
         "focusSession",
+        "gatePauseSeconds",
+        "gateLine",
       ],
       (items) => {
         if (chrome.runtime.lastError) {
@@ -1676,6 +1719,8 @@ async function checkFromStorage(host) {
   // Same resolution the background worker would have run, from rules.js — the
   // point of this whole path is reaching that verdict with the worker dead.
   const partEntry = limitEntryFor(matched, stored);
+  // Taken off again by ensureBodyAndHush if this page turns out to be gated.
+  if (!setupIncomplete) applyGrayscale(isGrayscaleOn(partEntry));
   if (!isScheduleActive(partEntry, Date.now())) {
     const nextAt = typeof nextScheduleActivationAt === "function" ? nextScheduleActivationAt(partEntry, Date.now()) : null;
     if (nextAt && nextAt > Date.now()) {
@@ -1689,7 +1734,7 @@ async function checkFromStorage(host) {
     }
     return;
   }
-  if (typeof activePlannedEventFor === "function" && activePlannedEventFor(matched, stored.plannedEvents, Date.now(), { focusSession: stored.focusSession })) {
+  if (!neverOpens(partEntry) && activePlannedEventFor(matched, stored.plannedEvents, Date.now(), { focusSession: stored.focusSession })) {
     if (!setupIncomplete) {
       applyPageEnvironment({ rule: partEntry, host: matched });
       subscribePartRuleChanges();
@@ -1699,7 +1744,7 @@ async function checkFromStorage(host) {
   // Opens used today live in dailyStats, which this path deliberately does
   // not read (it is a year of history). The gate asks the background for the
   // live count when it renders; until then it paints the intention alone.
-  matchedIntention = resolveIntention(partEntry);
+  matchedIntention = { ...intentionInForce(partEntry), ...gateExtras(stored) };
   // Likewise minutes: unknown here, so painted as the whole day's, just as
   // opens paint as none used. Left undefined, the gate read a daily budget as
   // spent and sent them to the coach; the grant itself is checked by the
@@ -2087,6 +2132,11 @@ function subscribePartRuleChanges() {
     chrome.storage.onChanged.addListener((changes, area) => {
       if (area !== "local" || !changes || !changes.domainLimits || !matchedDomain) return;
       const entry = limitEntryFor(matchedDomain, { domainLimits: changes.domainLimits.newValue || {} });
+      if ((currentSession || !handled) && !document.getElementById("intention-root")) applyGrayscale(isGrayscaleOn(entry));
+      if (openBySchedule) {
+        if (isScheduleActive(entry)) runCheck();
+        return;
+      }
       // Always re-apply UI hiding & autoplay settings live (including during active passes).
       if (currentSession || !handled) {
         applyPageEnvironment({
@@ -2244,6 +2294,7 @@ function ensureBodyAndHush() {
   // usually mid-video.
   stopAutoplayKiller();
   stopXForYouHiding();
+  applyGrayscale(false);
   hushPage();
   document.documentElement.style.overflow = "hidden";
   if (!document.body) {
@@ -2855,6 +2906,8 @@ function renderIntentionGateUI({ mode, domain }) {
       return;
     }
 
+    const pause = mode === "checkin" ? 0 : intention.gatePauseSeconds;
+    const ownLine = mode === "checkin" ? "" : fillGateLine(intention.gateLine, intention);
     const longerAvailable = !!(intention.longerAllowance && intention.longerAllowance.available);
     if (left > 0 || longerAvailable) {
       countEl.textContent = left <= 0 && longerAvailable
@@ -2866,13 +2919,14 @@ function renderIntentionGateUI({ mode, domain }) {
             : `Open ${used + 1} of ${opens} today · ${minutesEach} min`;
       ledeEl.textContent = mode === "checkin"
         ? isDailyTime ? "Done, or use some of today's remaining time?" : "Done, or another open?"
-        : "You set this intention yourself. Is this one of those times?";
+        : ownLine || "You set this intention yourself. Is this one of those times?";
       let take;
-      const form = createIntentionVisitForm(actionsEl, intention, visitDraft, (state) => {
-        if (!take) return;
+      const paintTake = (state) => {
+        if (!take || gatePauseLeft(pause) > 0) return;
         take.disabled = !state.valid;
         take.textContent = intentionTakeLabel(intention, mode, state.minutes);
-      });
+      };
+      const form = createIntentionVisitForm(actionsEl, intention, visitDraft, paintTake);
       // Leaving is the outcome this tool exists for, so it is the button with
       // the weight, and it comes first. Taking the time is still one tap.
       const choices = document.createElement("div");
@@ -2907,8 +2961,15 @@ function renderIntentionGateUI({ mode, domain }) {
           });
         },
       );
-      take.disabled = !form.read().valid;
       choices.appendChild(take);
+      holdForGatePause(take, pause, () => paintTake(form.read()));
+      return;
+    }
+
+    if (intention.noPasses) {
+      countEl.textContent = "Never opens";
+      ledeEl.textContent = ownLine || "You set this site to stay closed.";
+      button("Close", "int-solid-btn", leave);
       return;
     }
 
@@ -2930,12 +2991,16 @@ function renderIntentionGateUI({ mode, domain }) {
         chrome.runtime.sendMessage({ action: "openOptions", section: "unlock" });
       });
     } else {
-      ledeEl.textContent = isDailyTime
+      ledeEl.textContent = ownLine ? ownLine : isDailyTime
         ? "Today's time is used. If something genuinely needs more, you can make your case to the coach."
         : opens === 0
         ? "You chose not to open this at all. If something genuinely needs it, you can make your case to the coach."
         : "That was today's intention. If something genuinely needs more, you can make your case to the coach.";
-      button("Ask the coach", "int-solid-btn", () => renderChatUI({ mode, domain }));
+      const ask = button("Ask the coach", "int-solid-btn", () => renderChatUI({ mode, domain }));
+      holdForGatePause(ask, pause, () => {
+        ask.disabled = false;
+        ask.textContent = "Ask the coach";
+      });
     }
     button(mode === "checkin" ? "I'm done after all" : "Close", "int-secondary", leave);
   };
@@ -3071,6 +3136,14 @@ function renderStatusBadge(session) {
     badge.appendChild(reasonEl);
   }
 
+  // Study and planned time are kept out of the day's limits, so a line about
+  // those limits would only be wrong there.
+  const todayEl = document.createElement("span");
+  todayEl.id = "intention-badge-today";
+  todayEl.hidden = true;
+  badge.appendChild(todayEl);
+  let today = null;
+
   const finishBtn = document.createElement("button");
   finishBtn.id = "intention-badge-finish";
   finishBtn.type = "button";
@@ -3191,6 +3264,23 @@ function renderStatusBadge(session) {
     } catch (e) {}
   }
 
+  function refreshToday() {
+    if (!isWasteCategory(session.category)) return;
+    try {
+      chrome.runtime.sendMessage({ action: "getBlockInfo", domain: session.domain }, (resp) => {
+        if (chrome.runtime.lastError || !resp || !resp.intention) return;
+        today = { intention: resp.intention, at: Date.now() };
+        paintToday();
+      });
+    } catch (e) {}
+  }
+
+  function paintToday() {
+    const line = today ? todaySoFarLine(today.intention, (Date.now() - today.at) / 60000) : "";
+    if (todayEl.textContent !== line) todayEl.textContent = line;
+    todayEl.hidden = !line;
+  }
+
   function extend(minutes) {
     if (extending) return;
     extending = true;
@@ -3214,6 +3304,7 @@ function renderStatusBadge(session) {
         extendRow.hidden = true;
         update();
         refreshOffer(false);
+        refreshToday();
       },
     );
   }
@@ -3244,6 +3335,7 @@ function renderStatusBadge(session) {
       ? ` · ${scope.verb || "On"} "${scope.label || "this page"}"`
       : "";
     timeEl.textContent = `⏱ ${timeStr}${boundary}${tail}`;
+    paintToday();
 
     // The warning: once, as the last minute starts. The page keeps running —
     // this is notice, not a block — and the ways to finish properly or to add
@@ -3258,6 +3350,7 @@ function renderStatusBadge(session) {
   }
   update();
   refreshOffer(false);
+  refreshToday();
   // The badge's own tick is also what ends a site pass on the page. The
   // check-in alarm was the only other thing that could, and it does not
   // survive Safari quitting: reopened, the restored tab came back under a live

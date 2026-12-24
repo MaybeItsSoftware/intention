@@ -164,24 +164,30 @@ function cancelGateBackstop(tabId) {
   gateBackstopTimers.delete(tabId);
 }
 
-async function enforceGateBackstop(tabId, url) {
+// The blocked domain this tab ought to be gated for right now, or null.
+async function domainToGateInTab(tabId, url) {
   let host = '';
   try {
     host = new URL(url).hostname;
   } catch (e) {
-    return;
+    return null;
   }
   const { blockedDomains = [], setupComplete = false, activeSessions = {}, domainLimits = {}, plannedEvents = [], focusSession = null } = await getStorage(['blockedDomains', 'setupComplete', 'activeSessions', 'domainLimits', 'plannedEvents', 'focusSession']);
   // Before setup there is no blocklist to be on, and the gate page has nothing
   // to coach with. The content script's own setup-needed notice is the right
   // answer there, not a navigation.
-  if (!setupComplete) return;
+  if (!setupComplete) return null;
   const now = Date.now();
   const focusLive = getFocusState(focusSession, now);
   const focusBlocked = !!(focusLive && focusLive.phase === 'work' && focusBlocksHost(focusLive, host, blockedDomains, now));
   const matchedDomain = matchBlockedDomain(host, blockedDomains);
-  if (!matchedDomain && !focusBlocked) return;
-  if (!focusBlocked && activePlannedEventFor(matchedDomain, plannedEvents, now, { focusSession })) return;
+  if (!matchedDomain && !focusBlocked) return null;
+  if (!focusBlocked && !neverOpens(limitEntryFor(matchedDomain, { domainLimits })) &&
+    activePlannedEventFor(matchedDomain, plannedEvents, now, { focusSession })) return null;
+  // Outside the hours the user set, the site is simply open: the content script
+  // renders nothing and so never reports an overlay, which without this line
+  // reads exactly like one that failed.
+  if (!focusBlocked && !isScheduleActive(limitEntryFor(matchedDomain, { domainLimits }), now)) return null;
   // Where the tab is NOW, which is not always where it committed. A
   // single-page app rewrites the address with pushState inside the grace
   // period as a matter of course — YouTube settles its watch URL, Instagram
@@ -198,11 +204,11 @@ async function enforceGateBackstop(tabId, url) {
   let currentUrl = url;
   try {
     const tab = await chrome.tabs.get(tabId);
-    if (!tab || !tab.url) return;
-    if (!hostMatchesDomain(new URL(tab.url).hostname, matchedDomain)) return;
+    if (!tab || !tab.url) return null;
+    if (!hostMatchesDomain(new URL(tab.url).hostname, matchedDomain)) return null;
     currentUrl = tab.url;
   } catch (e) {
-    return;
+    return null;
   }
   // A part rule can mean this address is not blocked at all — "only Reels on
   // instagram.com" leaves every other page of the site open, and an open page
@@ -218,7 +224,7 @@ async function enforceGateBackstop(tabId, url) {
   // allowed channel's video on YouTube is only known to be open once its
   // channel has been looked up — and the content script, which asked the same
   // question through checkPageMatch, rendered nothing on the strength of it.
-  if (!(await resolvePageVerdict(limitEntryFor(matchedDomain, { domainLimits }), currentUrl)).gated) return;
+  if (!(await resolvePageVerdict(limitEntryFor(matchedDomain, { domainLimits }), currentUrl)).gated) return null;
   // A live pass stands the backstop down — but only for the page it actually
   // covers. On Safari this is the second line of defence and there is no DNR
   // behind it, so a scoped pass whose page the tab has since left has to leave
@@ -227,10 +233,91 @@ async function enforceGateBackstop(tabId, url) {
   // sessionCoversUrl returns true for any session with no scope, which is
   // every pass granted before this existed and every site pass since.
   const session = readSession(activeSessions, tabId, matchedDomain, { url: currentUrl });
-  if (session && sessionCoversUrl(session, currentUrl)) return;
+  if (session && sessionCoversUrl(session, currentUrl)) return null;
+  return matchedDomain;
+}
+
+// `alreadyOpen`: the tab held a page before its site was blocked. Its gate says
+// so (`kept`), and coaching.js then never closes it as a duplicate.
+async function enforceGateBackstop(tabId, url, { alreadyOpen = false } = {}) {
+  const matchedDomain = await domainToGateInTab(tabId, url);
+  if (!matchedDomain) return;
   console.warn(INT_LOG, 'gate backstop firing for', matchedDomain, '- the page never reported an overlay');
   await chrome.tabs.update(tabId, {
-    url: chrome.runtime.getURL(`coaching.html?domain=${encodeURIComponent(matchedDomain)}`)
+    url: chrome.runtime.getURL(`coaching.html?domain=${encodeURIComponent(matchedDomain)}${alreadyOpen ? '&kept=1' : ''}`)
+  });
+}
+
+// Tabs that were already open when their site was blocked.
+//
+// A browser does not put a content script into the pages that were open before
+// the extension was installed, so the tab someone finishes setup beside would
+// stay ungated until its next navigation — on a site that never navigates, for
+// as long as they liked. Nothing is asked of the page here for that reason.
+//
+// The tab in front goes to the gate now. One behind it goes when they switch to
+// it, so that one site does not start several conversations at once. Several of
+// these gates can still be open together (two windows, or a second tab visited
+// before the first gate is dealt with), so they are marked to stay: the
+// duplicate check would otherwise close a tab the user had open. The ids live
+// in navStore because the worker will have been torn down long before some of
+// them are looked at.
+async function gateOpenTabs(domains) {
+  if (!Array.isArray(domains) || !domains.length) return;
+  let tabs = [];
+  try {
+    tabs = await chrome.tabs.query({}) || [];
+  } catch (e) {
+    return; // no tabs API: the native hosts
+  }
+  const later = [];
+  for (const tab of tabs) {
+    if (!tab || typeof tab.id !== 'number' || !/^https?:/i.test(tab.url || '')) continue;
+    try {
+      const host = new URL(tab.url).hostname;
+      if (!domains.some(d => hostMatchesDomain(host, d))) continue;
+      if (tab.active) await enforceGateBackstop(tab.id, tab.url, { alreadyOpen: true });
+      else later.push(tab.id);
+    } catch (e) {
+      console.warn(INT_LOG, 'could not gate an open tab:', e);
+    }
+  }
+  if (later.length) await writeTabsToGate([...await readTabsToGate(), ...later]);
+}
+
+function readTabsToGate() {
+  return new Promise((resolve) => {
+    if (!navStore) return resolve([]);
+    navStore.get(['tabsToGate'], (result) => {
+      void chrome.runtime.lastError;
+      resolve(Array.isArray(result?.tabsToGate) ? result.tabsToGate : []);
+    });
+  });
+}
+
+function writeTabsToGate(ids) {
+  return new Promise((resolve) => {
+    if (!navStore) return resolve();
+    navStore.set({ tabsToGate: [...new Set(ids)] }, () => {
+      void chrome.runtime.lastError;
+      resolve();
+    });
+  });
+}
+
+// enforceGateBackstop asks everything again, so an id that now belongs to
+// another page, or a site that has a pass by now, is simply left alone.
+async function gateTabOnReturn(tabId) {
+  const waiting = await readTabsToGate();
+  if (!waiting.includes(tabId)) return;
+  await writeTabsToGate(waiting.filter(id => id !== tabId));
+  const tab = await chrome.tabs.get(tabId);
+  await enforceGateBackstop(tabId, tab.url, { alreadyOpen: true });
+}
+
+if (typeof chrome !== 'undefined' && chrome.tabs?.onActivated) {
+  chrome.tabs.onActivated.addListener(({ tabId }) => {
+    gateTabOnReturn(tabId).catch(e => console.warn(INT_LOG, 'could not gate a tab on return:', e));
   });
 }
 
@@ -742,7 +829,7 @@ async function domainsGatedByRules() {
     }
     const entry = limitEntryFor(domain, { domainLimits });
     return !passed.has(domain) && !hasPageRule(entry) && !sanitizeSchedule(entry && entry.schedule) &&
-      !hasUpcomingOrActivePlannedEvent(domain, plannedEvents, now);
+      (neverOpens(entry) || !hasUpcomingOrActivePlannedEvent(domain, plannedEvents, now));
   });
 }
 
@@ -1930,6 +2017,9 @@ async function handleMessage(message, sender) {
       return getStatsSummary();
     case 'getUsageLog':
       return getUsageLog(message.days);
+    case 'getUsageExport':
+      if (senderTrust(sender) === 'content') return { error: 'Not allowed from a web page' };
+      return getUsageExport();
     case 'getSiteVisits':
       return getCandidateVisits();
     case 'openOptions': {
@@ -2083,6 +2173,7 @@ async function checkPageMatch(host, tabId, pageContext, url) {
       partId: null,
       partRule: null,
       hideUi: [],
+      grayscale: isGrayscaleOn(partEntry, now),
       setupComplete: !!setupComplete,
       accessRoute: null,
       session: null,
@@ -2091,7 +2182,8 @@ async function checkPageMatch(host, tabId, pageContext, url) {
       scheduleNextActiveAt: nextScheduleActivationAt(partEntry, now)
     };
   }
-  const plannedEvent = activePlannedEventFor(matchedDomain, stored.plannedEvents, now, { focusSession: stored.focusSession });
+  const plannedEvent = !neverOpens(partEntry) &&
+    activePlannedEventFor(matchedDomain, stored.plannedEvents, now, { focusSession: stored.focusSession });
   if (plannedEvent) {
     return {
       isBlocked: false,
@@ -2099,6 +2191,7 @@ async function checkPageMatch(host, tabId, pageContext, url) {
       partId: null,
       partRule: null,
       hideUi: hideUiOf(partEntry, matchedDomain),
+      grayscale: isGrayscaleOn(partEntry, now),
       setupComplete: !!setupComplete,
       accessRoute: null,
       session: null,
@@ -2160,6 +2253,7 @@ async function checkPageMatch(host, tabId, pageContext, url) {
     partRule,
     trustedAllowed,
     hideUi,
+    grayscale: isGrayscaleOn(partEntry, now),
     setupComplete: !!setupComplete,
     accessRoute: access.route,
     autoJudgeYouTube: stored.autoJudgeYouTube === true,
@@ -2394,13 +2488,37 @@ async function getAccess(sender) {
 // one object the gate paints from. Any loosening that has come due is applied
 // first, so the first visit of a new day sees the rule the user asked for
 // yesterday rather than the one it replaced.
+// Minutes of the passes running on a target now, which dailyStats does not
+// have yet: how much of them has been used, and how much they hold in all.
+function liveMinutes(activeSessions, domain, now) {
+  let used = 0, reserved = 0;
+  for (const session of Object.values(activeSessions || {})) {
+    if (!session || session.domain !== domain || isBanked(session) ||
+        !isWasteCategory(session.category) ||
+        (session.wallExpiresAt && now >= Number(session.wallExpiresAt))) continue;
+    // A browser pass has no wallExpiresAt, and one left on its check-in
+    // overnight is still here in the morning. Its minutes will be banked to
+    // the day it began (recordSessionMinutes), so it reserves none of today.
+    if (session.startTime && dateKey(new Date(Number(session.startTime))) !== dateKey(new Date(now))) continue;
+    const duration = Math.max(0, Number(session.intervalMinutes) || 0);
+    used += Math.min(sessionElapsedMs(session, now) / 60000, duration);
+    reserved += duration;
+  }
+  return { elapsed: used, reserved };
+}
+
 async function getIntention(domain) {
   await applyDuePendingChanges();
-  const stored = await getStorage(['domainLimits', 'appLimits', 'activeSessions', 'reasonFreeMinutes', 'longerAllowanceUses']);
+  const stored = await getStorage(['domainLimits', 'appLimits', 'activeSessions', 'reasonFreeMinutes', 'longerAllowanceUses', 'gatePauseSeconds', 'gateLine']);
   const entry = limitEntryFor(domain, stored);
+  if (neverOpens(entry)) {
+    return { ...intentionInForce(entry), opensUsed: 0, opensLeft: 0,
+      reasonFreeMinutes: normalizeReasonFreeMinutes(stored.reasonFreeMinutes), ...gateExtras(stored) };
+  }
   const resolved = {
     ...resolveIntention(entry),
-    reasonFreeMinutes: normalizeReasonFreeMinutes(stored.reasonFreeMinutes)
+    reasonFreeMinutes: normalizeReasonFreeMinutes(stored.reasonFreeMinutes),
+    ...gateExtras(stored)
   };
   const longerAvail = longerAllowanceAvailability(entry, (stored.longerAllowanceUses || {})[domain], Date.now());
   const longerExtra = longerAvail.enabled ? { longerAllowance: longerAvail } : {};
@@ -2411,20 +2529,7 @@ async function getIntention(domain) {
     // remaining minutes. Closing one early banks only what was used and
     // releases the rest for a later visit.
     const now = Date.now();
-    let liveElapsed = 0, liveReserved = 0;
-    for (const session of Object.values(stored.activeSessions || {})) {
-      if (!session || session.domain !== domain || isBanked(session) ||
-          !isWasteCategory(session.category) ||
-          (session.wallExpiresAt && now >= Number(session.wallExpiresAt))) continue;
-      // A browser pass has no wallExpiresAt, and one left on its check-in
-      // overnight is still here in the morning. Its minutes will be banked to
-      // the day it began (recordSessionMinutes), so it reserves none of today.
-      if (session.startTime && dateKey(new Date(Number(session.startTime))) !== dateKey(new Date(now))) continue;
-      const elapsed = sessionElapsedMs(session, now) / 60000;
-      const duration = Math.max(0, Number(session.intervalMinutes) || 0);
-      liveElapsed += Math.min(elapsed, duration);
-      liveReserved += duration;
-    }
+    const { elapsed: liveElapsed, reserved: liveReserved } = liveMinutes(stored.activeSessions, domain, now);
     const display = await getDisplayStats();
     const banked = Math.max(0, Number(display.dailyStats?.[dateKey()]?.[domain]?.minutes) || 0);
     return {
@@ -2439,7 +2544,7 @@ async function getIntention(domain) {
       ))
     };
   }
-  const { opens, minutesEach, reasonFreeMinutes } = resolved;
+  const { opens, minutesEach } = resolved;
   // Opens are counted by grants, but a day can also have been spent in
   // minutes: a target switched from a daily budget to opens after its 30
   // minutes were used had one grant on the books, and so two "free" opens
@@ -2457,7 +2562,9 @@ async function getIntention(domain) {
   const byMinutes = minutesEach > 0 ? Math.ceil(Math.round(freeMinutes * 10) / 10 / minutesEach) : 0;
   const byGrants = Math.max(0, stats.grantsToday - (stats.negotiatedToday || 0));
   const opensUsed = Math.min(opens, Math.max(byGrants, byMinutes));
-  return { opens, minutesEach, reasonFreeMinutes, opensUsed, opensLeft: Math.max(0, opens - opensUsed), ...longerExtra,
+  const minutesUsed = Math.round((Number(display.dailyStats?.[dateKey()]?.[domain]?.minutes) || 0) +
+    liveMinutes(stored.activeSessions, domain, Date.now()).elapsed);
+  return { ...resolved, opensUsed, minutesUsed, opensLeft: Math.max(0, opens - opensUsed), ...longerExtra,
     ...lastVisitFor(display.dailyStats, domain) };
 }
 
@@ -2517,7 +2624,7 @@ function sanitizeServiceReasons(raw) {
 async function getFullConfig() {
   await applyDuePendingChanges();
   await reconcileFocusSession(Date.now());
-  const keys = ['provider', 'apiKey', 'model', 'fastModel', 'userContext', 'contextProjects', 'contextReasons', 'studyProfile', 'plannedEvents', 'autoJudgeYouTube', 'studyPassCapMinutes', 'studyPlayerEnabled', 'coachInstructions', 'coachPersonality', 'blockedDomains', 'domainLimits', 'blockedApps', 'appLimits', 'appLabels', 'serviceReasons', 'setupComplete', 'entitlement', 'backendUrl', 'leaveDelayMinutes', 'reasonFreeMinutes', 'setupCompletedAt', 'pendingChanges', 'screenTimeClearPending', 'promptNewApps', 'coachReadsScreen', 'focusSession', 'focusHistory', 'focusPresets'];
+  const keys = ['provider', 'apiKey', 'model', 'fastModel', 'userContext', 'contextProjects', 'contextReasons', 'studyProfile', 'plannedEvents', 'autoJudgeYouTube', 'studyPassCapMinutes', 'studyPlayerEnabled', 'coachInstructions', 'coachPersonality', 'blockedDomains', 'domainLimits', 'blockedApps', 'appLimits', 'appLabels', 'serviceReasons', 'setupComplete', 'entitlement', 'backendUrl', 'leaveDelayMinutes', 'reasonFreeMinutes', 'gatePauseSeconds', 'gateLine', 'setupCompletedAt', 'pendingChanges', 'screenTimeClearPending', 'promptNewApps', 'coachReadsScreen', 'focusSession', 'focusHistory', 'focusPresets'];
   const stored = await getStorage(keys);
   const access = await resolveAIRoute();
   const now = Date.now();
@@ -2559,6 +2666,8 @@ async function getFullConfig() {
     // nothing selected. normalizeLeaveDelay only ever snaps down.
     leaveDelayMinutes: normalizeLeaveDelay(stored.leaveDelayMinutes),
     reasonFreeMinutes: normalizeReasonFreeMinutes(stored.reasonFreeMinutes),
+    gatePauseSeconds: normalizeGatePause(stored.gatePauseSeconds),
+    gateLine: sanitizeGateLine(stored.gateLine),
     setupCompletedAt: Number(stored.setupCompletedAt) || 0,
     screenTimeClearPending: stored.screenTimeClearPending === true,
     promptNewApps: stored.promptNewApps !== false,
@@ -2584,10 +2693,10 @@ function sanitizeLimitsPartRules(limits) {
   const out = {};
   for (const [target, entry] of Object.entries(limits)) {
     if (!entry || typeof entry !== 'object') { out[target] = entry; continue; }
-    const withAccounts = sanitizeLimitsHideUi(
+    const withAccounts = sanitizeLimitsNoPasses(sanitizeLimitsGrayscale(sanitizeLimitsHideUi(
       sanitizeLimitsSchedule(sanitizeLimitsLongerAllowance(sanitizeLimitsRedditAllow(sanitizeLimitsAllowedAccounts(entry)))),
       target
-    );
+    )));
     if (!('scope' in withAccounts) && !('parts' in withAccounts)) { out[target] = withAccounts; continue; }
     const clean = sanitizePartRule(withAccounts);
     const next = { ...withAccounts };
@@ -2673,6 +2782,20 @@ function sanitizeLimitsHideUi(entry, target) {
   return next;
 }
 
+function sanitizeLimitsNoPasses(entry) {
+  if (!('noPasses' in entry) || neverOpens(entry)) return entry;
+  const next = { ...entry };
+  delete next.noPasses;
+  return next;
+}
+
+function sanitizeLimitsGrayscale(entry) {
+  if (!('grayscale' in entry) || grayscaleOf(entry)) return entry;
+  const next = { ...entry };
+  delete next.grayscale;
+  return next;
+}
+
 // The DIRECTION half of the same choke point.
 //
 // A part rule is the one field on a row whose direction is not implied by the
@@ -2740,8 +2863,34 @@ async function limitsForWrite(key, limits) {
   const storedAll = await getStorage([key, listKey]);
   const stored = storedAll[key];
   const existingTargets = new Set(Array.isArray(storedAll[listKey]) ? storedAll[listKey] : []);
-  return holdHideUiDirection(holdRedditAllowDirection(holdAllowedAccountsDirection(
-    holdIntentionDirection(holdPartRuleDirection(cleaned, stored), stored, existingTargets), stored), stored), stored);
+  return holdNoPassesDirection(holdGrayscaleDirection(holdHideUiDirection(holdRedditAllowDirection(holdAllowedAccountsDirection(
+    holdIntentionDirection(holdPartRuleDirection(cleaned, stored), stored, existingTargets), stored), stored), stored), stored), stored);
+}
+
+// Letting a site that never opens have passes again is 'allow_passes'. A map
+// that leaves the site out altogether is the same request made more quietly.
+function holdNoPassesDirection(next, stored) {
+  if (!next || typeof next !== 'object') return next;
+  const out = { ...next };
+  for (const [target, prior] of Object.entries(stored && typeof stored === 'object' ? stored : {})) {
+    if (!neverOpens(prior)) continue;
+    if (!out[target] || typeof out[target] !== 'object') out[target] = prior;
+    else if (!neverOpens(out[target])) out[target] = { ...out[target], noPasses: true };
+  }
+  return out;
+}
+
+// Bringing the colour back waits like any other loosening ('loosen_grayscale').
+function holdGrayscaleDirection(next, stored) {
+  if (!next || typeof next !== 'object') return next;
+  const before = stored && typeof stored === 'object' ? stored : {};
+  const out = {};
+  for (const [target, entry] of Object.entries(next)) {
+    const was = grayscaleOf(before[target]);
+    out[target] = entry && typeof entry === 'object' && isGrayscaleLoosening(was, grayscaleOf(entry))
+      ? { ...entry, grayscale: was } : entry;
+  }
+  return out;
 }
 
 // Turning on an in-page distraction hider is a tightening and saves at once;
@@ -3513,10 +3662,13 @@ async function saveSetup(config) {
 
   await setStorage(write);
   await syncBlockingRules();
+  const nowBlocked = write.blockedDomains || storedDomains;
+  await gateOpenTabs(alreadyComplete ? nowBlocked.filter(d => !storedDomains.includes(d)) : nowBlocked);
   return { ok: true };
 }
 
 async function saveSettings(partial) {
+  let newlyBlocked = [];
   // Written only by this function (see the studyProfile hold below); a caller
   // must not be able to clear it and reopen first-time study-profile setup.
   if (partial && 'studyProfileSeeded' in partial) {
@@ -3537,6 +3689,8 @@ async function saveSettings(partial) {
       partial = { ...partial };
       if (Array.isArray(partial.blockedDomains)) {
         partial.blockedDomains = holdBlockedListDirection(partial.blockedDomains, storedLists.blockedDomains);
+        const before = storedLists.blockedDomains || [];
+        newlyBlocked = partial.blockedDomains.filter(d => !before.includes(d));
       }
       if (Array.isArray(partial.blockedApps)) {
         partial.blockedApps = holdBlockedListDirection(partial.blockedApps, storedLists.blockedApps);
@@ -3581,6 +3735,14 @@ async function saveSettings(partial) {
     const current = normalizeReasonFreeMinutes(currentFree);
     const next = normalizeReasonFreeMinutes(partial.reasonFreeMinutes);
     partial = { ...partial, reasonFreeMinutes: Math.min(current, next) };
+  }
+  // A longer wait at the gate is free; a shorter one is 'shorten_gate_pause'.
+  if (partial && 'gatePauseSeconds' in partial) {
+    const { gatePauseSeconds: currentPause } = await getStorage(['gatePauseSeconds']);
+    partial = { ...partial, gatePauseSeconds: Math.max(normalizeGatePause(currentPause), normalizeGatePause(partial.gatePauseSeconds)) };
+  }
+  if (partial && 'gateLine' in partial) {
+    partial = { ...partial, gateLine: sanitizeGateLine(partial.gateLine) };
   }
   if (partial && 'studyProfile' in partial) {
     const { setupComplete: isSetup = false, studyProfile: storedProfile, studyProfileSeeded } = await getStorage(['setupComplete', 'studyProfile', 'studyProfileSeeded']);
@@ -3667,6 +3829,7 @@ async function saveSettings(partial) {
   if (partial.blockedDomains || partial.domainLimits || partial.plannedEvents) {
     await syncBlockingRules();
   }
+  await gateOpenTabs(newlyBlocked);
   return { ok: true };
 }
 
@@ -3718,6 +3881,9 @@ function sanitizeImportedLimitsEntry(raw, isApp, target) {
     if (posts.length) entry.allowedRedditPosts = posts;
     const hideUi = sanitizeHideUi(raw.hideUi, target);
     if (hideUi.length) entry.hideUi = hideUi;
+    const grayscale = grayscaleOf(raw);
+    if (grayscale) entry.grayscale = grayscale;
+    if (neverOpens(raw)) entry.noPasses = true;
   }
   return entry;
 }
@@ -3754,8 +3920,8 @@ async function importBlocklist(config) {
 
   const stored = await getStorage([
     'setupComplete', 'blockedDomains', 'domainLimits', 'blockedApps', 'appLimits',
-    'appLabels', 'serviceReasons', 'leaveDelayMinutes', 'reasonFreeMinutes',
-    'studyProfile', 'plannedEvents', 'autoJudgeYouTube', 'studyPassCapMinutes', 'studyPlayerEnabled'
+    'appLabels', 'serviceReasons', 'leaveDelayMinutes', 'reasonFreeMinutes', 'gatePauseSeconds',
+    'studyProfile', 'plannedEvents', 'autoJudgeYouTube', 'studyPassCapMinutes', 'studyPlayerEnabled', 'userContext'
   ]);
 
   if (!stored.setupComplete) {
@@ -3792,6 +3958,8 @@ async function importBlocklist(config) {
     if ('focusPresets' in config) write.focusPresets = sanitizeFocusPresets(config.focusPresets);
     if ('coachPersonality' in config) write.coachPersonality = normalizeCoachPersonality(config.coachPersonality);
     if ('leaveDelayMinutes' in config) write.leaveDelayMinutes = normalizeLeaveDelay(config.leaveDelayMinutes);
+    if ('gatePauseSeconds' in config) write.gatePauseSeconds = normalizeGatePause(config.gatePauseSeconds);
+    if ('gateLine' in config) write.gateLine = sanitizeGateLine(config.gateLine);
     if ('reasonFreeMinutes' in config) write.reasonFreeMinutes = normalizeReasonFreeMinutes(config.reasonFreeMinutes);
     await setStorage(write);
     await syncBlockingRules();
@@ -3908,6 +4076,12 @@ async function importBlocklist(config) {
           deferred.push({ changeType: 'loosen_hide_ui', domain: target, newValue: wantHide });
         }
       }
+      if (!isApp && neverOpens(prior) && !neverOpens(candidate)) {
+        deferred.push({ changeType: 'allow_passes', domain: target, newValue: null });
+      }
+      if (!isApp && isGrayscaleLoosening(grayscaleOf(prior), grayscaleOf(candidate))) {
+        deferred.push({ changeType: 'loosen_grayscale', domain: target, newValue: grayscaleOf(candidate) });
+      }
     }
     return nextMap;
   };
@@ -3932,6 +4106,11 @@ async function importBlocklist(config) {
       patch[textKey] = typeof config[textKey] === 'string' ? config[textKey] : '';
     }
   }
+  // What the coach knows about someone changes only in conversation with it
+  // (update_context), so a file may fill it in but not rewrite it.
+  const storedContext = typeof stored.userContext === 'string' ? stored.userContext.trim() : '';
+  const contextKept = !!storedContext && 'userContext' in patch && patch.userContext.trim() !== storedContext;
+  if (storedContext) delete patch.userContext;
   if ('coachPersonality' in config) patch.coachPersonality = normalizeCoachPersonality(config.coachPersonality);
   if ('leaveDelayMinutes' in config) {
     const curDelay = normalizeLeaveDelay(stored.leaveDelayMinutes);
@@ -3947,6 +4126,13 @@ async function importBlocklist(config) {
     patch.reasonFreeMinutes = nextFree;
     if (nextFree > curFree) {
       deferred.push({ changeType: 'increase_reason_free_minutes', domain: null, newValue: nextFree });
+    }
+  }
+  if ('gateLine' in config) patch.gateLine = config.gateLine;
+  if ('gatePauseSeconds' in config) {
+    patch.gatePauseSeconds = normalizeGatePause(config.gatePauseSeconds);
+    if (patch.gatePauseSeconds < normalizeGatePause(stored.gatePauseSeconds)) {
+      deferred.push({ changeType: 'shorten_gate_pause', domain: null, newValue: patch.gatePauseSeconds });
     }
   }
   if ('studyProfile' in config) {
@@ -3995,7 +4181,7 @@ async function importBlocklist(config) {
   for (const item of deferred) {
     await scheduleSettingChange(item);
   }
-  return { ok: true, immediate: deferred.length === 0, deferredCount: deferred.length };
+  return { ok: true, immediate: deferred.length === 0, deferredCount: deferred.length, contextKept };
 }
 
 // A newly installed app that is the same service as a blocked site — the
@@ -4165,7 +4351,7 @@ const APP_CHANGE_TYPES = [
 // render a per-domain usage line, and that nothing may look them up in
 // appLabels.
 const GLOBAL_CHANGE_TYPES = [
-  'disable_all', 'uninstall', 'decrease_leave_delay', 'increase_reason_free_minutes',
+  'disable_all', 'uninstall', 'decrease_leave_delay', 'increase_reason_free_minutes', 'shorten_gate_pause',
   'loosen_study_profile', 'enable_auto_judge_youtube', 'enable_study_player', 'increase_study_pass_cap'
 ];
 
@@ -4350,9 +4536,9 @@ async function evaluateStudyPlayerLink({ tabId, url }) {
   }
 
   // Layer 0d: Pre-declared Planned Event covering youtube.com or YouTube app.
-  const plannedEvent =
+  const plannedEvent = !neverOpens(limitEntryFor(targetDomain, stored)) && (
     activePlannedEventFor(YOUTUBE_DOMAIN, stored.plannedEvents, now, { focusSession: stored.focusSession }) ||
-    activePlannedEventFor(YOUTUBE_APP_PACKAGE, stored.plannedEvents, now, { focusSession: stored.focusSession });
+    activePlannedEventFor(YOUTUBE_APP_PACKAGE, stored.plannedEvents, now, { focusSession: stored.focusSession }));
   if (plannedEvent) {
     return {
       ok: true,
@@ -4494,7 +4680,7 @@ async function judgeYouTubeVideo({ tabId, domain, url, pageContext, manual = fal
   const offerDomain = domain || YOUTUBE_DOMAIN;
   const stored = await getStorage([
     'autoJudgeYouTube', 'studyProfile', 'studyPassCapMinutes', 'contextProjects',
-    'userContext', 'fastModel', 'focusSession'
+    'userContext', 'fastModel', 'focusSession', 'domainLimits'
   ]);
   const autoEnabled = stored.autoJudgeYouTube === true;
   if (!manual && !autoEnabled) {
@@ -4503,6 +4689,8 @@ async function judgeYouTubeVideo({ tabId, domain, url, pageContext, manual = fal
   if (isFocusSessionActive(stored.focusSession, Date.now())) {
     return { status: 'focus_active' };
   }
+  // No verdict could open it, so do not spend one.
+  if (neverOpens(limitEntryFor(offerDomain, stored))) return { status: 'ineligible' };
 
   let pageCtx = (pageContext && typeof pageContext === 'object') ? { ...pageContext } : null;
   let resolvedUrl = typeof url === 'string' && url ? url : (pageCtx && pageCtx.url ? pageCtx.url : '');
@@ -4690,6 +4878,7 @@ async function claimStudyPass({ tabId, domain, scopeKey, studyPlayer = false }) 
   verifiedStudyOffers.delete(`any:${cleanKey}`);
   const sessionKey = sessionKeyFor(tabId, domain, { studyPlayer });
   if (!sessionKey) return { denied: 'no session target' };
+  if (neverOpens(limitEntryFor(domain, await getStorage(['domainLimits'])))) return { denied: 'blocked' };
   const grantedSession = await grantSession({
     sessionKey,
     tabId,
@@ -4854,6 +5043,10 @@ async function handleChat({ tabId, mode, domain, isApp, appLabel, userMessage, c
         focusSession: focusLive
       };
     }
+  }
+  // Nothing to talk about, and no credit to spend finding that out.
+  if ((mode === 'gate' || mode === 'checkin') && neverOpens(limitEntryFor(domain, await getStorage(['domainLimits'])))) {
+    return { error: `You set ${domain} to never open. You can change that in Settings.` };
   }
   // What the user said this particular service is for, written during setup
   // when they were nowhere near it. One lookup covers both gates: `domain` is
@@ -5071,6 +5264,7 @@ async function handleChat({ tabId, mode, domain, isApp, appLabel, userMessage, c
     const isStudyProfileChange = changeType === 'loosen_study_profile';
     const isRedditChange = changeType === 'allow_reddit';
     const isHideUiChange = changeType === 'loosen_hide_ui';
+    const isGrayscaleChange = changeType === 'loosen_grayscale';
     // The leaving conversation is about the install, not about a target, so it
     // is the one settings gate that needs the aggregate picture: how long they
     // have been at this and how much is on their list. Read only for the two
@@ -5111,7 +5305,8 @@ async function handleChat({ tabId, mode, domain, isApp, appLabel, userMessage, c
                   : isPlaylistChange ? describeAllowedPlaylistsForHuman(currentValue, displayName)
                     : isStudyProfileChange ? describeStudyProfileForHuman(currentValue)
                       : isRedditChange ? describeRedditAllowForHuman(currentValue)
-                        : isHideUiChange ? describeHideUiForHuman(currentValue, displayName, domain) : currentValue,
+                        : isHideUiChange ? describeHideUiForHuman(currentValue, displayName, domain)
+                          : isGrayscaleChange ? describeGrayscale(currentValue) : currentValue,
       newValue: isScopeChange ? describeScopeForHuman(newValue, displayName)
         : isIntentionChange ? describeIntentionForHuman(newValue)
           : isLongerAllowanceChange ? describeLongerAllowance(unwrapLonger(newValue))
@@ -5129,7 +5324,8 @@ async function handleChat({ tabId, mode, domain, isApp, appLabel, userMessage, c
                         posts: sanitizeAllowedRedditPosts((currentValue && currentValue.posts) || [])
                           .concat(sanitizeAllowedRedditPosts(newValue && newValue.posts))
                       })
-                        : isHideUiChange ? describeHideUiForHuman(newValue, displayName, domain) : newValue,
+                        : isHideUiChange ? describeHideUiForHuman(newValue, displayName, domain)
+                          : isGrayscaleChange ? describeGrayscale(newValue) : newValue,
       userContext,
       contextProjects,
       contextReasons,
@@ -5413,6 +5609,8 @@ async function handleChat({ tabId, mode, domain, isApp, appLabel, userMessage, c
       else if (changeType === 'enable_study_player') acceptanceFallback = `Alright, Watch with Intention is back on.`;
       else if (changeType === 'increase_study_pass_cap') acceptanceFallback = `Alright, I've raised the maximum study pass length.`;
       else if (changeType === 'allow_reddit') acceptanceFallback = 'Alright, those Reddit pages stay open from now on.';
+      else if (changeType === 'allow_passes') acceptanceFallback = `Okay, ${displayName} can be opened again, within the allowance you set for it.`;
+      else if (changeType === 'loosen_grayscale') acceptanceFallback = `Okay, ${displayName} is ${describeGrayscale(newValue)} from now on.`;
       else if (changeType === 'loosen_hide_ui') acceptanceFallback = `Okay, I've updated which distractions are hidden on ${displayName}.`;
       else if (changeType === 'disable_all') acceptanceFallback = `Understood, I've turned off blocking for now. Be intentional with it.`;
       // Two shapes, because approving a removal with a cool-off set does not
@@ -5425,6 +5623,7 @@ async function handleChat({ tabId, mode, domain, isApp, appLabel, userMessage, c
           : `Understood. I've stepped out of the way. Go ahead and remove it. Look after yourself.`;
       }
       else if (changeType === 'decrease_leave_delay') acceptanceFallback = `Alright, I've shortened the wait on removing Intention.`;
+      else if (changeType === 'shorten_gate_pause') acceptanceFallback = `Alright, the wait at the gate is shorter from now on.`;
       else if (changeType === 'increase_reason_free_minutes') acceptanceFallback = `Alright, short visits can run longer before I ask why.`;
       else acceptanceFallback = `Okay, I'm convinced. I've made that change.`;
     }
@@ -5854,6 +6053,28 @@ async function applySettingChange({ domain, changeType, newValue }) {
     return { changeType, domain, domainLimits: limits, hideUi: nextHide };
   }
 
+  if (changeType === 'allow_passes') {
+    if (!neverOpens(domainLimits[domain])) return null;
+    const entry = { ...domainLimits[domain] };
+    delete entry.noPasses;
+    const limits = { ...domainLimits, [domain]: entry };
+    await setStorage({ domainLimits: limits });
+    await syncBlockingRules();
+    return { changeType, domain, domainLimits: limits, intention: resolveIntention(entry) };
+  }
+
+  if (changeType === 'loosen_grayscale') {
+    const current = domainLimits[domain];
+    const next = grayscaleOf({ grayscale: newValue });
+    if (!current || !isGrayscaleLoosening(grayscaleOf(current), next)) return null;
+    const entry = { ...current };
+    if (next) entry.grayscale = next;
+    else delete entry.grayscale;
+    const limits = { ...domainLimits, [domain]: entry };
+    await setStorage({ domainLimits: limits });
+    return { changeType, domain, domainLimits: limits, grayscale: next };
+  }
+
   if (changeType === 'allow_reddit') {
     if (!domain || !redditSupportedFor(domain)) return null;
     const addsSubs = sanitizeAllowedSubreddits(newValue && newValue.subreddits);
@@ -5951,6 +6172,14 @@ async function applySettingChange({ domain, changeType, newValue }) {
     return { changeType, leaveDelayMinutes: next, previousLeaveDelayMinutes: current };
   }
 
+  if (changeType === 'shorten_gate_pause') {
+    const { gatePauseSeconds } = await getStorage(['gatePauseSeconds']);
+    const next = normalizeGatePause(newValue);
+    if (next >= normalizeGatePause(gatePauseSeconds)) return null;
+    await setStorage({ gatePauseSeconds: next });
+    return { changeType, gatePauseSeconds: next };
+  }
+
   // Letting longer visits through without a reason. Refused unless it really
   // is a raise, for the same no-op-approval reason as the branch above.
   if (changeType === 'increase_reason_free_minutes') {
@@ -5972,6 +6201,10 @@ async function applySettingChange({ domain, changeType, newValue }) {
 // keeps that tally — see the note there. Nothing passes it any more: every
 // grant is a normal grant now, so every grant counts against the daily cap.
 async function grantSession({ sessionKey, tabId, domain, isApp, minutes, reason, scope, negotiated, category, source, startedOn, wallExpiresAt, androidForegroundTime, studyPlayer = false }) {
+  // Every way of being given time ends here, so this is where "never" holds.
+  // The callers all check first, to be able to say so; this is for the one
+  // that is added later and does not.
+  if (neverOpens(limitEntryFor(domain, await getStorage(['domainLimits'])))) throw new Error('This site never opens.');
   const cat = normalizeSessionCategory(category);
   const isWaste = isWasteCategory(cat);
   const grantOptions = {};
@@ -6077,6 +6310,7 @@ async function intentionGrantUnlocked({ tabId, domain, isApp, reason, minutes, u
   }
 
   const intention = await getIntention(domain);
+  if (intention.noPasses) return { denied: 'blocked', intention };
   if (useLongerAllowance) {
     const longer = intention.longerAllowance;
     if (!longer || !longer.enabled || !longer.available) {
@@ -6272,8 +6506,8 @@ const DEFERRED_CHANGE_TYPES = [
   'loosen_longer_allowance', 'loosen_app_longer_allowance',
   'loosen_schedule', 'loosen_app_schedule',
   'narrow_block_scope', 'narrow_app_block_scope', 'allow_accounts', 'allow_channel_ids', 'allow_playlists',
-  'allow_reddit', 'loosen_hide_ui', 'disable_all', 'decrease_leave_delay',
-  'increase_reason_free_minutes', 'loosen_study_profile', 'enable_auto_judge_youtube', 'enable_study_player', 'increase_study_pass_cap'
+  'allow_reddit', 'loosen_hide_ui', 'loosen_grayscale', 'allow_passes', 'disable_all', 'decrease_leave_delay',
+  'increase_reason_free_minutes', 'shorten_gate_pause', 'loosen_study_profile', 'enable_auto_judge_youtube', 'enable_study_player', 'increase_study_pass_cap'
 ];
 
 async function requestSettingChange({ changeType, domain, newValue }) {
@@ -6378,7 +6612,9 @@ async function dropSupersededRaises(partial) {
   const sitesSchedule = changedBy('domainLimits', scheduleChanged);
   const appsSchedule = changedBy('appLimits', scheduleChanged);
   const sitesHideUi = changedBy('domainLimits', hideUiChanged);
-  if (!sitesBase.size && !appsBase.size && !sitesLonger.size && !appsLonger.size && !sitesSchedule.size && !appsSchedule.size && !sitesHideUi.size) return;
+  const sitesNoPasses = changedBy('domainLimits', (a, b) => !neverOpens(a) && neverOpens(b));
+  const sitesGrayscale = changedBy('domainLimits', (a, b) => grayscaleOf(a) !== grayscaleOf(b));
+  if (!sitesBase.size && !appsBase.size && !sitesLonger.size && !appsLonger.size && !sitesSchedule.size && !appsSchedule.size && !sitesHideUi.size && !sitesGrayscale.size && !sitesNoPasses.size) return;
   await mutateStorage('pendingChanges', (current) => (Array.isArray(current) ? current : []).filter(p => !(
     p && ((p.changeType === 'increase_limit' && sitesBase.has(p.domain)) ||
           (p.changeType === 'increase_app_limit' && appsBase.has(p.domain)) ||
@@ -6386,7 +6622,9 @@ async function dropSupersededRaises(partial) {
           (p.changeType === 'loosen_app_longer_allowance' && appsLonger.has(p.domain)) ||
           (p.changeType === 'loosen_schedule' && sitesSchedule.has(p.domain)) ||
           (p.changeType === 'loosen_app_schedule' && appsSchedule.has(p.domain)) ||
-          (p.changeType === 'loosen_hide_ui' && sitesHideUi.has(p.domain)))
+          (p.changeType === 'loosen_hide_ui' && sitesHideUi.has(p.domain)) ||
+          (p.changeType === 'loosen_grayscale' && sitesGrayscale.has(p.domain)) ||
+          (p.changeType === 'allow_passes' && sitesNoPasses.has(p.domain)))
   )), []);
 }
 

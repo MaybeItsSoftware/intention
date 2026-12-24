@@ -98,6 +98,16 @@
         <p class="setup-aside" id="setup-sites-empty-hint">Pick at least one site or app to carry on.</p>
       </section>
 
+      <section class="setup-step setup-page" id="setup-step-time" hidden>
+        <h3 class="setup-question">How long do they take on a normal day?</h3>
+        <div class="setup-minutes" id="setup-time-choices" role="group" aria-label="Time on a normal day"></div>
+        <div class="setup-year" id="setup-time-year" aria-live="polite" hidden>
+          <span class="setup-counter-value" id="setup-time-days"></span>
+          <span class="setup-counter-unit">waking days a year</span>
+          <p class="setup-sum" id="setup-time-hours"></p>
+        </div>
+      </section>
+
       <section class="setup-step setup-page" id="setup-step-intention" hidden>
         <span class="setup-mark" id="setup-intention-mark" aria-hidden="true"></span>
         <h3 class="setup-question" id="setup-intention-question"></h3>
@@ -398,6 +408,8 @@
               <h3 class="usage-recent-heading">Recent days</h3>
               <ul id="usage-log-list" class="history-list"></ul>
               <button type="button" id="usage-log-more" class="history-more" hidden>Show all 30 days</button>
+              <button type="button" id="usage-csv-btn" class="secondary usage-csv-btn" hidden>Download as CSV</button>
+              <div id="usage-csv-status" class="status" role="status" aria-live="polite"></div>
             </section>
 
             <section class="card" id="screen-read-card" data-section="coach" hidden>
@@ -558,6 +570,22 @@
               <h2>Reasons</h2>
               <p class="subtitle">Short visits open with a tap. Anything longer asks what it is for. Asking sooner saves now; asking later is saved for tomorrow.</p>
               <div id="reason-free-control"></div>
+            </section>
+
+            <section class="card" id="gate-card" data-section="intentions">
+              <h2>At the gate</h2>
+              <div class="gate-fields">
+                <div class="planned-field">
+                  <label for="gate-pause-select" class="micro-label">Wait before a site can be opened</label>
+                  <select id="gate-pause-select"></select>
+                </div>
+                <div class="planned-field">
+                  <label for="gate-line-input" class="micro-label">A line to yourself</label>
+                  <input type="text" id="gate-line-input" maxlength="140" placeholder="e.g. Is this what you sat down to do?" aria-describedby="gate-line-help">
+                  <p class="gate-line-help" id="gate-line-help">{used_today} and {left_today} become today’s numbers.</p>
+                </div>
+              </div>
+              <div id="gate-status" class="status" role="status" aria-live="polite"></div>
             </section>
 
             <section class="card" id="planned-events-card" data-section="intentions">
