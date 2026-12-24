@@ -3479,6 +3479,16 @@ describe('the gate backstop', () => {
       expect(gated()).toEqual([1, 2]);
     });
 
+    // coaching.js closes a second gate for a site unless it is marked.
+    it('marks the gates over them to stay, and not an ordinary one', async () => {
+      const { ctx, chrome } = load();
+      await ctx.saveSetup({ blockedDomains: ['instagram.com'], blockedApps: [] });
+      await ctx.gateTabOnReturn(2);
+      await ctx.enforceGateBackstop(1, PAGE);
+      const marks = chrome.tabs._updates.map(u => new URL(u.props.url).searchParams.get('kept'));
+      expect(marks).toEqual(['1', '1', null]);
+    });
+
     it('leaves a tab that has gone somewhere else by the time they return to it', async () => {
       const { ctx, chrome, gated } = load();
       await ctx.saveSetup({ blockedDomains: ['instagram.com'], blockedApps: [] });

@@ -108,7 +108,9 @@ let intendedUrl = '';
 // fired into a tab that is about to close itself would burn a request for
 // nothing. Resolves true when this tab is the duplicate (window.close()
 // already called); a hung check falls through as false via the timeout.
-const dupCheckPromise = sendTabMessage({ action: 'checkDuplicateCoaching', domain }, 10000)
+// A gate put over a tab that was already open (`kept`) is never the duplicate:
+// closing it would close the user's own tab.
+const dupCheckPromise = urlParams.get('kept') === '1' ? Promise.resolve(false) : sendTabMessage({ action: 'checkDuplicateCoaching', domain }, 10000)
   .then((resp) => {
     if (resp?.duplicate) {
       window.close();

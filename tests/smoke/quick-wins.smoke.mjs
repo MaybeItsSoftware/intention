@@ -87,13 +87,21 @@ async function main() {
       !!await until(async () => inFront.url().startsWith(gate)), inFront.url());
     await inFront.waitForTimeout(500);
     record('and leaves the one behind it where it was', behind.url() === site, behind.url());
-    await inFront.close();
+    // With the first gate still open: a second gate for a site normally closes
+    // itself, which here would take a page the user had open with it.
     await settings.evaluate(async (url) => {
       const tab = (await chrome.tabs.query({})).find(t => t.url === url);
       await chrome.tabs.update(tab.id, { active: true });
     }, site);
     record('until you go back to it', !!await until(async () => behind.url().startsWith(gate)), behind.url());
-    await behind.close();
+    await settings.waitForTimeout(2000); // long enough for the duplicate check
+    record('where it stays open, though the first gate is too', !behind.isClosed() && !inFront.isClosed(),
+      `second closed: ${behind.isClosed()}, first closed: ${inFront.isClosed()}`);
+    const active = await settings.evaluate(async () => (await chrome.tabs.query({ active: true }))[0]?.id);
+    const second = behind.isClosed() ? null : await behind.evaluate(async () => (await chrome.tabs.getCurrent()).id);
+    record('and you are still on it', second !== null && active === second, `active ${active}, second ${second}`);
+    await inFront.close();
+    if (!behind.isClosed()) await behind.close();
 
     // ── Outside its hours a site stays open, past the backstop's grace.
     const farOff = { days: [(new Date().getDay() + 3) % 7], startMinutes: 540, endMinutes: 1020 };

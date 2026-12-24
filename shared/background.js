@@ -237,12 +237,14 @@ async function domainToGateInTab(tabId, url) {
   return matchedDomain;
 }
 
-async function enforceGateBackstop(tabId, url) {
+// `alreadyOpen`: the tab held a page before its site was blocked. Its gate says
+// so (`kept`), and coaching.js then never closes it as a duplicate.
+async function enforceGateBackstop(tabId, url, { alreadyOpen = false } = {}) {
   const matchedDomain = await domainToGateInTab(tabId, url);
   if (!matchedDomain) return;
   console.warn(INT_LOG, 'gate backstop firing for', matchedDomain, '- the page never reported an overlay');
   await chrome.tabs.update(tabId, {
-    url: chrome.runtime.getURL(`coaching.html?domain=${encodeURIComponent(matchedDomain)}`)
+    url: chrome.runtime.getURL(`coaching.html?domain=${encodeURIComponent(matchedDomain)}${alreadyOpen ? '&kept=1' : ''}`)
   });
 }
 
@@ -254,10 +256,12 @@ async function enforceGateBackstop(tabId, url) {
 // as long as they liked. Nothing is asked of the page here for that reason.
 //
 // The tab in front goes to the gate now. One behind it goes when they switch to
-// it: sending every tab there at once would open several gates for one site,
-// and the duplicate check in coaching.js closes all but the first, taking the
-// user's tabs with it. The ids live in navStore because the worker will have
-// been torn down long before some of them are looked at.
+// it, so that one site does not start several conversations at once. Several of
+// these gates can still be open together (two windows, or a second tab visited
+// before the first gate is dealt with), so they are marked to stay: the
+// duplicate check would otherwise close a tab the user had open. The ids live
+// in navStore because the worker will have been torn down long before some of
+// them are looked at.
 async function gateOpenTabs(domains) {
   if (!Array.isArray(domains) || !domains.length) return;
   let tabs = [];
@@ -272,7 +276,7 @@ async function gateOpenTabs(domains) {
     try {
       const host = new URL(tab.url).hostname;
       if (!domains.some(d => hostMatchesDomain(host, d))) continue;
-      if (tab.active) await enforceGateBackstop(tab.id, tab.url);
+      if (tab.active) await enforceGateBackstop(tab.id, tab.url, { alreadyOpen: true });
       else later.push(tab.id);
     } catch (e) {
       console.warn(INT_LOG, 'could not gate an open tab:', e);
@@ -308,7 +312,7 @@ async function gateTabOnReturn(tabId) {
   if (!waiting.includes(tabId)) return;
   await writeTabsToGate(waiting.filter(id => id !== tabId));
   const tab = await chrome.tabs.get(tabId);
-  await enforceGateBackstop(tabId, tab.url);
+  await enforceGateBackstop(tabId, tab.url, { alreadyOpen: true });
 }
 
 if (typeof chrome !== 'undefined' && chrome.tabs?.onActivated) {
