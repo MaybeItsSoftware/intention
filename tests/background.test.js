@@ -3415,6 +3415,25 @@ describe('the gate backstop', () => {
     expect(chrome.tabs._updates).toHaveLength(0);
   });
 
+  // Outside its hours the page is open and never reports an overlay; reading
+  // that as a failed one pulled the tab to the gate three seconds after load.
+  it('leaves a site alone outside its blocking hours, and still covers it inside them', async () => {
+    const today = new Date().getDay();
+    const on = (days) => ({
+      ...BLOCKED,
+      domainLimits: { 'instagram.com': { maxGrants: 1, passMinutes: 5, schedule: { days, startMinutes: 0, endMinutes: 1440 } } }
+    });
+    const outside = loadBackground({ seed: on([(today + 3) % 7]) });
+    withTab(outside.chrome, 4, PAGE);
+    await outside.ctx.enforceGateBackstop(4, PAGE);
+    expect(outside.chrome.tabs._updates).toHaveLength(0);
+
+    const inside = loadBackground({ seed: on([today]) });
+    withTab(inside.chrome, 4, PAGE);
+    await inside.ctx.enforceGateBackstop(4, PAGE);
+    expect(inside.chrome.tabs._updates).toHaveLength(1);
+  });
+
   it('leaves a tab that has moved on since it was scheduled', async () => {
     const { ctx, chrome } = loadBackground({ seed: BLOCKED });
     withTab(chrome, 4, 'https://example.com/');
