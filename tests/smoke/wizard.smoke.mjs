@@ -368,7 +368,7 @@ async function main() {
     record('and leaves it unticked by default',
       !(await page.locator('#setup-auto-judge-yt').isChecked()));
     record('and says what is sent where',
-      /sends its title.*AI model/s.test(await page.locator('#setup-auto-judge-yt-sub').textContent()));
+      /sends its title[\s\S]*(AI model|own AI provider)[\s\S]*nothing is sent/i.test(await page.locator('#setup-auto-judge-yt-sub').textContent()));
     await page.locator('#setup-auto-judge-yt').check();
 
     await next(page);

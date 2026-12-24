@@ -1244,7 +1244,7 @@ html:has(#setup-view:not([hidden])) .container {
   display: flex;
   gap: 12px;
   align-items: flex-start;
-  margin: 20px 0 0;
+  margin: 12px 0 0;
   max-width: 52ch;
   cursor: pointer;
 }
@@ -1258,7 +1258,7 @@ html:has(#setup-view:not([hidden])) .container {
 }
 .setup-optin-text { display: flex; flex-direction: column; gap: 4px; }
 .setup-optin-title { font-size: 15px; font-weight: 700; }
-.setup-optin-sub { font-size: 13px; line-height: 1.5; color: var(--text-muted); }
+.setup-optin-sub { font-size: 13px; line-height: 1.4; color: var(--text-muted); }
 
 .setup-welcome .setup-question { font-size: 36px; }
 

@@ -282,7 +282,7 @@ async function renderAutoJudgeOptIn() {
   if (!box) return;
   if (BYOK_IS_PRIMARY) {
     const sub = document.getElementById('setup-auto-judge-yt-sub');
-    if (sub) sub.textContent = 'If you tick this, whenever you open a blocked YouTube video Intention sends its title, channel, length, category and description, with your modules, projects and “about you” notes, straight to your own AI provider. If it looks like a lecture or study video, you get a 1-tap study pass. Nothing is sent if you leave it unticked. You can change this later in Settings → Coach.';
+    if (sub) sub.textContent = 'If ticked, when you open a blocked YouTube video Intention sends its title, channel, length, category and description, plus your modules, projects and \u201cabout you\u201d notes, straight to your own AI provider, so study videos get a 1-tap pass. Unticked, nothing is sent. Change it any time in Settings \u2192 Coach.';
   }
   if (setupAutoJudgeYouTube === null) {
     let stored = false;
