@@ -15,6 +15,7 @@ import android.webkit.WebViewClient
 import android.widget.Button
 import android.widget.TextView
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
@@ -77,6 +78,7 @@ class MainActivity : AppCompatActivity() {
         // IntentionAccessibilityService.onServiceConnected. Native-only, so
         // kept out of intention_prefs, which the background WebView owns.
         private const val SETUP_PREFS = "intention_setup"
+        private const val STATE_DISCLOSURE_SHOWN = "a11y_disclosure_shown"
         private const val KEY_RETURN_REQUESTED_AT = "a11y_return_requested_at"
         private const val RETURN_WINDOW_MS = 10 * 60 * 1000L
 
@@ -117,17 +119,37 @@ class MainActivity : AppCompatActivity() {
     // rules at the head of AppParts.kt), so it is worth a permanent place above
     // the settings UI rather than a toast that vanishes.
     private lateinit var partsWarning: View
-    // The gate has two faces: first-run setup (switch off) and "blocking has
-    // stopped" (switch on, service not running — see ServiceHealth). Kept as
-    // fields so onResume can turn one into the other.
+    // The gate has four faces: first-run setup (switch off), switched off by
+    // the phone's battery saving, "blocking has stopped" (switch on, service
+    // not running — see ServiceHealth), and "not agreed" (switch on/running,
+    // user has not agreed to the current disclosure). Kept as fields so
+    // onResume can turn one into another.
     private lateinit var gateTitle: TextView
     private lateinit var gateText: TextView
     private lateinit var gateSteps: TextView
     private lateinit var gateButton: Button
+    private lateinit var gateRecheckBtn: Button
     private lateinit var gateShareBtn: Button
-    private enum class GateFace { SETUP, OFF_BY_PHONE, STOPPED }
+    private enum class GateFace { SETUP, OFF_BY_PHONE, STOPPED, NOT_AGREED }
     private var gateFace = GateFace.SETUP
     private val gateShowsStopped get() = gateFace == GateFace.STOPPED
+    private var disclosureShownForGrandfathered = false
+    private var launchedForLeave = false
+    private var notifyConsentOnResume = false
+    private val disclosureLauncher = registerForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        notifyConsentOnResume = true
+        notifyWebConsent()
+        if (result.resultCode == RESULT_OK &&
+            ServiceHealth.status(this) != ServiceHealth.Status.RUNNING
+        ) {
+            requestReturn(this)
+            openAccessibilitySettings()
+        } else {
+            refreshAccessibilityState()
+        }
+    }
     private val handler = android.os.Handler(android.os.Looper.getMainLooper())
     private val gateRecheck = Runnable { if (!isFinishing) refreshAccessibilityState() }
     private lateinit var partsWarningTitle: TextView
@@ -215,9 +237,9 @@ class MainActivity : AppCompatActivity() {
             }
             setTextColor(android.graphics.Color.WHITE)
             setOnClickListener {
-                // The disclosure is for turning it on. Restarting a stopped
-                // service is a switch the user already agreed to.
-                if (gateShowsStopped) {
+                // On the STOPPED face go straight to Settings only when consent
+                // is already in place; otherwise show the disclosure first.
+                if (gateShowsStopped && A11yConsent.serviceAllowed(this@MainActivity)) {
                     requestReturn(this@MainActivity)
                     openAccessibilitySettings()
                 } else {
@@ -280,6 +302,7 @@ class MainActivity : AppCompatActivity() {
         gateText = alertText
         gateSteps = stepsText
         gateButton = enableServiceBtn
+        gateRecheckBtn = recheckBtn
         gateShareBtn = shareDiagnosticsBtn
 
         overlayPrompt = buildOverlayPrompt()
@@ -359,6 +382,10 @@ class MainActivity : AppCompatActivity() {
             finish()
         }, "AndroidInterface")
 
+        // Remember EXTRA_LEAVE before loadOptionsPage removes the one-shot extra.
+        launchedForLeave = intent.getBooleanExtra(EXTRA_LEAVE, false)
+        disclosureShownForGrandfathered =
+            savedInstanceState?.getBoolean(STATE_DISCLOSURE_SHOWN) ?: false
         loadOptionsPage(intent)
     }
 
@@ -377,6 +404,7 @@ class MainActivity : AppCompatActivity() {
         // wizard keeps its draft in memory, so a free reload every time
         // somebody tapped home and came back would silently restart it.
         val leave = intent.getBooleanExtra(EXTRA_LEAVE, false)
+        if (leave) launchedForLeave = true
         val section = intent.getStringExtra(EXTRA_SECTION)
         val newAppPkg = intent.getStringExtra(EXTRA_NEW_APP_PKG)
         if (leave || section != null || newAppPkg != null) loadOptionsPage(intent)
@@ -889,10 +917,21 @@ class MainActivity : AppCompatActivity() {
         super.onDestroy()
     }
 
+    // Survives recreation, so backing out of the disclosure after a rotation
+    // does not bring it straight back.
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putBoolean(STATE_DISCLOSURE_SHOWN, disclosureShownForGrandfathered)
+    }
+
     override fun onResume() {
         super.onResume()
         sweepForPurchasesOnReturn()
         refreshAccessibilityState()
+        if (notifyConsentOnResume) {
+            notifyConsentOnResume = false
+            notifyWebConsent()
+        }
     }
 
     override fun onPause() {
@@ -924,6 +963,15 @@ class MainActivity : AppCompatActivity() {
             // gate is a hard stop: nothing else belongs on top of it.
             partsWarning.visibility = View.GONE
             paintSystemBars(gate = true)
+        } else if (!A11yConsent.serviceAllowed(this)) {
+            setGateFace(GateFace.NOT_AGREED)
+            handler.removeCallbacks(gateRecheck)
+            accessibilityGate.visibility = View.VISIBLE
+            webView.visibility = View.GONE
+            overlayPrompt.visibility = View.GONE
+            batteryPrompt.visibility = View.GONE
+            partsWarning.visibility = View.GONE
+            paintSystemBars(gate = true)
         } else {
             paintSystemBars(gate = false)
             accessibilityGate.visibility = View.GONE
@@ -946,6 +994,18 @@ class MainActivity : AppCompatActivity() {
                 } else {
                     View.GONE
                 }
+            // Existing (grandfathered) users: blocking stays on, and we ask
+            // them to review and agree to the updated disclosure once per
+            // activity instance (never looping after Back, and never over the
+            // leaving conversation).
+            if (!disclosureShownForGrandfathered &&
+                !launchedForLeave &&
+                A11yConsent.needsDisclosure(this) &&
+                !A11yConsent.declined(this)
+            ) {
+                disclosureShownForGrandfathered = true
+                showAccessibilityDisclosure()
+            }
         }
     }
 
@@ -1033,41 +1093,29 @@ class MainActivity : AppCompatActivity() {
         (value * resources.displayMetrics.density).toInt()
 
     // Google Play's prominent disclosure for the AccessibilityService API. The
-    // policy's four rules, and how each is met:
-    //   - shown before the permission is requested: this is the only path to
-    //     openAccessibilitySettings, and it runs on every tap, not once;
-    //   - affirmative action: only the Agree button opens Settings;
-    //   - leaving is not consent: not cancelable, so back and tapping outside
-    //     do nothing, and "No thanks" is an explicit second button;
-    //   - nothing auto-dismisses or times out.
+    // policy's rules, and how each is met:
+    //   - shown in-app before the permission is requested: launching the
+    //     full-screen AccessibilityDisclosureActivity is the only path to
+    //     openAccessibilitySettings (except restarting a stopped service the
+    //     user has already agreed to);
+    //   - affirmative action: only tapping Agree records consent and proceeds
+    //     to Settings when the service is not yet running;
+    //   - leaving is not consent: System Back finishes with RESULT_CANCELED
+    //     without recording consent, and "No thanks" explicitly declines;
+    //   - nothing auto-dismisses or times out;
+    //   - optional on-screen text starts unchecked, and the service reads
+    //     nothing without consent (A11yConsent).
     // The wording lives in strings.xml beside the service description it
-    // summarises, so the two are edited together.
-    private fun showAccessibilityDisclosure() {
+    // matches, so the two are edited together.
+    fun showAccessibilityDisclosure() {
         if (isFinishing || isDestroyed) return
-        val dialog = androidx.appcompat.app.AlertDialog.Builder(this)
-            .setTitle(R.string.a11y_disclosure_title)
-            .setMessage(R.string.a11y_disclosure_body)
-            .setCancelable(false)
-            .setPositiveButton(R.string.a11y_disclosure_agree) { d, _ ->
-                d.dismiss()
-                requestReturn(this)
-                openAccessibilitySettings()
-            }
-            .setNegativeButton(R.string.a11y_disclosure_decline) { d, _ ->
-                d.dismiss()
-                android.widget.Toast.makeText(
-                    this, R.string.a11y_declined_notice, android.widget.Toast.LENGTH_LONG
-                ).show()
-            }
-            .create()
-        dialog.setCanceledOnTouchOutside(false)
-        dialog.show()
-        // The theme's colorAccent is a near-white meant for the dark gate, so
-        // on a light phone the default button text would all but vanish. Both
-        // buttons get the primary colour, so neither reads as the lesser choice.
-        val azure = android.graphics.Color.parseColor(COLOR_AZURE)
-        dialog.getButton(android.content.DialogInterface.BUTTON_POSITIVE)?.setTextColor(azure)
-        dialog.getButton(android.content.DialogInterface.BUTTON_NEGATIVE)?.setTextColor(azure)
+        disclosureLauncher.launch(Intent(this, AccessibilityDisclosureActivity::class.java))
+    }
+
+    private fun notifyWebConsent() {
+        if (::webView.isInitialized) {
+            webView.evaluateJavascript("window.dispatchEvent(new Event('intention:consent'))", null)
+        }
     }
 
     // Deep-links to Intention's own toggle where supported; some OEM skins
@@ -1098,7 +1146,15 @@ class MainActivity : AppCompatActivity() {
     private fun setGateFace(face: GateFace) {
         if (face == gateFace) return
         gateFace = face
-        if (face == GateFace.OFF_BY_PHONE) {
+        if (face == GateFace.NOT_AGREED) {
+            gateTitle.text = "Agree before Intention can block"
+            gateText.text = "Intention's Accessibility switch is on, but it isn't reading anything or blocking until you agree to how it's used."
+            gateSteps.text = ""
+            gateSteps.visibility = View.GONE
+            gateButton.text = "Review and agree"
+            gateRecheckBtn.visibility = View.GONE
+            gateShareBtn.visibility = View.GONE
+        } else if (face == GateFace.OFF_BY_PHONE) {
             // Still the disclosure on the button: the switch is off, so this
             // is turning it on, which Play wants consented to every time.
             gateTitle.text = "Your phone turned Intention off"
@@ -1106,7 +1162,9 @@ class MainActivity : AppCompatActivity() {
                 "likely by your phone's battery saving, so nothing is being blocked right now."
             gateSteps.text = SETUP_STEPS + "\n\n" +
                 "4.  Back here, tap \"Open battery settings\" so it doesn't happen again"
+            gateSteps.visibility = View.VISIBLE
             gateButton.text = "Turn on Accessibility"
+            gateRecheckBtn.visibility = View.VISIBLE
             gateShareBtn.visibility = View.VISIBLE
         } else if (face == GateFace.STOPPED) {
             gateTitle.text = "Blocking has stopped"
@@ -1115,14 +1173,18 @@ class MainActivity : AppCompatActivity() {
             gateSteps.text = "1.  Tap the button below\n\n" +
                 "2.  Find Intention (on Samsung it's under \"Installed apps\"), turn it off, then on again\n\n" +
                 "3.  Intention reopens by itself"
+            gateSteps.visibility = View.VISIBLE
             gateButton.text = "Open Accessibility settings"
+            gateRecheckBtn.visibility = View.VISIBLE
             gateShareBtn.visibility = View.VISIBLE
         } else {
             gateTitle.text = "Turn on Accessibility for Intention"
             gateText.text = "Intention blocks apps and sites by noticing which one is open. " +
                 "Android only allows that through the Accessibility permission."
             gateSteps.text = SETUP_STEPS
+            gateSteps.visibility = View.VISIBLE
             gateButton.text = "Turn on Accessibility"
+            gateRecheckBtn.visibility = View.VISIBLE
             gateShareBtn.visibility = View.GONE
         }
     }

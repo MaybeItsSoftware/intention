@@ -108,9 +108,9 @@ class IntentionAccessibilityService : AccessibilityService() {
         // LEAVING: INTERPOSING WHEN THE USER HEADS FOR UNINSTALL
         // ===================================================================
         //
-        // The boundary first, because it is the licence to ship any of this:
-        // the coach NEVER reads an accessibility node, and NEVER drives an
-        // accessibility action. Everything below answers exactly one question
+        // The boundary for the leaving detector: it never passes Settings
+        // nodes to the coach, and NEVER drives an accessibility action.
+        // Everything below answers exactly one question
         // — "is Settings showing Intention's own App info page, or this
         // service's own page under Accessibility?" — from the fixed table of
         // package names and view-id suffixes compiled into the APK, and its
@@ -123,8 +123,8 @@ class IntentionAccessibilityService : AccessibilityService() {
         // accessibility service installed on the device, ours among them;
         // the head of RemovalSurface.kt records what that cost the user who
         // had gone there for a screen reader.
-        // The model is never shown a node, never asked what to look for, and
-        // cannot press anything. Play's AccessibilityService policy requires
+        // The model is never shown a Settings node, never asked what to look
+        // for, and cannot press anything. Play's AccessibilityService policy requires
         // this automation to be deterministic, rule-based and script-
         // following; a `setOf` of literals and a bounded walk is what that
         // looks like. If a future change lets the model choose what to match
@@ -251,6 +251,7 @@ class IntentionAccessibilityService : AccessibilityService() {
     // is ignored: that app was already here, and a choice already made.
     private val installReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
+            if (!A11yConsent.serviceAllowed(this@IntentionAccessibilityService)) return
             if (intent.getBooleanExtra(Intent.EXTRA_REPLACING, false)) return
             val pkg = intent.data?.schemeSpecificPart ?: return
             if (pkg == packageName) return
@@ -349,11 +350,13 @@ class IntentionAccessibilityService : AccessibilityService() {
         // A clock wound back while this service was not running is caught
         // here, on the timestamps alone: a pass that starts in the future ends.
         ForegroundPass.afterClockChange(applicationContext, 0L)
-        val root = rootInActiveWindow
-        val target = foregroundTarget(root?.packageName?.toString(), root)
-        ForegroundPass.sync(applicationContext, target)
-        SessionOverlay.sync(applicationContext, target)
-        sweepInstalledApps()
+        if (A11yConsent.serviceAllowed(this)) {
+            val root = rootInActiveWindow
+            val target = foregroundTarget(root?.packageName?.toString(), root)
+            ForegroundPass.sync(applicationContext, target)
+            SessionOverlay.sync(applicationContext, target)
+            sweepInstalledApps()
+        }
         returnToSetupIfAsked()
     }
 
@@ -382,6 +385,7 @@ class IntentionAccessibilityService : AccessibilityService() {
     // arrived after setup as the app of a blocked site. At most every ten
     // minutes — the screen comes on far more often than apps get installed.
     private fun sweepInstalledApps() {
+        if (!A11yConsent.serviceAllowed(this)) return
         val now = SystemClock.elapsedRealtime()
         lastInstallSweepAt?.let { if (now - it < INSTALL_SWEEP_INTERVAL_MS) return }
         lastInstallSweepAt = now
@@ -487,6 +491,7 @@ class IntentionAccessibilityService : AccessibilityService() {
     }
 
     private fun handleAccessibilityEvent(event: AccessibilityEvent) {
+        if (!A11yConsent.serviceAllowed(this)) return
         val eventType = event.eventType
         if (eventType != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED &&
             eventType != AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED
@@ -861,6 +866,7 @@ class IntentionAccessibilityService : AccessibilityService() {
     // the next app switch or navigation.
     fun recheckForeground() {
         cancelExpiryRecheck()
+        if (!A11yConsent.serviceAllowed(this)) return
         // Whatever the last event concluded is stale now; the next one looks.
         lastActivePackage = null
         val root = rootInActiveWindow
@@ -1319,8 +1325,9 @@ class IntentionAccessibilityService : AccessibilityService() {
         partNotice: String? = null
     ) {
         // What is on screen, read now — the last moment it is still the app or
-        // page rather than the coach. See ScreenReader for what it skips, and
-        // background.js for the setting that decides whether it is used.
+        // page rather than the coach — only when A11yConsent.screenTextAllowed
+        // is true (checked in captureScreen before touching rootInActiveWindow).
+        // See ScreenReader for what it skips.
         val screen = captureScreen(key, isApp, browserPackage)
         val intent = Intent(this, CoachingActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
@@ -1336,6 +1343,7 @@ class IntentionAccessibilityService : AccessibilityService() {
     }
 
     private fun captureScreen(key: String, isApp: Boolean, browserPackage: String?): String? {
+        if (!A11yConsent.screenTextAllowed(this)) return null
         return try {
             val root = rootInActiveWindow ?: return null
             val pkg = root.packageName?.toString() ?: return null

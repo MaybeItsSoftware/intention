@@ -50,7 +50,6 @@ const screenTitle = screenContext && typeof screenContext.title === 'string'
 // the answer and the reason the pass was opened for, which it quotes.
 let checkinAnswered = false;
 let lastPassReason = '';
-let screenConsent = 'off';
 // The pinned pass they wandered off, if that is why this gate is up.
 let driftedScope = null;
 // On iOS the coach grants a pass across all shielded apps (the Screen Time
@@ -277,7 +276,6 @@ async function init() {
     const resp = await sendChatMessage({ action: 'getBlockInfo', domain, isApp });
     intention = resp?.intention || null;
     if (resp?.lastPass?.reason) lastPassReason = resp.lastPass.reason;
-    if (resp?.screenConsent) screenConsent = resp.screenConsent;
   } catch (e) {
     intention = null;
   }
@@ -357,55 +355,12 @@ async function renderCoachUI() {
   // Bail if this tab is the duplicate — window.close() is already on its way.
   if (await dupCheckPromise) return;
 
-  // The first time there is something on screen to read, ask before the coach
-  // reads it — the answer is kept (Settings has the switch), so this is asked
-  // once per install, never per visit.
-  if (screenContext && screenConsent === 'unasked') {
-    await askScreenConsent();
-  }
-
   // Every visit opens on an empty chat and the coach speaks first. The day's
   // earlier conversation is still in the transcript the background sends the
   // model (keyed per target and day, see transcriptKeyFor), so the coach
   // remembers it; it just isn't replayed on screen, where a reopened gate
   // read as one conversation that never reset.
   conversation.attemptOpen();
-}
-
-function askScreenConsent() {
-  return new Promise((resolve) => {
-    const wrap = document.createElement('div');
-    wrap.className = 'int-consent';
-    const label = document.createElement('p');
-    label.className = 'int-checkin-label';
-    label.textContent = 'Before you talk';
-    const text = document.createElement('p');
-    text.className = 'int-consent-text';
-    text.textContent = 'Let the coach see what was on screen? It reads the title and visible text of ' +
-      (isApp ? (appLabel || 'the app') : domain) +
-      ' as this opened (a video name, a post), never what you type, and sends it with your messages. You can change this in Settings.';
-    const row = document.createElement('div');
-    row.className = 'int-choice-row';
-    const answer = (on) => {
-      screenConsent = on ? 'on' : 'off';
-      postTabMessage({ action: 'saveSettings', config: { coachReadsScreen: on } });
-      wrap.remove();
-      resolve();
-    };
-    const yes = document.createElement('button');
-    yes.type = 'button';
-    yes.className = 'int-solid-btn';
-    yes.textContent = 'Yes, let it see';
-    yes.addEventListener('click', () => answer(true));
-    const no = document.createElement('button');
-    no.type = 'button';
-    no.className = 'int-outline-btn';
-    no.textContent = 'No';
-    no.addEventListener('click', () => answer(false));
-    row.append(yes, no);
-    wrap.append(label, text, row);
-    messagesEl.parentNode.insertBefore(wrap, messagesEl);
-  });
 }
 
 // The gate, before any conversation. Three states, decided by the intention:

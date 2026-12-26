@@ -1769,11 +1769,7 @@ async function handleMessage(message, sender) {
       const lastPass = held && held.domain === message.domain
         ? { reason: held.source === 'coach' ? '' : String(held.reason || '').slice(0, 500), source: held.source || null }
         : null;
-      // Whether the coach may read the screen: 'unasked' lets the Android
-      // coach page ask once, before the first conversation that would use it.
-      const { coachReadsScreen } = await getStorage(['coachReadsScreen']);
-      const screenConsent = coachReadsScreen === true ? 'on' : coachReadsScreen === false ? 'off' : 'unasked';
-      return lastPass ? { intention, lastPass, screenConsent } : { intention, screenConsent };
+      return lastPass ? { intention, lastPass } : { intention };
     }
     // The redirect that opens the gate carries only the domain, so the deep
     // link the user actually clicked is lost by the time they've talked their
@@ -3064,7 +3060,7 @@ function describePartContext(entry, url) {
 
 // The screen the Android coach was opened over, as ScreenReader sent it, or
 // null. Read only with the user's say-so: `coachReadsScreen` is off until they
-// turn it on (the coach page asks once, and Settings has the switch). It is
+// turn it on (via the Accessibility disclosure or Settings). It is
 // screen text going to a model, so every field is clamped the way page
 // context is, and the whole thing is bounded.
 async function screenContextFor(raw) {
@@ -3282,7 +3278,7 @@ async function handleChat({ tabId, mode, domain, isApp, appLabel, userMessage, c
     });
     tools = isAppTarget ? [GRANT_TOOL, NOTE_OBSERVATION_TOOL] : [GRANT_TOOL, OPEN_PAGE_TOOL, NOTE_OBSERVATION_TOOL];
   } else if (mode === 'checkin') {
-    const { activeSessions = {} } = await getStorage(['activeSessions']);
+    const { activeSessions = {}, coachReadsScreen } = await getStorage(['activeSessions', 'coachReadsScreen']);
     // Deliberately live: false — by check-in time the native ports have
     // already marked this one ended, and its reason is what we're after.
     // Still domain-scoped, so the coach can't quote another site's reason.
@@ -3300,7 +3296,10 @@ async function handleChat({ tabId, mode, domain, isApp, appLabel, userMessage, c
       coachPersonality,
       originalReason: session.reason,
       // What they started on and what is in front of them now, for drift.
-      startedOn: session.startedOn || '',
+      // When the user turned on-screen text off on Android
+      // (coachReadsScreen === false), do not send a title read off the screen
+      // earlier. Browser builds leave it undefined and keep their behaviour.
+      startedOn: coachReadsScreen === false ? '' : (session.startedOn || ''),
       nowOn: onScreenTitle(pageCtx, appCtx),
       // What the pass that just ran out was pinned to, if anything. Read off
       // the ended session rather than recomputed, because by check-in time the

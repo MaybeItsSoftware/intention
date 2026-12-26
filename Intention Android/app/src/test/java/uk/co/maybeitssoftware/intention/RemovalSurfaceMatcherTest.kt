@@ -20,8 +20,8 @@ class RemovalSurfaceMatcherTest {
     private val APP = "Intention"
     private val SERVICE = "Intention App Blocker"
     private val DESCRIPTION =
-        "Monitors app launches and, in supported browsers, the address bar to block " +
-            "distracting apps and websites."
+        "Reads which app is open and, in supported browsers, the address bar, to block " +
+            "what you choose."
 
     private fun matcher() = RemovalSurfaceMatcher(APP, SERVICE, DESCRIPTION)
 
