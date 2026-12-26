@@ -2005,19 +2005,36 @@ function removeApp(pkg, label) {
 
 // Android only: the accessibility service is what reads the screen, so the
 // browser builds (whose page reading is part of what an extension does) have
-// no switch to show.
+// no switch to show. Turning it ON opens the full-screen Accessibility
+// disclosure rather than saving directly; the switch reflects the saved value
+// once MainActivity dispatches intention:consent.
 function wireCoachReadsScreen(state) {
   const card = document.getElementById('screen-read-card');
   const btn = document.getElementById('coach-reads-screen-btn');
   if (!card || !btn) return;
   card.hidden = false;
-  let enabled = state.coachReadsScreen === true;
-  btn.setAttribute('aria-checked', String(enabled));
+  btn.setAttribute('aria-checked', String(state.coachReadsScreen === true));
   bindOnce('coach-reads-screen-btn', 'click', async () => {
-    enabled = !enabled;
-    btn.setAttribute('aria-checked', String(enabled));
-    await sendBg({ action: 'saveSettings', config: { coachReadsScreen: enabled } });
+    const currentlyOn = btn.getAttribute('aria-checked') === 'true';
+    if (currentlyOn) {
+      btn.setAttribute('aria-checked', 'false');
+      await sendBg({ action: 'saveSettings', config: { coachReadsScreen: false } });
+      return;
+    }
+    if (window.intentionApps && typeof window.intentionApps.openAccessibilityDisclosure === 'function') {
+      window.intentionApps.openAccessibilityDisclosure();
+      return;
+    }
+    btn.setAttribute('aria-checked', 'true');
+    await sendBg({ action: 'saveSettings', config: { coachReadsScreen: true } });
   });
+  if (!boundOnce.has('coach-reads-screen-btn:consent')) {
+    boundOnce.add('coach-reads-screen-btn:consent');
+    window.addEventListener('intention:consent', async () => {
+      const fresh = await getConfig();
+      if (fresh) btn.setAttribute('aria-checked', String(fresh.coachReadsScreen === true));
+    });
+  }
 }
 
 function wireAndroidNewAppPrompt(state) {

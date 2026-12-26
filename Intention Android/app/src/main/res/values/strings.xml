@@ -3,21 +3,17 @@
     <string name="accessibility_service_label">Intention App Blocker</string>
     <!-- This is the accessibility declaration the user reads in Settings and
          the wording the Play Permissions Declaration Form has to agree with,
-         so it names every use, and there are now three: which app is in the
-         foreground; which section of that app is on screen (Reels, DMs) so a
-         rule that blocks only part of an app can be honoured; and whether
-         Settings is showing Intention's own page or the Accessibility entry
-         for this service, so the leaving conversation can be offered once
-         before someone switches the blocking off. Nothing here automates the
-         other app — the service reads, it never presses — and the AI coach is
-         never shown an accessibility node. See the header of AppParts.kt and
-         the leaving section in IntentionAccessibilityService.kt.
-
-         The last of the three is the newest, and the Play Permissions
-         Declaration Form must be updated to describe it BEFORE the next
-         publish-android.yml run. A description that names a use the form does
-         not is worse than either on its own. -->
-    <string name="accessibility_service_description">Monitors app launches and, in supported browsers, the address bar to block distracting apps and websites. Where you have chosen to block only part of an app, it also reads which section of that app is on screen (for example Reels rather than messages) so that only the section you chose is blocked. It also notices when you open Intention\'s own page in Settings, or the Accessibility settings for this service, and offers you a conversation with your coach before you switch it off or uninstall — it never blocks either, and never taps anything for you. It never controls or automates the apps you use. This helps you practice mindfulness via the Intention AI Coach.</string>
+         so it names every use: which app is in the foreground; in supported
+         browsers, the address bar; for an app with a section rule, the items
+         on that app's screen to tell which part is open; in Android Settings,
+         Intention's own page so your coach can talk with you before you switch
+         it off; newly installed apps; and — only when the user opts into "Let
+         the coach read what's on screen" — visible non-editable text (which
+         can include messages) when the coach opens, sent to the AI service
+         that answers. Nothing here automates other apps: the service reads, it
+         never taps or types for you. See A11yConsent.kt, ScreenReader.kt,
+         AppParts.kt, and IntentionAccessibilityService.kt. -->
+    <string name="accessibility_service_description">Reads which app is open and, in supported browsers, the address bar, to block what you choose. If you block only part of an app, it reads the items on that app\'s screen to tell which part is open. It reads Android Settings to notice Intention\'s own page, so your coach can talk with you before you switch it off, and it notices newly installed apps. If you turn on \"Let the coach read what\'s on screen\", it also reads visible text (which can include messages) when the coach opens, and that text is sent to the AI service that answers you. It never taps or types for you. This is not an accessibility tool.</string>
 
     <!-- The in-app warning shown when in-app section detection keeps failing.
          The view IDs it relies on are internal to the apps themselves, so an
@@ -47,13 +43,32 @@
          changed. -->
     <string name="part_gate_notice_unresolved">Intention can\'t tell which part of %1$s this is, so it\'s blocking all of %1$s for now. Change or remove that rule in Intention\'s settings.</string>
     <string name="part_gate_notice_refused">Intention can\'t recognise the part of %1$s you picked, so it\'s blocking all of %1$s. Choose a different part, or block the app outright, in Intention\'s settings.</string>
-    <!-- Google Play's prominent disclosure for the AccessibilityService API.
-         Policy: shown in-app before the user is sent to Settings, two explicit
-         buttons, and anything other than "Agree" (back, tapping outside, "No
-         thanks") counts as declining. Keep it in step with
+    <!-- Google Play's prominent disclosure for the AccessibilityService API
+         (AccessibilityDisclosureActivity). Shown in-app before the user is
+         sent to Settings, with an unchecked opt-in for on-screen text and two
+         explicit buttons ("Agree" and "No thanks"); System Back finishes
+         without recording consent. Keep in step with
          accessibility_service_description above and PRIVACY.md. -->
-    <string name="a11y_disclosure_title">Intention uses the Accessibility service</string>
-    <string name="a11y_disclosure_body">Intention needs Accessibility permission (the AccessibilityService API) to block the apps and websites you choose and to let your coach talk you through opening them.\n\nWhat it reads, while the service is on:\n• The name of the app that is on screen, to see whether it is one you blocked.\n• In supported browsers, the address in the address bar, to block the websites you chose.\n• Only in an app where you blocked one part (for example Reels), the names of the on-screen sections, to tell which part is open. It never reads posts, messages, passwords or anything you type.\n• Whether you have opened Intention\'s own page in Settings, so it can offer a word with your coach first. It never stops you leaving.\n\nHow it is used: all of this is checked on your phone against your own block list. None of it is stored or shared, with one exception: when you choose to talk to your coach, the name of the app or the address of the site you were opening is sent with your message to the AI service that answers it.\n\nIntention never taps, types or controls other apps for you.\n\nDo you agree to Intention using the Accessibility service this way?</string>
+    <string name="a11y_disclosure_title">What Intention reads with Accessibility, and why</string>
+    <string name="a11y_disclosure_intro">Intention uses Android\'s AccessibilityService API to block the apps and websites you choose, and to open your coach when you visit one. It is not an accessibility tool, and it never taps or types for you.</string>
+    <string name="a11y_disclosure_reads_heading">What it reads while the service is on</string>
+    <string name="a11y_disclosure_reads_app">The name of the app on screen, to check whether you blocked it.</string>
+    <string name="a11y_disclosure_reads_browser">The address in your browser\'s address bar, in supported browsers, to check whether you blocked the website.</string>
+    <string name="a11y_disclosure_reads_parts">If you block only part of an app, such as Reels: the names and IDs of items on that app\'s screen, to tell which part is open.</string>
+    <string name="a11y_disclosure_reads_settings">In Android Settings: the text on screen, to tell whether it is Intention\'s own page, so your coach can talk with you before you switch Intention off. It never stops you.</string>
+    <string name="a11y_disclosure_reads_installs">Which apps are installed and when you add new ones, to offer to block them. This list stays on your phone.</string>
+    <string name="a11y_disclosure_saved_heading">What is saved on this phone</string>
+    <string name="a11y_disclosure_saved_body">What you block, when you visit it and how long you spend there. Intention does not sync this.</string>
+    <string name="a11y_disclosure_leaves_heading">What leaves this phone</string>
+    <string name="a11y_disclosure_leaves_body">When you open a chat with your coach, the app name or website and your time there are sent with your messages, reasons and earlier chats to Intention\'s server and on to its AI provider (currently OpenAI). If you use your own API key, they go straight to the AI company you chose. If you report a coach reply, it is sent to Intention. Intention does not sell this data or use it for ads.</string>
+    <string name="a11y_disclosure_screen_heading">Optional: on-screen text</string>
+    <string name="a11y_disclosure_screen_p1">If you tick the box, each time the coach opens over a blocked app or website, Intention reads up to 13 lines of the text showing there, such as titles, posts, comments, messages and names. It skips text boxes and passwords, and takes no screenshots.</string>
+    <string name="a11y_disclosure_screen_p2">That text, and for a website its address, is sent with your messages to the same AI service, so the coach can ask about what you opened. The main title may be saved on this phone with your pass and sent again when the pass ends. Coach replies can repeat some of it, and your chats are kept on this phone for 30 days.</string>
+    <string name="a11y_disclosure_screen_checkbox">Let the coach read what\'s on screen</string>
+    <string name="a11y_disclosure_screen_note">Blocking works without this. You can change it later in Settings.</string>
+    <string name="a11y_disclosure_privacy_link">Privacy policy</string>
+    <string name="a11y_disclosure_closing">Tap Agree to let Intention use the Accessibility service as described here. If you tap No thanks, it reads nothing and blocks nothing until you agree.</string>
+    <string name="a11y_disclosure_closing_agreed">Tap Agree to save your choice. No thanks leaves things as they are.</string>
     <string name="a11y_disclosure_agree">Agree</string>
     <string name="a11y_disclosure_decline">No thanks</string>
     <string name="a11y_declined_notice">Without Accessibility permission Intention can\'t block anything on this phone. You can agree at any time from this screen.</string>
