@@ -134,12 +134,21 @@ class StudyPlayerActivity : AppCompatActivity() {
         fullscreenContainer = fsContainer
         setContentView(root)
 
-        ViewCompat.setOnApplyWindowInsetsListener(wv) { view, insets ->
-            val bars = insets.getInsets(
-                WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout()
-            )
-            val ime = insets.getInsets(WindowInsetsCompat.Type.ime())
-            view.setPadding(bars.left, bars.top, bars.right, maxOf(bars.bottom, ime.bottom))
+        // Pad the root FrameLayout rather than the WebView itself: Android
+        // WebView ignores View padding when rendering web content, so padding
+        // the WebView left the header behind the status bar. The root holds
+        // the page's paper colour in both themes so the bar strips match, and
+        // drops its padding while fullscreen video hides the system bars.
+        ViewCompat.setOnApplyWindowInsetsListener(root) { view, insets ->
+            if (customView != null) {
+                view.setPadding(0, 0, 0, 0)
+            } else {
+                val bars = insets.getInsets(
+                    WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout()
+                )
+                val ime = insets.getInsets(WindowInsetsCompat.Type.ime())
+                view.setPadding(bars.left, bars.top, bars.right, maxOf(bars.bottom, ime.bottom))
+            }
             insets
         }
 
@@ -212,6 +221,7 @@ class StudyPlayerActivity : AppCompatActivity() {
                 }
                 customView = view
                 customViewCallback = callback
+                rootContainer?.setPadding(0, 0, 0, 0)
                 fullscreenContainer?.apply {
                     removeAllViews()
                     addView(
@@ -529,6 +539,7 @@ class StudyPlayerActivity : AppCompatActivity() {
         }
         customViewCallback = null
         WindowCompat.getInsetsController(window, window.decorView).show(WindowInsetsCompat.Type.systemBars())
+        rootContainer?.let { ViewCompat.requestApplyInsets(it) }
     }
 
     private fun endActiveSessionIfNeeded() {

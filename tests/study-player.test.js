@@ -1005,6 +1005,207 @@ describe('Stage 4 shared/study-player.js pure helpers & live player lifecycle', 
     expect(sentMessages.some(m => m.action === 'openOptions' && m.section === 'settings')).toBe(true);
   });
 
+  it('distinguishes not_video from missing/timed-out/failed link checks, offers Try again, keeps Close working, and never fails open', async () => {
+    function makeEl(tag, id = '') {
+      const listeners = {};
+      let _text = '';
+      return {
+        tagName: tag.toUpperCase(),
+        id,
+        className: '',
+        hidden: false,
+        disabled: false,
+        value: '',
+        offsetHeight: 80,
+        style: {},
+        children: [],
+        get textContent() { return _text; },
+        set textContent(v) { _text = String(v == null ? '' : v); this.children = []; },
+        classList: {
+          _set: new Set(),
+          add(c) { this._set.add(c); },
+          remove(c) { this._set.delete(c); },
+          toggle(c, force) { if (force) this._set.add(c); else this._set.delete(c); },
+          contains(c) { return this._set.has(c); }
+        },
+        setAttribute(k, v) { this[k] = v; },
+        getAttribute(k) { return this[k]; },
+        appendChild(child) { this.children.push(child); child.parentNode = this; return child; },
+        append(...nodes) { for (const n of nodes) this.appendChild(n); },
+        remove() {},
+        addEventListener(type, fn) { (listeners[type] = listeners[type] || []).push(fn); },
+        dispatch(type, evt = {}) { for (const fn of listeners[type] || []) fn(evt); },
+        click() {
+          if (typeof this.onclick === 'function') this.onclick();
+          this.dispatch('click', { preventDefault() {} });
+        },
+        focus() {}
+      };
+    }
+
+    function mountCheckHarness(sendImpl) {
+      const byId = {};
+      for (const id of [
+        'sp-gate-shell', 'sp-player-shell', 'int-heading', 'sp-status-card',
+        'sp-video-card', 'sp-video-title', 'sp-video-meta', 'int-focus',
+        'int-intention', 'int-intention-count', 'int-intention-dots', 'int-intention-lede',
+        'int-judge', 'int-intention-actions', 'int-usage', 'int-credit-note',
+        'int-stats-row', 'int-messages', 'int-paywall', 'int-bottom-bar',
+        'sp-composer', 'int-input', 'int-send', 'int-close',
+        'sp-player-title', 'sp-player-badge', 'sp-timer', 'sp-extend-btn',
+        'sp-done-btn', 'sp-warn-strip', 'sp-iframe-host'
+      ]) {
+        byId[id] = makeEl('div', id);
+      }
+      byId['sp-player-shell'].hidden = true;
+      const sentMessages = [];
+      let closedCount = 0;
+      const doc = {
+        hidden: false,
+        activeElement: null,
+        documentElement: { style: { setProperty() {} } },
+        body: makeEl('body'),
+        getElementById: (id) => byId[id] || null,
+        createElement: (tag) => makeEl(tag),
+        addEventListener: () => {}
+      };
+      const win = {
+        location: { search: '?url=https%3A%2F%2Fyoutu.be%2FosLec900001', origin: 'https://maybeitssoftware.co.uk', href: '' },
+        addEventListener() {},
+        close() { closedCount++; },
+        intentionStudyPlayer: {
+          getSharedPayload: () => '{}',
+          setPlaybackActive() {},
+          closePlayer: () => { closedCount++; },
+          openFallbackUrl() {}
+        }
+      };
+      const chrome = {
+        runtime: {
+          lastError: null,
+          sendMessage(msg, cb) {
+            sentMessages.push(msg);
+            sendImpl(msg, cb, chrome);
+          }
+        }
+      };
+      loadSource(filesForContext('study-player'), {
+        chrome,
+        extraGlobals: { window: win, document: doc, navigator: { userAgent: 'Android' } }
+      });
+      return { byId, sentMessages, getClosedCount: () => closedCount };
+    }
+
+    const tick = () => new Promise(r => setTimeout(r, 15));
+
+    // 1. Explicit ok:false reason:'not_video' -> "Not a YouTube video link" (no Try again), never fails open, Close works.
+    const hNotVideo = mountCheckHarness((msg, cb) => {
+      if (msg.action === 'evaluateStudyPlayerLink') {
+        Promise.resolve().then(() => cb && cb({ ok: false, reason: 'not_video' }));
+      }
+    });
+    await tick();
+    expect(hNotVideo.byId['int-heading'].textContent).toBe('Not a YouTube video link');
+    expect(hNotVideo.byId['sp-status-card'].hidden).toBe(false);
+    expect(hNotVideo.byId['sp-status-card'].children).toHaveLength(1); // body only, no Try again row
+    expect(hNotVideo.byId['sp-player-shell'].hidden).toBe(true);
+    expect(hNotVideo.byId['sp-iframe-host'].children).toHaveLength(0);
+    hNotVideo.byId['int-close'].click();
+    await tick();
+    expect(hNotVideo.getClosedCount()).toBe(1);
+
+    // 2. Null response (e.g. cold start) -> "Couldn't check this link" + Try again re-runs evaluateAndRender('gate').
+    let nullAttempt = 0;
+    const hNull = mountCheckHarness((msg, cb) => {
+      if (msg.action === 'evaluateStudyPlayerLink') {
+        nullAttempt++;
+        if (nullAttempt === 1) {
+          Promise.resolve().then(() => cb && cb(null));
+          return;
+        }
+        Promise.resolve().then(() => cb && cb({
+          ok: true,
+          decision: 'gate',
+          targetDomain: 'youtube.com',
+          videoId: 'osLec900001',
+          canonicalUrl: 'https://www.youtube.com/watch?v=osLec900001',
+          autoJudgeYouTube: false,
+          studyPassEligible: false,
+          isShort: false,
+          accessRoute: 'hosted',
+          intention: { opens: 0, minutesEach: 10, opensUsed: 0 },
+          video: { videoTitle: 'MIT 6.828 Lec 9' }
+        }));
+        return;
+      }
+      if (cb) Promise.resolve().then(() => cb({ ok: true }));
+    });
+    await tick();
+    expect(hNull.byId['int-heading'].textContent).toBe("Couldn't check this link");
+    expect(hNull.byId['sp-status-card'].hidden).toBe(false);
+    expect(hNull.byId['sp-player-shell'].hidden).toBe(true);
+    expect(hNull.byId['sp-iframe-host'].children).toHaveLength(0);
+    const retryBtn = hNull.byId['sp-status-card'].children[1].children[0];
+    expect(retryBtn.textContent).toBe('Try again');
+    expect(retryBtn.className).toBe('int-solid-btn');
+    retryBtn.click();
+    await tick();
+    expect(nullAttempt).toBe(2);
+    expect(hNull.byId['sp-status-card'].hidden).toBe(true);
+    expect(hNull.byId['int-intention'].hidden).toBe(false);
+    expect(hNull.byId['int-heading'].textContent).toBe('YouTube');
+    expect(hNull.byId['sp-player-shell'].hidden).toBe(true);
+
+    // 3. Other ok:false error (not not_video) -> "Couldn't check this link" (not "Not a YouTube video link"), Close works.
+    const hOtherErr = mountCheckHarness((msg, cb) => {
+      if (msg.action === 'evaluateStudyPlayerLink') {
+        Promise.resolve().then(() => cb && cb({ ok: false, error: 'Background unavailable' }));
+      }
+    });
+    await tick();
+    expect(hOtherErr.byId['int-heading'].textContent).toBe("Couldn't check this link");
+    expect(hOtherErr.byId['sp-status-card'].children[1].children[0].textContent).toBe('Try again');
+    expect(hOtherErr.byId['sp-player-shell'].hidden).toBe(true);
+    expect(hOtherErr.byId['sp-iframe-host'].children).toHaveLength(0);
+    hOtherErr.byId['int-close'].click();
+    await tick();
+    expect(hOtherErr.getClosedCount()).toBe(1);
+    expect(hOtherErr.sentMessages.some(m => m.action === 'endSession')).toBe(false);
+
+    // 4. Timeout (evaluateStudyPlayerLink never replies within 12s) -> "Couldn't check this link", Try again & Close work.
+    vi.useFakeTimers();
+    try {
+      let timeoutAttempt = 0;
+      const hTimeout = mountCheckHarness((msg, cb) => {
+        if (msg.action === 'evaluateStudyPlayerLink') {
+          timeoutAttempt++;
+          // First attempt hangs until the 12s sendChatMessage timeout fires; second attempt replies cleanly.
+          if (timeoutAttempt === 2) {
+            Promise.resolve().then(() => cb && cb({
+              ok: true,
+              decision: 'disabled'
+            }));
+          }
+        }
+      });
+      await vi.advanceTimersByTimeAsync(12050);
+      expect(hTimeout.byId['int-heading'].textContent).toBe("Couldn't check this link");
+      expect(hTimeout.byId['sp-player-shell'].hidden).toBe(true);
+      expect(hTimeout.byId['sp-iframe-host'].children).toHaveLength(0);
+      const timeoutRetry = hTimeout.byId['sp-status-card'].children[1].children[0];
+      expect(timeoutRetry.textContent).toBe('Try again');
+      timeoutRetry.click();
+      await vi.advanceTimersByTimeAsync(20);
+      expect(timeoutAttempt).toBe(2);
+      expect(hTimeout.byId['int-heading'].textContent).toBe('Watch with Intention is off');
+      hTimeout.byId['int-close'].click();
+      await vi.advanceTimersByTimeAsync(20);
+      expect(hTimeout.getClosedCount()).toBe(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('StudyPlayerActivity never uses addJavascriptInterface and uses origin-scoped WebMessageListener', () => {
     const activity = readFileSync(
       join(REPO_ROOT, 'Intention Android', 'app', 'src', 'main', 'java',
