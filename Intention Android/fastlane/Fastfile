@@ -39,6 +39,10 @@ platform :android do
       skip_upload_images:      true,
       skip_upload_screenshots: true,
       skip_upload_changelogs:  true,
+      # Without these Play sends every saved change on the app for public review.
+      # The second stops fastlane retrying without the first.
+      changes_not_sent_for_review:        true,
+      rescue_changes_not_sent_for_review: false,
     )
   end
 end
