@@ -18,9 +18,15 @@ import Foundation
 
 class DeviceActivityMonitorExtension: DeviceActivityMonitor {
     private let store = ManagedSettingsStore()
+    private let focusStore = ManagedSettingsStore(named: .init("focus"))
 
     override func intervalDidEnd(for activity: DeviceActivityName) {
         super.intervalDidEnd(for: activity)
+        if activity == DeviceActivityName("intentionFocus") {
+            focusStore.shield.applications = nil
+            focusStore.shield.applicationCategories = nil
+            return
+        }
         guard activity == DeviceActivityName("intentionPass") else { return }
         reshield()
     }

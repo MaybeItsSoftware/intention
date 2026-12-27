@@ -89,12 +89,16 @@ function scriptTags(dir, page) {
 // what gets read.
 export function scriptContexts(dir) {
   const { base, firefox } = manifests(dir);
-  return {
+  const out = {
     content: base.content_scripts[0].js.slice(),
     background: firefox.background.scripts.slice(),
     options: scriptTags(dir, 'options.html'),
     coaching: scriptTags(dir, 'coaching.html')
   };
+  if (existsSync(join(dir, 'study-player.html'))) {
+    out['study-player'] = scriptTags(dir, 'study-player.html');
+  }
+  return out;
 }
 
 // Top-level (column-0) const/let/var/function/class declaration names. These
@@ -150,8 +154,11 @@ export function crossFileGlobals(dir) {
   // production. That is the weaker of the two questions, and deliberately so:
   // the stronger one cannot be answered without judgement about which callers
   // count, and a check that needs judgement gets disabled rather than heeded.
+  const htmlPages = ['options.html', 'coaching.html', 'study-player.html']
+    .map(p => join(dir, p))
+    .filter(p => existsSync(p));
   const external = [
-    ...['options.html', 'coaching.html'].map(p => join(dir, p)),
+    ...htmlPages,
     ...testFiles(dir)
   ].map(p => stripComments(readFileSync(p, 'utf8'))).join('\n');
 

@@ -72,12 +72,14 @@ const PROVIDERS = {
   anthropic: {
     label: 'Anthropic (Claude)',
     defaultModel: 'claude-sonnet-5',
+    fastModel: 'claude-haiku-4-5',
     models: ['claude-sonnet-5', 'claude-fable-5', 'claude-opus-4-8', 'claude-haiku-4-5'],
     modelPlaceholder: 'claude-sonnet-5 / claude-fable-5 / claude-opus-4-8'
   },
   openai: {
     label: 'OpenAI',
     defaultModel: 'gpt-5.6-terra',
+    fastModel: 'gpt-5.6-luna',
     models: ['gpt-5.6-terra', 'gpt-5.6-luna', 'gpt-5.6-sol', 'gpt-6.1-sol'],
     modelPlaceholder: 'gpt-5.6-terra / gpt-5.6-luna / gpt-5.6-sol'
   },
@@ -86,16 +88,25 @@ const PROVIDERS = {
     // gpt-oss-120b holds the coach's instructions and calls its tools far
     // more reliably than the Llama it replaces as default, and costs less.
     defaultModel: 'openai/gpt-oss-120b',
+    fastModel: 'openai/gpt-oss-20b',
     models: ['openai/gpt-oss-120b', 'openai/gpt-oss-20b', 'llama-3.3-70b-versatile'],
     modelPlaceholder: 'openai/gpt-oss-120b / openai/gpt-oss-20b'
   },
   gemini: {
     label: 'Google Gemini',
     defaultModel: 'gemini-2.0-flash',
+    fastModel: 'gemini-2.0-flash',
     models: ['gemini-2.0-flash', 'gemini-1.5-pro'],
     modelPlaceholder: 'gemini-2.0-flash / gemini-1.5-pro'
   }
 };
+
+function fastModelFor(provider, customFastModel, fallbackModel) {
+  const custom = typeof customFastModel === 'string' ? customFastModel.trim() : '';
+  if (custom) return custom;
+  const spec = PROVIDERS[provider];
+  return (spec && (spec.fastModel || spec.defaultModel)) || fallbackModel || '';
+}
 
 // fetch() rejects with TypeError for network-layer failures (offline, DNS,
 // connection refused) consistently across Chromium/Firefox/WebKit; HTTP
@@ -173,11 +184,11 @@ function joinSystemBlocks(system) {
   return system.map(b => (b && b.text) || '').join('\n');
 }
 
-async function callLLM({ provider, apiKey, model, system, messages, tools, accessToken, backendUrl }) {
+async function callLLM({ provider, apiKey, model, system, messages, tools, accessToken, backendUrl, tier, timeoutMs }) {
   if (!provider) throw new Error('No provider configured');
   // The hosted path authenticates with the entitlement token instead of a key.
   if (provider === HOSTED_PROVIDER) {
-    return callIntentionHosted({ accessToken, backendUrl, model, system, messages, tools });
+    return callIntentionHosted({ accessToken, backendUrl, model, system, messages, tools, tier, timeoutMs });
   }
   if (!apiKey) throw new Error('No API key configured');
   const resolvedModel = model || PROVIDERS[provider]?.defaultModel;
@@ -185,13 +196,13 @@ async function callLLM({ provider, apiKey, model, system, messages, tools, acces
 
   switch (provider) {
     case 'anthropic':
-      return callAnthropic({ apiKey, model: resolvedModel, system, messages, tools });
+      return callAnthropic({ apiKey, model: resolvedModel, system, messages, tools, timeoutMs });
     case 'openai':
-      return callOpenAICompatible({ baseUrl: 'https://api.openai.com/v1', apiKey, model: resolvedModel, system, messages, tools });
+      return callOpenAICompatible({ baseUrl: 'https://api.openai.com/v1', apiKey, model: resolvedModel, system, messages, tools, timeoutMs });
     case 'groq':
-      return callOpenAICompatible({ baseUrl: 'https://api.groq.com/openai/v1', apiKey, model: resolvedModel, system, messages, tools });
+      return callOpenAICompatible({ baseUrl: 'https://api.groq.com/openai/v1', apiKey, model: resolvedModel, system, messages, tools, timeoutMs });
     case 'gemini':
-      return callGemini({ apiKey, model: resolvedModel, system, messages, tools });
+      return callGemini({ apiKey, model: resolvedModel, system, messages, tools, timeoutMs });
     default:
       throw new Error(`Unknown provider: ${provider}`);
   }
@@ -207,7 +218,7 @@ async function callLLM({ provider, apiKey, model, system, messages, tools, acces
 // Entitlement problems are surfaced with a `code` so background.js can mark the
 // stored entitlement stale and put the paywall back up, rather than showing the
 // user a bare HTTP error.
-async function callIntentionHosted({ accessToken, backendUrl, model, system, messages, tools }) {
+async function callIntentionHosted({ accessToken, backendUrl, model, system, messages, tools, tier, timeoutMs }) {
   if (!accessToken) {
     const err = new Error('No coaching credit');
     err.code = 'entitlement_invalid';
@@ -221,21 +232,23 @@ async function callIntentionHosted({ accessToken, backendUrl, model, system, mes
     messages: messages.map(m => ({ role: m.role, content: m.content }))
   };
   if (model) body.model = model;
+  if (tier === 'fast') body.tier = 'fast';
   if (tools && tools.length) {
     body.tools = tools.map(t => ({ name: t.name, description: t.description, schema: t.schema }));
   }
+  const path = tier === 'fast' ? '/v1/classify' : '/v1/chat';
   // Bounded like the BYOK calls, but longer: the backend gives its own upstream
   // call 60s (server/src/llm.js), and cutting the page off first would bill a
   // reply nobody waited for. Without any deadline a stalled connection left the
   // gate spinning on "thinking" forever with no error to retry from.
-  const res = await fetchWithTimeout(`${base}/v1/chat`, {
+  const res = await fetchWithTimeout(`${base}${path}`, {
     method: 'POST',
     headers: {
       'content-type': 'application/json',
       'authorization': `Bearer ${accessToken}`
     },
     body: JSON.stringify(body)
-  }, HOSTED_CHAT_TIMEOUT_MS);
+  }, timeoutMs || HOSTED_CHAT_TIMEOUT_MS);
   let data = null;
   try { data = await res.json(); } catch (e) {}
   if (!res.ok) {
@@ -298,7 +311,7 @@ function isEntitlementError(e) {
   );
 }
 
-async function callAnthropic({ apiKey, model, system, messages, tools }) {
+async function callAnthropic({ apiKey, model, system, messages, tools, timeoutMs }) {
   const body = {
     model,
     max_tokens: 1024,
@@ -333,7 +346,7 @@ async function callAnthropic({ apiKey, model, system, messages, tools }) {
       'anthropic-dangerous-direct-browser-access': 'true'
     },
     body: JSON.stringify(body)
-  });
+  }, timeoutMs || PROVIDER_FETCH_TIMEOUT_MS);
   if (!res.ok) await throwHttpError(res, 'Anthropic');
   const data = await parseJsonResponse(res, 'Anthropic');
   let text = '';
@@ -345,7 +358,7 @@ async function callAnthropic({ apiKey, model, system, messages, tools }) {
   return { text, toolCalls };
 }
 
-async function callOpenAICompatible({ baseUrl, apiKey, model, system, messages, tools }) {
+async function callOpenAICompatible({ baseUrl, apiKey, model, system, messages, tools, timeoutMs }) {
   const openaiMessages = [];
   const systemText = joinSystemBlocks(system);
   if (systemText) openaiMessages.push({ role: 'system', content: systemText });
@@ -371,7 +384,7 @@ async function callOpenAICompatible({ baseUrl, apiKey, model, system, messages, 
       'authorization': `Bearer ${apiKey}`
     },
     body: JSON.stringify(body)
-  });
+  }, timeoutMs || PROVIDER_FETCH_TIMEOUT_MS);
   if (!res.ok) await throwHttpError(res, baseUrl);
   const data = await parseJsonResponse(res, baseUrl);
   const msg = data.choices?.[0]?.message || {};
@@ -384,7 +397,7 @@ async function callOpenAICompatible({ baseUrl, apiKey, model, system, messages, 
   return { text, toolCalls };
 }
 
-async function callGemini({ apiKey, model, system, messages, tools }) {
+async function callGemini({ apiKey, model, system, messages, tools, timeoutMs }) {
   const contents = messages.map(m => ({
     role: m.role === 'assistant' ? 'model' : 'user',
     parts: [{ text: m.content }]
@@ -409,7 +422,7 @@ async function callGemini({ apiKey, model, system, messages, tools }) {
     method: 'POST',
     headers: { 'content-type': 'application/json', 'x-goog-api-key': apiKey },
     body: JSON.stringify(body)
-  });
+  }, timeoutMs || PROVIDER_FETCH_TIMEOUT_MS);
   if (!res.ok) await throwHttpError(res, 'Gemini');
   const data = await parseJsonResponse(res, 'Gemini');
   const parts = data.candidates?.[0]?.content?.parts || [];

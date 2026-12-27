@@ -50,6 +50,11 @@
         </activity>
 
         <activity
+            android:name=".AccessibilityDisclosureActivity"
+            android:exported="false"
+            android:theme="@style/Theme.Intention" />
+
+        <activity
             android:name=".CoachingActivity"
             android:exported="false"
             android:launchMode="singleInstance"
@@ -57,6 +62,21 @@
             android:excludeFromRecents="true"
             android:noHistory="true"
             android:windowSoftInputMode="adjustResize" />
+
+        <activity
+            android:name=".StudyPlayerActivity"
+            android:label="@string/watch_with_intention"
+            android:exported="true"
+            android:launchMode="singleTop"
+            android:theme="@style/Theme.Intention"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden"
+            android:windowSoftInputMode="adjustResize">
+            <intent-filter>
+                <action android:name="android.intent.action.SEND" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="text/plain" />
+            </intent-filter>
+        </activity>
 
         <receiver
             android:name=".AlarmReceiver"

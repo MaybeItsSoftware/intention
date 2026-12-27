@@ -176,6 +176,7 @@ describe('computeStepOrder', () => {
     expect(withReasons({ domains: ['reddit.com', 'x.com'] }, null)).toEqual([
       'setup-step-welcome',
       'setup-step-sites',
+      'setup-step-time',
       'setup-step-intention:reddit.com',
       'setup-step-intention:x.com',
       'setup-step-reasons',
@@ -222,7 +223,7 @@ describe('computeStepOrder', () => {
       JSON.stringify(setupStepOrder.map(setupProgressLabel));
     `, ctx);
     expect(JSON.parse(label)).toEqual([
-      'Intention', 'Pick', 'Intentions · 1 of 2', 'Intentions · 2 of 2', 'Purpose', 'More time', 'Ready'
+      'Intention', 'Pick', 'Time', 'Intentions · 1 of 2', 'Intentions · 2 of 2', 'Purpose', 'More time', 'Ready'
     ]);
   });
 });

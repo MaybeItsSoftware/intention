@@ -33,6 +33,13 @@ let setupServiceAnswers = {};
 // Whether they said yes to telling the coach what each service is for. null
 // until they answer: the per-service pages only exist once it is true.
 let setupWantsReasons = null;
+// The automatic YouTube check opt-in on the access page. null until the user
+// touches the box: the box then shows the stored choice (unticked for anyone
+// who never chose), and Finish sends whatever the box shows.
+let setupAutoJudgeYouTube = null;
+// Minutes a day they reckon the picks take now. Kept in the draft and nowhere
+// else: it is there to be looked at once, not to be a setting.
+let setupTimePerDay = null;
 let setupStep = 1;
 let setupStepOrder = [];
 // 'full' is the wizard. 'mac-tour' is the Mac app's short welcome for someone
@@ -120,6 +127,7 @@ function showSetupView(mode = 'full') {
     // target's words in it.
     if (section === 'setup-step-intention') renderIntentionStep(targetOf(pageId));
     if (section === 'setup-step-purpose') renderPurposeStep(targetOf(pageId));
+    if (section === 'setup-step-time') renderTimeStep();
     if (section === 'setup-step-done') renderDoneStep();
     if (section === 'setup-step-access') renderAccessStep();
     // Both of these describe state the user can change from outside this
@@ -169,6 +177,13 @@ function showSetupView(mode = 'full') {
     setupWantsReasons = false;
     showStep(setupStep + 1);
   };
+  const autoJudgeBox = document.getElementById('setup-auto-judge-yt');
+  if (autoJudgeBox) {
+    autoJudgeBox.onchange = () => {
+      setupAutoJudgeYouTube = autoJudgeBox.checked === true;
+      saveSetupDraft();
+    };
+  }
   document.getElementById('setup-purpose-skip-btn').onclick = () => {
     const at = setupStepOrder.indexOf('setup-step-access');
     showStep(at === -1 ? setupStep + 1 : at + 1);
@@ -229,6 +244,7 @@ function computeStepOrder() {
   if (HAS_SAFARI_EXTENSION) order.push('setup-step-safari');
   if (HAS_APP_BLOCKING || HAS_IOS_APP_BLOCKING) order.push('setup-step-apps');
   order.push('setup-step-sites');
+  if (setupHasSomethingBlocked()) order.push('setup-step-time');
   for (const target of intentionTargets()) order.push(`setup-step-intention:${target}`);
   const groups = currentServiceGroups();
   if (groups.length) {
@@ -249,6 +265,7 @@ function computeStepOrder() {
 // finding out on a blocked page, which is the worst moment to buy anything.
 // Buying stays optional: Continue works either way.
 function renderAccessStep() {
+  renderAutoJudgeOptIn();
   const offerEl = document.getElementById('setup-access-offer');
   const how = document.getElementById('setup-access-how');
   const offer = BILLING_MODE === 'store' && setupWantsReasons === true;
@@ -261,6 +278,25 @@ function renderAccessStep() {
   }
   how.textContent = 'The coach runs on coaching credit. Add some now so it\'s ready when you need it, or later from Settings.';
   refreshAccessUI('setup-access-paywall', { compact: true }).catch(() => {});
+}
+
+// Unticked unless the user ticked it here or chose it before. Where the data
+// goes depends on the build: own-key builds talk to the user's provider directly.
+async function renderAutoJudgeOptIn() {
+  const box = document.getElementById('setup-auto-judge-yt');
+  if (!box) return;
+  if (BYOK_IS_PRIMARY) {
+    const sub = document.getElementById('setup-auto-judge-yt-sub');
+    if (sub) sub.textContent = 'If ticked, when you open a blocked YouTube video Intention sends its title, channel, length, category and description, plus your modules, projects and \u201cabout you\u201d notes, straight to your own AI provider, so study videos get a 1-tap pass. Unticked, nothing is sent. Change it any time in Settings \u2192 Coach.';
+  }
+  if (setupAutoJudgeYouTube === null) {
+    let stored = false;
+    try { stored = (await getConfig())?.autoJudgeYouTube === true; } catch (e) {}
+    // The user may have ticked the box while the read was in flight.
+    if (setupAutoJudgeYouTube === null) box.checked = stored;
+    return;
+  }
+  box.checked = setupAutoJudgeYouTube === true;
 }
 
 // Finishing with an empty blocklist produces an install that does nothing at
@@ -283,6 +319,7 @@ function setupProgressLabel(pageId) {
     case 'setup-step-safari': return 'Safari';
     case 'setup-step-apps':
     case 'setup-step-sites': return 'Pick';
+    case 'setup-step-time': return 'Time';
     case 'setup-step-intention': return `Intentions · ${runOf('setup-step-intention')}`;
     case 'setup-step-reasons': return 'Purpose';
     case 'setup-step-purpose': return `Purpose · ${runOf('setup-step-purpose')}`;
@@ -394,7 +431,9 @@ function saveSetupDraft() {
     appLimits: setupAppLimits,
     appLabels: setupAppLabels,
     serviceAnswers: setupServiceAnswers,
-    wantsReasons: setupWantsReasons
+    wantsReasons: setupWantsReasons,
+    autoJudgeYouTube: setupAutoJudgeYouTube,
+    timePerDay: setupTimePerDay
   };
   try { chrome.storage.local.set({ [SETUP_DRAFT_KEY]: draft }); } catch (e) {}
 }
@@ -434,6 +473,8 @@ async function restoreSetupDraft() {
   // which is the exact situation the draft exists for.
   setupServiceAnswers = draft.serviceAnswers || migrateLegacyServiceReasons(draft.serviceReasons);
   if (typeof draft.wantsReasons === 'boolean') setupWantsReasons = draft.wantsReasons;
+  if (typeof draft.autoJudgeYouTube === 'boolean') setupAutoJudgeYouTube = draft.autoJudgeYouTube;
+  if (SETUP_TIME_CHOICES.includes(draft.timePerDay)) setupTimePerDay = draft.timePerDay;
 
   // draft.projects / draft.reasons may still be present in a draft written
   // before the general questions were dropped. Nothing reads them now; they go
@@ -475,6 +516,37 @@ function migrateLegacyServiceReasons(reasons) {
     };
   }
   return out;
+}
+
+// ---- Page: what it comes to ----------------------------------------------
+//
+// Their own guess, multiplied out. Nothing depends on the answer, so Continue
+// works without one.
+
+const SETUP_TIME_CHOICES = [30, 60, 120, 180, 240];
+
+function renderTimeStep() {
+  const choices = document.getElementById('setup-time-choices');
+  choices.textContent = '';
+  for (const minutes of SETUP_TIME_CHOICES) {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'setup-mode-chip' + (minutes === setupTimePerDay ? ' selected' : '');
+    btn.textContent = formatUsageMinutes(minutes);
+    btn.setAttribute('aria-pressed', String(minutes === setupTimePerDay));
+    btn.addEventListener('click', () => {
+      setupTimePerDay = minutes;
+      renderTimeStep();
+      saveSetupDraft();
+    });
+    choices.appendChild(btn);
+  }
+  const year = document.getElementById('setup-time-year');
+  year.hidden = !setupTimePerDay;
+  if (!setupTimePerDay) return;
+  const { hours, wakingDays } = yearOf(setupTimePerDay);
+  document.getElementById('setup-time-days').textContent = String(wakingDays);
+  document.getElementById('setup-time-hours').textContent = `${hours.toLocaleString()} hours, if most days go like that.`;
 }
 
 // ---- Page: an intention --------------------------------------------------
@@ -1167,7 +1239,12 @@ async function finishSetup() {
       // Only services still on the list, and only where something was written.
       // A blank answer and no answer mean the same thing to the coach, so
       // storing the difference would buy a falsy check and nothing else.
-      serviceReasons: collectServiceReasons()
+      serviceReasons: collectServiceReasons(),
+      // Opt-in: an untouched box keeps whatever was stored (off for anyone who
+      // never chose); background.js only ever turns it on for an explicit true.
+      autoJudgeYouTube: setupAutoJudgeYouTube === null
+        ? existing?.autoJudgeYouTube === true
+        : setupAutoJudgeYouTube === true
     }
   });
 

@@ -622,3 +622,162 @@ describe('loadUsageHistory: which source the gate shows', () => {
     expect(page.sent).toEqual([]);
   });
 });
+
+// ---------------------------------------------------------------------------
+// renderFocusGateView (P2.2): local Focus Mode screen shared by content.js
+// and coaching.js — zero coach calls, honest 10s pause + reason early exit.
+// ---------------------------------------------------------------------------
+describe('renderFocusGateView (P2.2)', () => {
+  function makeFocusSandbox({ includeRules = true } = {}) {
+    const document = makeDocument();
+    const sandbox = {
+      document,
+      window: { location: { href: '' }, addEventListener() {}, removeEventListener() {} },
+      console: { log() {}, warn() {}, error() {} },
+      chrome: { runtime: { sendMessage() {}, lastError: null } },
+      navigator: { userAgent: 'Chrome/120' },
+      setTimeout: (...args) => setTimeout(...args),
+      clearTimeout: (...args) => clearTimeout(...args),
+      setInterval: (...args) => setInterval(...args),
+      clearInterval: (...args) => clearInterval(...args),
+      Math, JSON, Promise, Error, Object, Array, String, Number, Date
+    };
+    sandbox.globalThis = sandbox;
+    const context = vm.createContext(sandbox);
+    const only = includeRules ? ['rules.js', 'report.js', 'gate-ui.js'] : ['report.js', 'gate-ui.js'];
+    evaluateScripts(context, filesForContext('content', { only }));
+    return { sandbox, document };
+  }
+
+  function findByClass(root, cls) {
+    const out = [];
+    const walk = (n) => {
+      if (!n) return;
+      if ((n.className || '').split(' ').includes(cls)) out.push(n);
+      (n.children || []).forEach(walk);
+    };
+    walk(root);
+    return out;
+  }
+
+  function clickAsync(el) {
+    const fns = el.handlers.click || [];
+    return Promise.all(fns.map(fn => fn({ preventDefault() {} })));
+  }
+
+  it('returns a safe no-op teardown when container is null', () => {
+    const { sandbox } = makeFocusSandbox();
+    const stop = sandbox.renderFocusGateView(null, {});
+    expect(() => stop()).not.toThrow();
+  });
+
+  it('renders Pomodoro allowlist session, enforces honest 10s pause + reason, and handles errors + success', async () => {
+    const { sandbox } = makeFocusSandbox({ includeRules: true });
+    const container = makeElement('div');
+    const now = Date.now();
+    let walkedAway = 0;
+    let ended = 0;
+    let stopMode = 'error';
+    const reasons = [];
+
+    const teardown = sandbox.renderFocusGateView(container, {
+      kind: 'pomodoro',
+      mode: 'allowlist',
+      label: 'Pomodoro 25/5',
+      currentRound: 2,
+      rounds: 4,
+      endsAt: now + 15 * 60000
+    }, {
+      targetLabel: 'youtube.com',
+      onWalkAway: () => { walkedAway += 1; },
+      onRequestEarlyExit: async () => ({ readyAt: Date.now() + 10000 }),
+      onStopEarly: async (reason) => {
+        reasons.push(reason);
+        if (stopMode === 'error') return { error: 'Wait a moment.' };
+        if (stopMode === 'throw') throw new Error('offline');
+        return { ok: true };
+      },
+      onFocusEnded: () => { ended += 1; }
+    });
+
+    expect(findByClass(container, 'int-focus-eyebrow')[0].textContent).toContain('Round 2 of 4');
+    expect(findByClass(container, 'int-focus-meta')[0].textContent).toContain('Only your allowed sites stay open');
+    expect(findByClass(container, 'int-focus-timer')[0].textContent).toContain('15:00 left');
+
+    const exitPanel = findByClass(container, 'int-focus-exit')[0];
+    expect(exitPanel.hidden).toBe(true);
+
+    const actions = findByClass(container, 'int-focus-actions')[0];
+    const [walkBtn, exitToggle] = actions.children;
+    const reasonInput = findByClass(container, 'int-focus-exit-input')[0];
+    const errorEl = findByClass(container, 'int-focus-exit-error')[0];
+    const confirmBtn = exitPanel.children.find(c => c.tagName === 'button');
+
+    // Open early-exit drawer; second click while open is a no-op
+    await clickAsync(exitToggle);
+    expect(exitPanel.hidden).toBe(false);
+    expect(confirmBtn.disabled).toBe(true);
+    expect(confirmBtn.textContent).toContain('Wait 10s');
+    await clickAsync(exitToggle);
+
+    // Wait out the 10-second pause
+    await vi.advanceTimersByTimeAsync(10500);
+    expect(confirmBtn.textContent).toBe('End focus session');
+    expect(confirmBtn.disabled).toBe(true);
+
+    // Too short reason rejected
+    reasonInput.value = 'no';
+    (reasonInput.handlers.input || []).forEach(fn => fn({}));
+    expect(confirmBtn.disabled).toBe(true);
+    await clickAsync(confirmBtn);
+    expect(errorEl.hidden).toBe(false);
+    expect(errorEl.textContent).toContain('short reason');
+
+    // Valid reason: first fails with error message, second throws, third succeeds
+    reasonInput.value = 'Urgent phone call';
+    (reasonInput.handlers.input || []).forEach(fn => fn({}));
+    expect(confirmBtn.disabled).toBe(false);
+
+    await clickAsync(confirmBtn);
+    expect(errorEl.hidden).toBe(false);
+    expect(errorEl.textContent).toBe('Wait a moment.');
+    expect(ended).toBe(0);
+
+    stopMode = 'throw';
+    await clickAsync(confirmBtn);
+    expect(errorEl.hidden).toBe(false);
+    expect(errorEl.textContent).toContain('Could not reach Intention');
+
+    stopMode = 'ok';
+    await clickAsync(confirmBtn);
+    expect(ended).toBe(1);
+    expect(reasons).toEqual(['Urgent phone call', 'Urgent phone call', 'Urgent phone call']);
+
+    // Calling walk away button invokes callback
+    walkBtn.click();
+    expect(walkedAway).toBe(1);
+    teardown();
+  });
+
+  it('auto-ends when countdown reaches zero and works without rules.js helpers', async () => {
+    const { sandbox } = makeFocusSandbox({ includeRules: false });
+    const container = makeElement('div');
+    let ended = 0;
+    const now = Date.now();
+
+    sandbox.renderFocusGateView(container, {
+      kind: 'timer',
+      mode: 'blocklist',
+      endsAt: now + 2000
+    }, {
+      onFocusEnded: () => { ended += 1; }
+    });
+
+    expect(findByClass(container, 'int-focus-eyebrow')[0].textContent).toBe('Focus mode');
+    expect(findByClass(container, 'int-focus-meta')[0].textContent).toContain('Distracting sites stay closed');
+    expect(findByClass(container, 'int-focus-timer')[0].textContent).toContain('1m left');
+
+    await vi.advanceTimersByTimeAsync(2500);
+    expect(ended).toBe(1);
+  });
+});

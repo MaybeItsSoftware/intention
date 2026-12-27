@@ -4,6 +4,74 @@
  * from DOM or URLs to provide deep context for the AI coach.
  */
 
+function formatDurationSeconds(seconds) {
+  const total = Math.floor(Number(seconds) || 0);
+  if (!Number.isFinite(total) || total <= 0) return '';
+  const hours = Math.floor(total / 3600);
+  const minutes = Math.floor((total % 3600) / 60);
+  const secs = total % 60;
+  const parts = [];
+  if (hours > 0) parts.push(`${hours} ${hours === 1 ? 'hour' : 'hours'}`);
+  if (minutes > 0) parts.push(`${minutes} ${minutes === 1 ? 'minute' : 'minutes'}`);
+  if (secs > 0 && hours === 0) parts.push(`${secs} ${secs === 1 ? 'second' : 'seconds'}`);
+  return parts.join(', ') || `${total} seconds`;
+}
+
+function parseDurationToSeconds(raw) {
+  if (typeof raw === 'number' && Number.isFinite(raw) && raw > 0) return Math.floor(raw);
+  if (!raw || typeof raw !== 'string') return 0;
+  const text = raw.trim();
+  const iso = text.match(/^PT(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?$/i);
+  if (iso && (iso[1] || iso[2] || iso[3])) {
+    return parseInt(iso[1] || '0', 10) * 3600
+      + parseInt(iso[2] || '0', 10) * 60
+      + parseInt(iso[3] || '0', 10);
+  }
+  const clock = text.match(/^(\d{1,2}):(\d{2})(?::(\d{2}))?$/);
+  if (clock) {
+    if (clock[3] !== undefined) {
+      return parseInt(clock[1], 10) * 3600 + parseInt(clock[2], 10) * 60 + parseInt(clock[3], 10);
+    }
+    return parseInt(clock[1], 10) * 60 + parseInt(clock[2], 10);
+  }
+  return 0;
+}
+
+function extractYouTubeVideoId(urlStr) {
+  if (!urlStr || typeof urlStr !== 'string') return '';
+  let parsed;
+  try { parsed = new URL(urlStr); } catch (e) { return ''; }
+  const host = parsed.hostname.toLowerCase().replace(/\.+$/, '');
+  const segments = parsed.pathname.split('/').filter(Boolean);
+  let id = '';
+  if (host === 'youtu.be' || host.endsWith('.youtu.be')) {
+    if (segments.length === 1) id = segments[0];
+  } else if (host === 'youtube.com' || host.endsWith('.youtube.com')) {
+    const first = (segments[0] || '').toLowerCase();
+    if (first === 'watch' && segments.length === 1) {
+      id = parsed.searchParams.get('v') || '';
+    } else if ((first === 'shorts' || first === 'live' || first === 'embed') && segments.length >= 2) {
+      id = segments[1];
+    }
+  }
+  return /^[A-Za-z0-9_-]{3,32}$/.test(id) ? id : '';
+}
+
+function extractYouTubePlaylistId(urlStr) {
+  if (!urlStr || typeof urlStr !== 'string') return '';
+  let parsed;
+  try { parsed = new URL(urlStr); } catch (e) { return ''; }
+  const host = parsed.hostname.toLowerCase().replace(/\.+$/, '');
+  if (!(host === 'youtube.com' || host.endsWith('.youtube.com') || host === 'youtu.be' || host.endsWith('.youtu.be'))) {
+    return '';
+  }
+  const list = parsed.searchParams.get('list') || '';
+  if (!/^[A-Za-z0-9_-]{6,64}$/.test(list)) return '';
+  // Skip endless auto-mixes (RD...) and personal watch-later/liked feeds.
+  if (/^(?:RD|WL|LL)/i.test(list)) return '';
+  return list;
+}
+
 function parseISODuration(isoStr) {
   if (!isoStr || typeof isoStr !== 'string') return '';
   const match = isoStr.match(/PT(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?/i);
@@ -31,10 +99,17 @@ function parseISODuration(isoStr) {
 const PAGE_CTX_LIMITS = {
   url: 500,
   contentType: 40,
+  videoId: 32,
   videoTitle: 200,
   threadTitle: 200,
   title: 200,
   channel: 80,
+  channelId: 44,
+  channelUrl: 200,
+  category: 60,
+  description: 500,
+  playlistId: 64,
+  playlistTitle: 160,
   author: 80,
   subreddit: 80,
   duration: 40,
@@ -58,12 +133,32 @@ function clampPageContext(pageCtx) {
   if (!pageCtx || typeof pageCtx !== 'object') return pageCtx;
   const out = {};
   for (const [key, value] of Object.entries(pageCtx)) {
+    if (key === 'durationSeconds') {
+      const secs = Math.floor(Number(value));
+      if (Number.isFinite(secs) && secs > 0) out.durationSeconds = secs;
+      continue;
+    }
+    if (key === 'isLive') {
+      if (value === true) out.isLive = true;
+      continue;
+    }
+    if (key === 'chapters') {
+      if (Array.isArray(value)) {
+        const clean = value
+          .map(ch => clampField(String(ch == null ? '' : ch), 80))
+          .filter(Boolean)
+          .slice(0, 10);
+        if (clean.length) out.chapters = clean;
+      }
+      continue;
+    }
     const max = PAGE_CTX_LIMITS[key];
     const clamped = max ? clampField(value, max) : value;
     if (clamped !== '' && clamped != null) out[key] = clamped;
   }
   // A url that isn't http(s) has no business being quoted back to the user.
   if (out.url && !/^https?:\/\//i.test(out.url)) delete out.url;
+  if (out.channelUrl && !/^https?:\/\//i.test(out.channelUrl)) delete out.channelUrl;
   return out;
 }
 
@@ -243,9 +338,16 @@ function extractPageContextFromDOM(doc, win) {
     || documentObj.querySelector('meta[name="description"]')?.getAttribute('content') || '';
 
   let contentType = 'Web Page';
+  let videoId = '';
   let videoTitle = '';
   let channel = '';
+  let channelId = '';
+  let channelUrl = '';
+  let category = '';
+  let description = '';
+  let playlistId = '';
   let duration = '';
+  let durationSeconds = 0;
   let threadTitle = '';
   let subreddit = '';
   let author = '';
@@ -258,6 +360,9 @@ function extractPageContextFromDOM(doc, win) {
     else if (url.includes('/@') || url.includes('/channel/') || url.includes('/user/') || url.includes('/c/')) contentType = 'YouTube Channel';
     else contentType = 'YouTube Page';
 
+    videoId = extractYouTubeVideoId(url);
+    playlistId = extractYouTubePlaylistId(url);
+
     videoTitle = documentObj.querySelector('meta[name="title"]')?.getAttribute('content')
       || documentObj.querySelector('h1.ytd-watch-metadata')?.textContent?.trim()
       || ogTitle
@@ -269,10 +374,34 @@ function extractPageContextFromDOM(doc, win) {
       || documentObj.querySelector('a[href^="/@"]')?.textContent?.trim()
       || '';
 
+    const rawChannelId = documentObj.querySelector('meta[itemprop="channelId"]')?.getAttribute('content')
+      || '';
+    if (/^UC[A-Za-z0-9_-]{4,40}$/.test(rawChannelId.trim())) channelId = rawChannelId.trim();
+    const chHref = documentObj.querySelector('ytd-channel-name a')?.getAttribute('href')
+      || documentObj.querySelector('link[itemprop="url"]')?.getAttribute('href')
+      || '';
+    if (chHref) {
+      channelUrl = /^https?:\/\//i.test(chHref) ? chHref : `https://www.youtube.com${chHref.startsWith('/') ? '' : '/'}${chHref}`;
+      if (!channelId) {
+        const chIdMatch = channelUrl.match(/\/channel\/(UC[A-Za-z0-9_-]{4,40})/);
+        if (chIdMatch) channelId = chIdMatch[1];
+      }
+    }
+
+    category = documentObj.querySelector('meta[itemprop="genre"]')?.getAttribute('content')?.trim() || '';
+    description = ogDesc || '';
+
     const rawDuration = documentObj.querySelector('meta[itemprop="duration"]')?.getAttribute('content')
       || documentObj.querySelector('.ytp-time-duration')?.textContent?.trim()
       || '';
-    duration = parseISODuration(rawDuration);
+    durationSeconds = parseDurationToSeconds(rawDuration);
+    if (!durationSeconds) {
+      const videoEl = documentObj.querySelector('video');
+      if (videoEl && Number.isFinite(Number(videoEl.duration)) && Number(videoEl.duration) > 0) {
+        durationSeconds = Math.floor(Number(videoEl.duration));
+      }
+    }
+    duration = parseISODuration(rawDuration) || formatDurationSeconds(durationSeconds);
   }
   // 2. Reddit
   else if (host.includes('reddit.com')) {
@@ -360,9 +489,16 @@ function extractPageContextFromDOM(doc, win) {
     contentType,
     searchQuery: searchQuery || undefined,
     source: 'dom',
+    videoId: videoId || undefined,
     videoTitle: videoTitle || undefined,
     channel: channel || undefined,
+    channelId: channelId || undefined,
+    channelUrl: channelUrl || undefined,
+    category: category || undefined,
+    description: description || undefined,
+    playlistId: playlistId || undefined,
     duration: duration || undefined,
+    durationSeconds: durationSeconds || undefined,
     threadTitle: threadTitle || undefined,
     subreddit: subreddit || undefined,
     author: author || undefined,
@@ -383,8 +519,11 @@ function extractPageContextFromUrl(urlStr) {
   const path = parsed.pathname;
 
   let contentType = 'Web Page';
+  let videoId = '';
   let videoTitle = '';
   let channel = '';
+  let channelId = '';
+  let playlistId = '';
   let threadTitle = '';
   let subreddit = '';
   let author = '';
@@ -393,15 +532,26 @@ function extractPageContextFromUrl(urlStr) {
   if (host.includes('youtube.com') || host.includes('youtu.be')) {
     const vParam = parsed.searchParams.get('v');
     const shortsMatch = path.match(/\/shorts\/([a-zA-Z0-9_-]+)/i);
-    const channelMatch = path.match(/\/@([a-zA-Z0-9_.-]+)/i) || path.match(/\/(?:c|user|channel)\/([a-zA-Z0-9_.-]+)/i);
+    const liveMatch = path.match(/\/live\/([a-zA-Z0-9_-]+)/i);
+    const shortLinkId = (host === 'youtu.be' || host.endsWith('.youtu.be'))
+      ? path.split('/').filter(Boolean)[0] || ''
+      : '';
+    const handleMatch = path.match(/\/@([a-zA-Z0-9_.-]+)/i);
+    const legacyChannelIdMatch = path.match(/\/channel\/(UC[a-zA-Z0-9_-]{4,40})/i);
+    const legacyUserMatch = path.match(/\/(?:c|user)\/([a-zA-Z0-9_.-]+)/i);
+    playlistId = extractYouTubePlaylistId(urlStr);
 
-    if (vParam || shortsMatch) {
+    if (vParam || shortsMatch || liveMatch || shortLinkId) {
       contentType = shortsMatch ? 'YouTube Short' : 'YouTube Video';
-      const videoId = vParam || shortsMatch[1];
+      videoId = vParam || (shortsMatch && shortsMatch[1]) || (liveMatch && liveMatch[1]) || shortLinkId;
       videoTitle = `YouTube Video (${videoId})`;
-    } else if (channelMatch) {
+    } else if (handleMatch || legacyChannelIdMatch || legacyUserMatch) {
       contentType = 'YouTube Channel';
-      channel = `@${channelMatch[1]}`;
+      if (handleMatch) channel = `@${handleMatch[1]}`;
+      else if (legacyChannelIdMatch) {
+        channelId = legacyChannelIdMatch[1];
+        channel = legacyChannelIdMatch[1];
+      } else if (legacyUserMatch) channel = `@${legacyUserMatch[1]}`;
     } else {
       contentType = 'YouTube Page';
     }
@@ -493,8 +643,11 @@ function extractPageContextFromUrl(urlStr) {
     // A URL tells us where they are headed, not what is there. The prompt
     // leans on this to decide whether it may claim to know the content.
     source: 'url',
+    videoId: videoId || undefined,
     videoTitle: videoTitle || undefined,
     channel: channel || undefined,
+    channelId: channelId || undefined,
+    playlistId: playlistId || undefined,
     threadTitle: threadTitle || undefined,
     subreddit: subreddit || undefined,
     author: author || undefined
@@ -596,6 +749,109 @@ function writeEnrichCache(key, fields) {
 // a personalised one), a byte cap so a huge document can't be pulled down to
 // find a title in its first kilobyte, and the same timeout as everything else.
 const HTML_BYTE_CAP = 64 * 1024;
+const YT_HTML_BYTE_CAP = 256 * 1024;
+
+function decodeJsonStringLiteral(raw) {
+  if (typeof raw !== 'string' || !raw) return '';
+  try {
+    return JSON.parse(`"${raw}"`);
+  } catch (e) {
+    return raw.replace(/\\n/g, ' ').replace(/\\"/g, '"').replace(/\\\\/g, '\\');
+  }
+}
+
+function readJsonStringField(html, key) {
+  const escaped = key.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const re = new RegExp(`"${escaped}"\\s*:\\s*"((?:[^"\\\\]|\\\\.)*)"`, 'i');
+  const m = re.exec(html);
+  return m ? decodeJsonStringLiteral(m[1]) : '';
+}
+
+function extractChaptersFromDescription(description) {
+  if (!description || typeof description !== 'string') return [];
+  const chapters = [];
+  const lines = description.split(/\r?\n/);
+  for (const line of lines) {
+    if (chapters.length >= 10) break;
+    const m = /^\s*(?:\d{1,2}:)?\d{1,2}:\d{2}\s*[-–—|:]?\s*(.{2,80})$/.exec(line);
+    if (m) chapters.push(m[1].trim());
+  }
+  return chapters;
+}
+
+// Parses cookie-less YouTube watch-page HTML for richer video metadata:
+// duration, category, channelId, description, live flag, chapters, and
+// playlist title. Returns {} on consent walls or unreadable HTML so callers
+// fall back cleanly to oEmbed without failing.
+function parseYouTubeWatchHtml(html) {
+  if (!html || typeof html !== 'string') return {};
+  if (/Before you continue to YouTube|consent\.youtube\.com\/save/i.test(html)) return {};
+  const fields = {};
+
+  // Prefer videoDetails / playerMicroformatRenderer JSON fields embedded in the watch page.
+  const videoDetailsIdx = html.indexOf('"videoDetails"');
+  const microformatIdx = html.indexOf('"playerMicroformatRenderer"');
+  const detailsSlice = videoDetailsIdx >= 0 ? html.slice(videoDetailsIdx, videoDetailsIdx + 24000) : html;
+  const microSlice = microformatIdx >= 0 ? html.slice(microformatIdx, microformatIdx + 24000) : html;
+
+  const title = readJsonStringField(detailsSlice, 'title')
+    || readMetaContent(html, 'title')
+    || readMetaContent(html, 'og:title');
+  if (title) fields.videoTitle = title;
+
+  const author = readJsonStringField(detailsSlice, 'author')
+    || readJsonStringField(microSlice, 'ownerChannelName');
+  if (author) fields.channel = author;
+
+  const rawChannelId = readJsonStringField(detailsSlice, 'channelId')
+    || readJsonStringField(microSlice, 'externalChannelId')
+    || readMetaContent(html, 'channelId')
+    || ((/<meta[^>]+itemprop=["']channelId["'][^>]*content=["']([^"']*)["']/i.exec(html) || [])[1] || '');
+  if (/^UC[A-Za-z0-9_-]{4,40}$/.test(rawChannelId.trim())) {
+    fields.channelId = rawChannelId.trim();
+  }
+
+  const ownerProfileUrl = readJsonStringField(microSlice, 'ownerProfileUrl');
+  if (ownerProfileUrl && /^https?:\/\/(?:www\.)?youtube\.com\//i.test(ownerProfileUrl)) {
+    fields.channelUrl = ownerProfileUrl;
+  }
+
+  const lenMatch = /"lengthSeconds"\s*:\s*"?(\d+)"?/i.exec(detailsSlice)
+    || /"lengthSeconds"\s*:\s*"?(\d+)"?/i.exec(microSlice);
+  let secs = lenMatch ? parseInt(lenMatch[1], 10) : 0;
+  if (!secs) {
+    const metaDur = /<meta[^>]+itemprop=["']duration["'][^>]*content=["']([^"']*)["']/i.exec(html);
+    if (metaDur) secs = parseDurationToSeconds(metaDur[1]);
+  }
+  if (Number.isFinite(secs) && secs > 0) {
+    fields.durationSeconds = secs;
+    fields.duration = formatDurationSeconds(secs);
+  }
+
+  const category = readJsonStringField(microSlice, 'category')
+    || ((/<meta[^>]+itemprop=["']genre["'][^>]*content=["']([^"']*)["']/i.exec(html) || [])[1] || '');
+  if (category) fields.category = decodeEntities(category);
+
+  const rawDesc = readJsonStringField(detailsSlice, 'shortDescription')
+    || readMetaContent(html, 'og:description')
+    || readMetaContent(html, 'description');
+  if (rawDesc) {
+    const chapters = extractChaptersFromDescription(rawDesc);
+    if (chapters.length) fields.chapters = chapters;
+    fields.description = rawDesc;
+  }
+
+  if (/"isLive"\s*:\s*true|"isLiveNow"\s*:\s*true/i.test(detailsSlice)
+      || (/<meta[^>]+itemprop=["']isLiveBroadcast["'][^>]*content=["']true["']/i.test(html)
+          && !/<meta[^>]+itemprop=["']endDate["']/i.test(html))) {
+    fields.isLive = true;
+  }
+
+  const playlistTitle = readJsonStringField(html, 'playlistTitle');
+  if (playlistTitle) fields.playlistTitle = playlistTitle;
+
+  return fields;
+}
 
 function decodeEntities(text) {
   return text
@@ -635,7 +891,7 @@ function parseHtmlMetadata(html) {
   return fields;
 }
 
-async function fetchHtmlHead(url) {
+async function fetchHtmlHead(url, byteCap = HTML_BYTE_CAP) {
   const controller = typeof AbortController === 'function' ? new AbortController() : null;
   const timer = controller ? setTimeout(() => controller.abort(), ENRICH_TIMEOUT_MS) : null;
   try {
@@ -648,22 +904,23 @@ async function fetchHtmlHead(url) {
     const contentType = (res.headers && typeof res.headers.get === 'function' && res.headers.get('content-type')) || '';
     if (contentType && !/text\/html|application\/xhtml/i.test(contentType)) return '';
 
-    // Stop reading as soon as there is enough to find a <head> in. Falls back
-    // to the whole body where streams aren't available (and in tests).
+    // Stop reading as soon as there is enough to find a <head> (or YouTube
+    // microformat block) in. Falls back to the whole body where streams aren't
+    // available (and in tests).
     if (res.body && typeof res.body.getReader === 'function' && typeof TextDecoder === 'function') {
       const reader = res.body.getReader();
       const decoder = new TextDecoder('utf-8');
       let html = '';
-      while (html.length < HTML_BYTE_CAP) {
+      while (html.length < byteCap) {
         const { done, value } = await reader.read();
         if (done) break;
         html += decoder.decode(value, { stream: true });
       }
       try { await reader.cancel(); } catch (e) {}
-      return html.slice(0, HTML_BYTE_CAP);
+      return html.slice(0, byteCap);
     }
     const text = await res.text();
-    return typeof text === 'string' ? text.slice(0, HTML_BYTE_CAP) : '';
+    return typeof text === 'string' ? text.slice(0, byteCap) : '';
   } catch (e) {
     return '';
   } finally {
@@ -675,7 +932,9 @@ async function fetchJsonBounded(url) {
   const controller = typeof AbortController === 'function' ? new AbortController() : null;
   const timer = controller ? setTimeout(() => controller.abort(), ENRICH_TIMEOUT_MS) : null;
   try {
-    const res = await fetch(url, controller ? { signal: controller.signal } : undefined);
+    const init = { credentials: 'omit' };
+    if (controller) init.signal = controller.signal;
+    const res = await fetch(url, init);
     if (!res.ok) return null;
     return await res.json();
   } catch (e) {
@@ -708,18 +967,30 @@ async function enrichPageContext(pageCtx) {
   // A placeholder title ("YouTube Video (dQw4w9WgXcQ)") is the URL extractor
   // saying it has nothing — treat it as absent so enrichment still runs.
   const hasRealVideoTitle = enriched.videoTitle && !PLACEHOLDER_VIDEO_TITLE.test(enriched.videoTitle);
+  const ytVideoId = extractYouTubeVideoId(url);
+  if (ytVideoId && !enriched.videoId) enriched.videoId = ytVideoId;
+  const ytPlaylistId = extractYouTubePlaylistId(url);
+  if (ytPlaylistId && !enriched.playlistId) enriched.playlistId = ytPlaylistId;
+
+  const needsYouTubeEnrich = Boolean(
+    ytVideoId && (
+      !hasRealVideoTitle ||
+      !enriched.durationSeconds ||
+      !enriched.category ||
+      !enriched.channelId ||
+      !enriched.description
+    )
+  );
 
   let target = null;
-  if ((url.includes('youtube.com/watch') || url.includes('youtu.be/') || url.includes('youtube.com/shorts/')) && !hasRealVideoTitle) {
+  if (needsYouTubeEnrich) {
+    const canonicalWatch = `https://www.youtube.com/watch?v=${encodeURIComponent(ytVideoId)}`;
     target = {
-      key: `yt:${url}`,
-      fetchUrl: `https://www.youtube.com/oembed?url=${encodeURIComponent(url)}&format=json`,
-      map: (data) => {
-        const fields = {};
-        if (data?.title) fields.videoTitle = data.title;
-        if (data?.author_name) fields.channel = data.author_name;
-        return fields;
-      }
+      // Canonical video-id key: `?t=90` and `&pp=...` variants share one entry.
+      key: `yt:${ytVideoId}`,
+      youtube: true,
+      oembedUrl: `https://www.youtube.com/oembed?url=${encodeURIComponent(canonicalWatch)}&format=json`,
+      watchUrl: canonicalWatch
     };
   } else if (url.includes('tiktok.com/') && /\/video\/\d+|\/t\//.test(url)) {
     target = {
@@ -751,7 +1022,7 @@ async function enrichPageContext(pageCtx) {
   // No site-specific API for this one. If we still can't say what the page is,
   // ask the page itself — this is the only thing standing between the coach
   // and a bare URL on every site outside the list above.
-  if (!target && /^https?:\/\//i.test(url) && !hasContentDetail(enriched)) {
+  if (!target && !ytVideoId && /^https?:\/\//i.test(url) && !hasContentDetail(enriched)) {
     target = {
       key: `html:${url}`,
       fetchUrl: url,
@@ -764,15 +1035,43 @@ async function enrichPageContext(pageCtx) {
 
   let fields = readEnrichCache(target.key);
   if (!fields) {
-    const data = target.html
-      ? await fetchHtmlHead(target.fetchUrl)
-      : await fetchJsonBounded(target.fetchUrl);
-    fields = data ? target.map(data) : {};
+    if (target.youtube) {
+      const [oembed, html] = await Promise.all([
+        fetchJsonBounded(target.oembedUrl),
+        fetchHtmlHead(target.watchUrl, YT_HTML_BYTE_CAP)
+      ]);
+      const fromHtml = html ? parseYouTubeWatchHtml(html) : {};
+      const fromOembed = {};
+      if (oembed?.title) fromOembed.videoTitle = oembed.title;
+      if (oembed?.author_name) fromOembed.channel = oembed.author_name;
+      if (typeof oembed?.author_url === 'string' && /^https?:\/\/(?:www\.)?youtube\.com\//i.test(oembed.author_url)) {
+        fromOembed.channelUrl = oembed.author_url;
+        const chIdMatch = oembed.author_url.match(/\/channel\/(UC[A-Za-z0-9_-]{4,40})/);
+        if (chIdMatch) fromOembed.channelId = chIdMatch[1];
+      }
+      fields = { ...fromHtml, ...fromOembed };
+      // Keep richer watch-HTML channelId/channelUrl if oEmbed didn't supply them.
+      if (!fields.channelId && fromHtml.channelId) fields.channelId = fromHtml.channelId;
+      if (!fields.channelUrl && fromHtml.channelUrl) fields.channelUrl = fromHtml.channelUrl;
+    } else {
+      const data = target.html
+        ? await fetchHtmlHead(target.fetchUrl)
+        : await fetchJsonBounded(target.fetchUrl);
+      fields = data ? target.map(data) : {};
+    }
     writeEnrichCache(target.key, fields);
   }
 
   if (Object.keys(fields).length) {
-    Object.assign(enriched, fields);
+    // Preserve already-known real DOM fields while filling in everything missing.
+    for (const [k, v] of Object.entries(fields)) {
+      if (v === undefined || v === null || v === '') continue;
+      if (k === 'videoTitle' && hasRealVideoTitle) continue;
+      if (k === 'duration' && enriched.duration && !fields.durationSeconds) continue;
+      if (k === 'durationSeconds' && enriched.durationSeconds) continue;
+      if (k === 'channel' && enriched.channel) continue;
+      enriched[k] = v;
+    }
     // Tells the prompt it may speak about the content itself, not just the
     // address — see renderPageContextBlock.
     enriched.enriched = true;

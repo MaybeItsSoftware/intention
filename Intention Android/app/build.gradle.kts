@@ -82,6 +82,10 @@ dependencies {
     implementation("androidx.activity:activity-ktx:1.9.3")
     implementation("com.google.android.material:material:1.11.0")
     implementation("androidx.constraintlayout:constraintlayout:2.1.4")
+    // WebViewCompat.addWebMessageListener — origin- and main-frame-scoped
+    // messaging for StudyPlayerActivity so cross-origin iframes (YouTube)
+    // never see any app bridge.
+    implementation("androidx.webkit:webkit:1.12.1")
     // Google Play Billing — Intention Pro, the subscription that powers the
     // built-in coach (BillingManager.kt).
     implementation("com.android.billingclient:billing-ktx:8.0.0")

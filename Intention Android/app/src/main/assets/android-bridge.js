@@ -109,6 +109,9 @@
     requestUsageAccess: function() {
       AndroidInterface.openUsageAccessSettings();
     },
+    openAccessibilityDisclosure: function() {
+      AndroidInterface.openAccessibilityDisclosure();
+    },
     getAppUsageStats: function(days, callback) {
       const cbId = window.AndroidCallbacks.register(callback);
       AndroidInterface.getAppUsageStats(days, cbId);

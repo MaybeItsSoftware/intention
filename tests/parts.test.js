@@ -1444,3 +1444,139 @@ describe('LinkedIn accounts', () => {
     expect(P.PART_HIDE_SELECTORS['linkedin:feed'].length).toBeGreaterThan(0);
   });
 });
+
+describe('legacy YouTube channel IDs and safe verified playlists (P1.3)', () => {
+  const P = loadSource('parts.js');
+  const UC_ID = 'UCYO_jab_esuFRV4b17AJtAw';
+  const PLAYLIST = {
+    id: 'PL_OS_2026',
+    title: 'COMP301 Operating Systems 2026',
+    channelId: UC_ID,
+    videoIds: ['vidOS010001', 'vidOS020001']
+  };
+
+  it('normalizes legacy UC... channel IDs from raw input or /channel/ URLs', () => {
+    expect(P.youtubeChannelsSupportedFor('youtube.com')).toBe(true);
+    expect(P.youtubeChannelsSupportedFor('reddit.com')).toBe(false);
+    expect(P.normalizeChannelIdInput(UC_ID)).toBe(UC_ID);
+    expect(P.normalizeChannelIdInput(`https://www.youtube.com/channel/${UC_ID}/videos`)).toBe(UC_ID);
+    expect(P.normalizeChannelIdInput('@3blue1brown')).toBeNull();
+    expect(P.normalizeChannelIdInput('UCshort')).toBeNull();
+  });
+
+  it('allows trusted UC... channel pages and lookup-resolved watch videos, but never Shorts', () => {
+    const rule = { allowedChannelIds: [UC_ID] };
+    const watchUrl = 'https://www.youtube.com/watch?v=abc12345678';
+    const req = P.accountLookupFor(rule, watchUrl);
+    expect(req).toBeTruthy();
+
+    expect(P.resolvePartVerdict(rule, `https://www.youtube.com/channel/${UC_ID}`).gated).toBe(false);
+    expect(P.resolvePartVerdict(rule, watchUrl).gated).toBe(true);
+    expect(P.resolvePartVerdict(rule, watchUrl, { key: req.key, channelId: UC_ID }).gated).toBe(false);
+    expect(P.resolvePartVerdict(rule, 'https://www.youtube.com/shorts/abc12345678', { key: req.key, channelId: UC_ID }).gated).toBe(true);
+
+    expect(P.channelIdFromLookupResponse({ author_url: `https://www.youtube.com/channel/${UC_ID}` })).toBe(UC_ID);
+
+    expect(P.allowedChannelIdsEditIsLoosening([], [UC_ID])).toBe(true);
+    expect(P.allowedChannelIdsEditIsLoosening([UC_ID], [])).toBe(false);
+  });
+
+  it('verifies playlist membership by videoId snapshot, rejects forged ?list= spoofing and Shorts', () => {
+    expect(P.normalizePlaylistIdInput('https://www.youtube.com/playlist?list=PL_OS_2026')).toBe('PL_OS_2026');
+    expect(P.normalizePlaylistIdInput('https://www.youtube.com/watch?v=vidOS010001&list=PL_OS_2026')).toBe('PL_OS_2026');
+    expect(P.normalizePlaylistIdInput('PL_OS_2026')).toBe('PL_OS_2026');
+
+    // A playlist with no valid 11-char videoIds is dropped completely
+    expect(P.sanitizeAllowedPlaylists([{ id: 'PL_EMPTY_0001', title: 'Empty', videoIds: [] }])).toEqual([]);
+    const clean = P.sanitizeAllowedPlaylists([PLAYLIST]);
+    expect(clean).toHaveLength(1);
+    expect(clean[0].videoIds).toEqual(['vidOS010001', 'vidOS020001']);
+
+    const rule = { allowedPlaylists: clean };
+    // Verified member video is allowed
+    expect(P.resolvePartVerdict(rule, 'https://www.youtube.com/watch?v=vidOS010001&list=PL_OS_2026').gated).toBe(false);
+    // Unlisted video carrying forged ?list=PL_OS_2026 is BLOCKED
+    expect(P.resolvePartVerdict(rule, 'https://www.youtube.com/watch?v=evilFAIL999&list=PL_OS_2026').gated).toBe(true);
+    // Shorts URL even with verified ID is BLOCKED
+    expect(P.resolvePartVerdict(rule, 'https://www.youtube.com/shorts/vidOS010001?list=PL_OS_2026').gated).toBe(true);
+
+    expect(P.allowedPlaylistsEditIsLoosening([], clean)).toBe(true);
+    expect(P.allowedPlaylistsEditIsLoosening(clean, [])).toBe(false);
+    expect(P.allowedPlaylistsEditIsLoosening(clean, [{ ...PLAYLIST, videoIds: [...PLAYLIST.videoIds, 'vidOS030001'] }])).toBe(true);
+  });
+});
+
+describe('comprehensive web UI hider and autoplay killer (P2.1)', () => {
+  const P = loadSource('parts.js');
+
+  it('lists supported UI hiding controls for YouTube, X/Twitter, Reddit and Instagram only', () => {
+    expect(P.hideUiSupportedFor('youtube.com')).toBe(true);
+    expect(P.hideUiSupportedFor('m.youtube.com')).toBe(true);
+    expect(P.hideUiSupportedFor('x.com')).toBe(true);
+    expect(P.hideUiSupportedFor('twitter.com')).toBe(true);
+    expect(P.hideUiSupportedFor('reddit.com')).toBe(true);
+    expect(P.hideUiSupportedFor('instagram.com')).toBe(true);
+    expect(P.hideUiSupportedFor('example.com')).toBe(false);
+
+    const ytIds = P.hideUiOptionsFor('youtube.com').map(o => o.id);
+    expect(ytIds).toEqual(expect.arrayContaining([
+      'youtube:home_feed', 'youtube:sidebar', 'youtube:end_screens',
+      'youtube:comments', 'youtube:shorts', 'youtube:live_chat',
+      'youtube:notifications', 'youtube:autoplay'
+    ]));
+  });
+
+  it('sanitizes hideUi IDs per host and treats turning off any active rule as loosening', () => {
+    expect(P.sanitizeHideUi(['youtube:sidebar', 'x:trends', 'junk', 'youtube:sidebar'], 'youtube.com'))
+      .toEqual(['youtube:sidebar']);
+    expect(P.hideUiOf({ hideUi: ['youtube:shorts', 'youtube:autoplay'] }, 'youtube.com'))
+      .toEqual(['youtube:shorts', 'youtube:autoplay']);
+
+    // Turning ON is tightening (not loosening)
+    expect(P.hideUiEditIsLoosening([], ['youtube:sidebar'], 'youtube.com')).toBe(false);
+    expect(P.hideUiEditIsLoosening(['youtube:sidebar'], ['youtube:sidebar', 'youtube:shorts'], 'youtube.com')).toBe(false);
+    // Turning OFF an active hide rule is loosening
+    expect(P.hideUiEditIsLoosening(['youtube:sidebar', 'youtube:shorts'], ['youtube:sidebar'], 'youtube.com')).toBe(true);
+    expect(P.hideUiEditIsLoosening(['youtube:autoplay'], [], 'youtube.com')).toBe(true);
+  });
+
+  it('auto-strips YouTube distractions on study passes and trusted channels, and stops autoplay on pinned passes', () => {
+    const studyIds = P.effectiveHideUiFor({}, 'youtube.com', { session: { category: 'worthwhile', source: 'study' } });
+    for (const id of P.YOUTUBE_STUDY_HIDE_UI) expect(studyIds).toContain(id);
+
+    const trustedIds = P.effectiveHideUiFor({}, 'youtube.com', { trustedAllowed: true });
+    for (const id of P.YOUTUBE_STUDY_HIDE_UI) expect(trustedIds).toContain(id);
+
+    const pinnedIds = P.effectiveHideUiFor({}, 'youtube.com', { session: { scope: { kind: 'page', key: 'yt:video:abc' } } });
+    expect(pinnedIds).toContain('youtube:autoplay');
+    expect(pinnedIds).not.toContain('youtube:comments');
+
+    const regularConfigured = P.effectiveHideUiFor({ hideUi: ['youtube:sidebar', 'youtube:comments'] }, 'youtube.com', {
+      session: { category: 'waste' }
+    });
+    expect(regularConfigured).toEqual(['youtube:sidebar', 'youtube:comments']);
+  });
+
+  it('generates clean CSS for hideUi and combines with part-rule hiding without duplicates', () => {
+    const css = P.hideCssForUi(['youtube:home_feed', 'youtube:sidebar', 'youtube:end_screens', 'youtube:comments', 'youtube:shorts'], 'youtube.com');
+    expect(css).toContain('ytd-browse[page-subtype="home"] ytd-rich-grid-renderer');
+    expect(css).toContain('ytd-watch-flexy #secondary');
+    expect(css).toContain('.ytp-endscreen-content');
+    expect(css).toContain('ytd-comments#comments');
+    expect(css).toContain('ytd-reel-shelf-renderer');
+    expect(css).toContain('display: none !important');
+
+    const combined = P.combinedHideCss({
+      rule: { scope: 'only', parts: ['youtube:shorts'] },
+      hideUi: ['youtube:shorts', 'youtube:sidebar'],
+      host: 'youtube.com'
+    });
+    expect(combined).toContain('ytd-watch-flexy #secondary');
+    expect(combined.split('ytd-reel-shelf-renderer').length - 1).toBe(1);
+
+    expect(P.describeHideUiForHuman(['youtube:sidebar', 'youtube:shorts'], 'youtube.com', 'youtube.com'))
+      .toContain('Watch sidebar');
+    expect(P.describeHideUiForHuman([], 'youtube.com', 'youtube.com'))
+      .toContain('no distractions hidden');
+  });
+});

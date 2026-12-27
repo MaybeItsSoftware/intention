@@ -135,6 +135,9 @@ async function checkFitsOnPhones(context, optionsUrl) {
     if (await sitesMore.isVisible()) await sitesMore.click();
     await fits('sites, five picked and the catalogue expanded');
     await tapNext();
+    await page.click('#setup-time-choices button:last-child');
+    await fits('what the time comes to');
+    await tapNext();
     await fits('an intention');
     await page.click('#setup-intention-same-btn');
     await page.waitForTimeout(100);
@@ -208,6 +211,16 @@ async function main() {
       !(await page.locator('#setup-next-btn').isDisabled()));
     step = await visibleStep(page);
     record('picking does not move the page you are on', step.ids.join() === 'setup-step-sites', JSON.stringify(step));
+
+    // ── What it comes to. A guess, asked once and answered on the spot.
+    await next(page);
+    step = await visibleStep(page);
+    record('then asks how long they take now', step.ids.join() === 'setup-step-time', JSON.stringify(step));
+    record('says nothing before there is an answer', await page.locator('#setup-time-year').isHidden());
+    record('and can be passed without one', !(await page.locator('#setup-next-btn').isDisabled()));
+    await page.click('#setup-time-choices button:has-text("2 hr")');
+    record('two hours a day is 46 waking days a year',
+      (await page.textContent('#setup-time-days')) === '46' && /730 hours/.test(await page.textContent('#setup-time-hours')));
 
     // ── One intention page per site.
     await next(page);
@@ -363,6 +376,13 @@ async function main() {
     step = await visibleStep(page);
     record('explains what happens past an intention',
       step.ids.join() === 'setup-step-access', JSON.stringify(step));
+    record('offers the automatic YouTube check as an option',
+      await page.locator('#setup-auto-judge-yt').isVisible());
+    record('and leaves it unticked by default',
+      !(await page.locator('#setup-auto-judge-yt').isChecked()));
+    record('and says what is sent where',
+      /sends its title[\s\S]*(AI model|own AI provider)[\s\S]*nothing is sent/i.test(await page.locator('#setup-auto-judge-yt-sub').textContent()));
+    await page.locator('#setup-auto-judge-yt').check();
 
     await next(page);
     step = await visibleStep(page);
@@ -382,6 +402,7 @@ async function main() {
     step = await visibleStep(page);
     record('"Skip the rest" goes past the purpose pages',
       step.ids.join() === 'setup-step-access', JSON.stringify(step));
+    record('the YouTube check box remembers the tick', await page.locator('#setup-auto-judge-yt').isChecked());
     await next(page);
 
     await page.click('#setup-save-btn');
@@ -406,6 +427,11 @@ async function main() {
     record('the hand-typed domain kept its own answer',
       stored.serviceReasons?.['some-blog.example']?.purpose === 'Reading one author.');
     record('the draft was cleared on finish', stored.setupDraft === undefined);
+    const auto = await page.evaluate(() => new Promise(done =>
+      chrome.storage.local.get('autoJudgeYouTube', r => done(r.autoJudgeYouTube))));
+    record('a ticked YouTube check reached storage as an explicit yes', auto === true, String(auto));
+    record('and Settings shows it on',
+      (await page.locator('#auto-judge-yt-btn').getAttribute('aria-checked')) === 'true');
 
     // ── The settings row shows it back, and says nothing false about sharing.
     await page.waitForTimeout(200);

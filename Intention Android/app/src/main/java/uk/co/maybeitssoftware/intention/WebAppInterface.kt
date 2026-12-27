@@ -374,6 +374,17 @@ class WebAppInterface(
         context.startActivity(intent)
     }
 
+    // Turning on "Let the coach read what's on screen" from Settings must go
+    // through the full-screen Accessibility disclosure rather than saving
+    // directly. Only MainActivity handles it; CoachingActivity ignores it.
+    @JavascriptInterface
+    fun openAccessibilityDisclosure() {
+        val activity = context as? MainActivity ?: return
+        Handler(Looper.getMainLooper()).post {
+            activity.showAccessibilityDisclosure()
+        }
+    }
+
     // The gate's seven-day strip for one blocked app (gate-ui.js's
     // loadUsageHistory, via coaching.js). Resolves
     //   { granted: false }                                   no Usage Access

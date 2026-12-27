@@ -662,7 +662,12 @@ function resolvePartVerdict(entry, url, verified) {
     const reddit = allowedRedditForUrl(entry, url);
     if (reddit) return { gated: false, partId: null, scope: verdict.scope, reddit };
     const account = allowedAccountForUrl(entry, url, verified);
-    return account ? { gated: false, partId: null, scope: verdict.scope, account } : verdict;
+    if (account) return { gated: false, partId: null, scope: verdict.scope, account };
+    const channelId = allowedChannelIdForUrl(entry, url, verified);
+    if (channelId) return { gated: false, partId: null, scope: verdict.scope, channelId };
+    const playlist = allowedPlaylistForUrl(entry, url);
+    if (playlist) return { gated: false, partId: null, scope: verdict.scope, playlist };
+    return verdict;
   } catch (e) {
     return verdict;
   }
@@ -1065,12 +1070,14 @@ function allowedAccountForUrl(entry, url, verified) {
 // has to stay free of anything asynchronous.
 function accountLookupFor(entry, url) {
   try {
-    if (allowedAccountsOf(entry).length === 0 || typeof url !== 'string') return null;
+    if (allowedAccountsOf(entry).length === 0 && allowedChannelIdsOf(entry).length === 0) return null;
+    if (typeof url !== 'string') return null;
     const parsed = new URL(url);
     if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') return null;
     const service = accountServiceForHost(parsed.hostname);
     if (!service || !service.lookup) return null;
     if (service.account(parsed.pathname.toLowerCase().split('/').filter(Boolean))) return null;
+    if (/^\/channel\/UC[A-Za-z0-9_-]{8,40}(?:\/|$)/.test(parsed.pathname)) return null;
     return service.lookup(parsed);
   } catch (e) {
     return null;
@@ -1079,7 +1086,8 @@ function accountLookupFor(entry, url) {
 
 // The author's handle out of a lookup's JSON answer, or null. Only the exact
 // shape a channel-handle URL takes is accepted — a legacy /channel/UC… or
-// /user/… author has no handle to compare, and its videos stay gated.
+// /user/… author has no handle to compare, and its videos stay gated unless
+// matched by channelIdFromLookupResponse below.
 function accountFromLookupResponse(data) {
   try {
     if (!data || typeof data.author_url !== 'string') return null;
@@ -1092,6 +1100,259 @@ function accountFromLookupResponse(data) {
     return accountHandleUsable(youtube, handle) ? handle : null;
   } catch (e) {
     return null;
+  }
+}
+
+// Legacy YouTube channel IDs (/channel/UC...) and verified playlists (P1.3).
+// Channel IDs are case-sensitive base64url strings starting with UC.
+const YOUTUBE_CHANNEL_ID_RE = /^UC[A-Za-z0-9_-]{8,40}$/;
+const YOUTUBE_PLAYLIST_ID_RE = /^[A-Za-z0-9_-]{6,64}$/;
+const PLAYLIST_LIST_MAX = 20;
+const PLAYLIST_VIDEOS_MAX = 500;
+
+function youtubeChannelsSupportedFor(target) {
+  try { return hostIsOneOf(target, ['youtube.com']); } catch (e) { return false; }
+}
+
+function sanitizeAllowedChannelIds(raw) {
+  try {
+    if (!Array.isArray(raw)) return [];
+    const out = [];
+    for (const candidate of raw) {
+      if (out.length >= ACCOUNT_LIST_MAX) break;
+      if (typeof candidate !== 'string') continue;
+      const id = candidate.trim();
+      if (!YOUTUBE_CHANNEL_ID_RE.test(id) || out.includes(id)) continue;
+      out.push(id);
+    }
+    return out;
+  } catch (e) {
+    return [];
+  }
+}
+
+function allowedChannelIdsOf(entry) {
+  if (!entry || typeof entry !== 'object') return [];
+  if (!Object.prototype.hasOwnProperty.call(entry, 'allowedChannelIds')) return [];
+  return sanitizeAllowedChannelIds(entry.allowedChannelIds);
+}
+
+function normalizeChannelIdInput(raw, target) {
+  try {
+    if (target && !youtubeChannelsSupportedFor(target)) return null;
+    const text = String(raw == null ? '' : raw).trim();
+    if (!text || text.length > 240) return null;
+    if (YOUTUBE_CHANNEL_ID_RE.test(text)) return text;
+    if (text.includes('/') || hostIsOneOf(text, ['youtube.com'])) {
+      const parsed = new URL(/^https?:\/\//i.test(text) ? text : `https://${text}`);
+      if (!hostIsOneOf(parsed.hostname, ['youtube.com'])) return null;
+      const match = /^\/channel\/(UC[A-Za-z0-9_-]{8,40})(?:\/|$)/.exec(parsed.pathname);
+      if (match && YOUTUBE_CHANNEL_ID_RE.test(match[1])) return match[1];
+    }
+    return null;
+  } catch (e) {
+    return null;
+  }
+}
+
+function channelIdFromLookupResponse(data) {
+  try {
+    if (!data || typeof data !== 'object') return null;
+    if (typeof data.channelId === 'string' && YOUTUBE_CHANNEL_ID_RE.test(data.channelId.trim())) {
+      return data.channelId.trim();
+    }
+    if (typeof data.author_url !== 'string') return null;
+    const parsed = new URL(data.author_url);
+    if (parsed.protocol !== 'https:' || !hostIsOneOf(parsed.hostname, ['youtube.com'])) return null;
+    const match = /^\/channel\/(UC[A-Za-z0-9_-]{8,40})\/?$/.exec(parsed.pathname);
+    return match ? match[1] : null;
+  } catch (e) {
+    return null;
+  }
+}
+
+function allowedChannelIdForUrl(entry, url, verified) {
+  try {
+    const allowed = allowedChannelIdsOf(entry);
+    if (allowed.length === 0 || typeof url !== 'string') return null;
+    const parsed = new URL(url);
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return null;
+    if (!hostIsOneOf(parsed.hostname, ['youtube.com'])) return null;
+    if (/^\/shorts(?:\/|$)/i.test(parsed.pathname)) return null;
+    const directMatch = /^\/channel\/(UC[A-Za-z0-9_-]{8,40})(?:\/|$)/.exec(parsed.pathname);
+    let channelId = directMatch ? directMatch[1] : null;
+    if (!channelId && verified && typeof verified === 'object') {
+      const youtube = ACCOUNT_SERVICES.find(service => service.key === 'youtube');
+      const lookup = youtube && youtube.lookup ? youtube.lookup(parsed) : null;
+      if (lookup && verified.key === lookup.key && typeof verified.channelId === 'string') {
+        channelId = verified.channelId;
+      }
+    }
+    return channelId && YOUTUBE_CHANNEL_ID_RE.test(channelId) && allowed.includes(channelId)
+      ? channelId
+      : null;
+  } catch (e) {
+    return null;
+  }
+}
+
+function allowedChannelIdsEditIsLoosening(before, after) {
+  try {
+    const a = sanitizeAllowedChannelIds(before);
+    return sanitizeAllowedChannelIds(after).some(id => !a.includes(id));
+  } catch (e) {
+    return true;
+  }
+}
+
+function describeAllowedChannelIdsForHuman(list, siteLabel) {
+  try {
+    const label = String(siteLabel == null ? '' : siteLabel).trim() || 'YouTube';
+    const ids = sanitizeAllowedChannelIds(list);
+    if (ids.length === 0) return `no channel IDs are always allowed on ${label}`;
+    return `${joinWithAnd(ids)} ${ids.length === 1 ? 'is' : 'are'} always allowed on ${label}`;
+  } catch (e) {
+    return 'YouTube';
+  }
+}
+
+// Verified YouTube playlists: a playlist is ONLY trusted via a verified
+// snapshot of its member videoIds. A raw ?list= parameter in a URL is NEVER
+// trusted on its own, so pasting ?list=PL_TRUSTED onto an arbitrary video
+// stays gated. Shorts are never opened via playlists.
+function sanitizeAllowedPlaylists(raw) {
+  try {
+    if (!Array.isArray(raw)) return [];
+    const out = [];
+    const seen = new Set();
+    for (const item of raw) {
+      if (out.length >= PLAYLIST_LIST_MAX) break;
+      if (!item || typeof item !== 'object') continue;
+      const id = typeof item.id === 'string' ? item.id.trim() : '';
+      if (!YOUTUBE_PLAYLIST_ID_RE.test(id) || /^(?:RD|WL|LL)/i.test(id) || seen.has(id)) continue;
+      const rawVideos = Array.isArray(item.videoIds) ? item.videoIds : [];
+      const videoIds = [];
+      for (const vid of rawVideos) {
+        if (videoIds.length >= PLAYLIST_VIDEOS_MAX) break;
+        if (typeof vid !== 'string') continue;
+        const cleanVid = vid.trim();
+        if (!YOUTUBE_VIDEO_ID_RE.test(cleanVid) || videoIds.includes(cleanVid)) continue;
+        videoIds.push(cleanVid);
+      }
+      // Fail closed: a playlist with zero verified videos cannot open anything.
+      if (!videoIds.length) continue;
+      seen.add(id);
+      const title = typeof item.title === 'string' && item.title.trim()
+        ? item.title.replace(/\s+/g, ' ').trim().slice(0, 160)
+        : id;
+      const clean = { id, title, videoIds };
+      if (typeof item.channelId === 'string' && YOUTUBE_CHANNEL_ID_RE.test(item.channelId.trim())) {
+        clean.channelId = item.channelId.trim();
+      }
+      const updatedAt = Number(item.updatedAt);
+      if (Number.isFinite(updatedAt) && updatedAt > 0) clean.updatedAt = Math.floor(updatedAt);
+      out.push(clean);
+    }
+    return out;
+  } catch (e) {
+    return [];
+  }
+}
+
+function allowedPlaylistsOf(entry) {
+  if (!entry || typeof entry !== 'object') return [];
+  if (!Object.prototype.hasOwnProperty.call(entry, 'allowedPlaylists')) return [];
+  return sanitizeAllowedPlaylists(entry.allowedPlaylists);
+}
+
+function normalizePlaylistIdInput(raw) {
+  try {
+    const text = String(raw == null ? '' : raw).trim();
+    if (!text || text.length > 500) return null;
+    if (/^(?:PL|UU|OLAK5uy_)[A-Za-z0-9_-]{4,60}$/.test(text)) return text;
+    if (text.includes('/') || text.includes('list=') || hostIsOneOf(text, ['youtube.com', 'youtu.be'])) {
+      const parsed = new URL(/^https?:\/\//i.test(text) ? text : `https://${text}`);
+      if (!hostIsOneOf(parsed.hostname, ['youtube.com', 'youtu.be'])) return null;
+      const list = (parsed.searchParams.get('list') || '').trim();
+      if (YOUTUBE_PLAYLIST_ID_RE.test(list) && !/^(?:RD|WL|LL)/i.test(list)) return list;
+    }
+    return null;
+  } catch (e) {
+    return null;
+  }
+}
+
+function allowedPlaylistForUrl(entry, url) {
+  try {
+    const playlists = allowedPlaylistsOf(entry);
+    if (!playlists.length || typeof url !== 'string') return null;
+    const parsed = new URL(url);
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return null;
+    const isYt = hostIsOneOf(parsed.hostname, ['youtube.com']);
+    const isShortHost = hostIsOneOf(parsed.hostname, ['youtu.be']);
+    if (!isYt && !isShortHost) return null;
+
+    const segments = parsed.pathname.split('/').filter(Boolean);
+    const first = (segments[0] || '').toLowerCase();
+    // Shorts are never opened by playlists.
+    if (isYt && first === 'shorts') return null;
+
+    const listParam = (parsed.searchParams.get('list') || '').trim();
+    if (isYt && first === 'playlist' && segments.length === 1 && listParam) {
+      const hit = playlists.find(p => p.id === listParam);
+      return hit ? { id: hit.id, title: hit.title } : null;
+    }
+
+    let videoId = '';
+    if (isShortHost && segments.length === 1) {
+      videoId = segments[0];
+    } else if (isYt && first === 'watch' && segments.length === 1) {
+      videoId = parsed.searchParams.get('v') || '';
+    } else if (isYt && first === 'live' && segments.length === 2) {
+      videoId = segments[1];
+    }
+    if (!YOUTUBE_VIDEO_ID_RE.test(videoId)) return null;
+
+    // If a trusted playlist id is named in ?list=, verify membership against it
+    // specifically so spoofing ?list=PL_TRUSTED onto an arbitrary video fails.
+    if (listParam) {
+      const named = playlists.find(p => p.id === listParam);
+      if (named) {
+        return named.videoIds.includes(videoId) ? { id: named.id, title: named.title } : null;
+      }
+    }
+    const member = playlists.find(p => p.videoIds.includes(videoId));
+    return member ? { id: member.id, title: member.title } : null;
+  } catch (e) {
+    return null;
+  }
+}
+
+function allowedPlaylistsEditIsLoosening(before, after) {
+  try {
+    const a = sanitizeAllowedPlaylists(before);
+    const b = sanitizeAllowedPlaylists(after);
+    const beforeMap = new Map(a.map(p => [p.id, new Set(p.videoIds)]));
+    for (const p of b) {
+      const prevVideos = beforeMap.get(p.id);
+      if (!prevVideos) return true;
+      if (p.videoIds.some(vid => !prevVideos.has(vid))) return true;
+    }
+    return false;
+  } catch (e) {
+    return true;
+  }
+}
+
+function describeAllowedPlaylistsForHuman(list, siteLabel) {
+  try {
+    const label = String(siteLabel == null ? '' : siteLabel).trim() || 'YouTube';
+    const playlists = sanitizeAllowedPlaylists(list);
+    if (!playlists.length) return `no playlists are always allowed on ${label}`;
+    const names = playlists.map(p => `"${p.title}" (${p.videoIds.length} ${p.videoIds.length === 1 ? 'video' : 'videos'})`);
+    return `${joinWithAnd(names)} ${names.length === 1 ? 'is' : 'are'} always allowed on ${label}`;
+  } catch (e) {
+    return 'YouTube';
   }
 }
 
@@ -1229,6 +1490,7 @@ function describeRedditAllowForHuman(value) {
 function hasPageRule(entry) {
   try {
     return hasPartRule(entry) || allowedAccountsOf(entry).length > 0 ||
+      allowedChannelIdsOf(entry).length > 0 || allowedPlaylistsOf(entry).length > 0 ||
       allowedSubredditsOf(entry).length > 0 || allowedRedditPostsOf(entry).length > 0;
   } catch (e) {
     return false;
@@ -1242,6 +1504,10 @@ function pageRuleFor(entry) {
   const rule = sanitizePartRule(entry);
   const allowed = allowedAccountsOf(entry);
   if (allowed.length) rule.allowedAccounts = allowed;
+  const channelIds = allowedChannelIdsOf(entry);
+  if (channelIds.length) rule.allowedChannelIds = channelIds;
+  const playlists = allowedPlaylistsOf(entry);
+  if (playlists.length) rule.allowedPlaylists = playlists;
   const subreddits = allowedSubredditsOf(entry);
   const posts = allowedRedditPostsOf(entry);
   if (subreddits.length) rule.allowedSubreddits = subreddits;
@@ -2034,6 +2300,343 @@ function hideCssForRule(rule, host) {
     for (const id of ids) {
       const list = PART_HIDE_SELECTORS[id];
       if (Array.isArray(list)) selectors.push(...list);
+    }
+    if (!selectors.length) return '';
+    return `${selectors.join(', ')} { display: none !important; }`;
+  } catch {
+    return '';
+  }
+}
+
+// ===========================================================================
+// COMPREHENSIVE WEB UI HIDER & AUTOPLAY KILLER (P2.1)
+// ===========================================================================
+//
+// Independent distraction-hiding controls per service. Unlike PART_HIDE_SELECTORS
+// (which only hides blocked-part links while a part rule leaves a page open),
+// `hideUi` runs during active passes, on trusted channels/playlists, and on
+// allowed pages alike. Turning a hide rule ON is a tightening (instant);
+// turning an active hide rule OFF is a loosening (tomorrow or coach approval).
+
+const HIDE_UI_CATALOGUE = {
+  // ---- YouTube ----------------------------------------------------------
+  'youtube:home_feed': {
+    service: 'youtube.com',
+    label: 'Home recommendations',
+    selectors: [
+      'ytd-browse[page-subtype="home"] ytd-rich-grid-renderer',
+      'ytd-browse[page-subtype="home"] #contents',
+      'ytd-browse[page-subtype="home"] #chips-wrapper',
+      'ytm-browse[data-content-type="home"] ytm-rich-grid-renderer'
+    ]
+  },
+  'youtube:sidebar': {
+    service: 'youtube.com',
+    label: 'Watch sidebar',
+    selectors: [
+      'ytd-watch-flexy #secondary',
+      'ytd-watch-flexy #related',
+      'ytd-watch-next-secondary-results-renderer',
+      'ytm-item-section-renderer[section-identifier="related-items"]',
+      'ytm-single-column-watch-next-results-renderer .related-chips-slot-wrapper'
+    ]
+  },
+  'youtube:end_screens': {
+    service: 'youtube.com',
+    label: 'End screens',
+    selectors: [
+      '.ytp-ce-element',
+      '.ytp-endscreen-content',
+      '.html5-endscreen',
+      '.ytp-autonav-endscreen-upnext-container',
+      '.ytp-autonav-endscreen-countdown-overlay',
+      '.ytp-suggestion-set',
+      '.ytp-videowall-still'
+    ]
+  },
+  'youtube:comments': {
+    service: 'youtube.com',
+    label: 'Comments',
+    selectors: [
+      'ytd-comments#comments',
+      '#comments',
+      'ytm-comment-section-renderer',
+      'ytm-comments-entry-point-header-renderer'
+    ]
+  },
+  'youtube:shorts': {
+    service: 'youtube.com',
+    label: 'Shorts',
+    selectors: [
+      'ytd-reel-shelf-renderer',
+      'ytd-rich-shelf-renderer[is-shorts]',
+      'ytd-rich-section-renderer:has(ytd-rich-shelf-renderer[is-shorts])',
+      'grid-shelf-view-model:has(ytm-shorts-lockup-view-model)',
+      'ytm-reel-shelf-renderer',
+      'ytm-pivot-bar-item-renderer:has(.pivot-shorts)',
+      'ytd-guide-entry-renderer a[title="Shorts"]',
+      'ytd-mini-guide-entry-renderer a[title="Shorts"]',
+      'a[title="Shorts"]',
+      'a[href^="/shorts"]'
+    ]
+  },
+  'youtube:live_chat': {
+    service: 'youtube.com',
+    label: 'Live chat',
+    selectors: [
+      'ytd-live-chat-frame',
+      '#chat-container',
+      '#chat'
+    ]
+  },
+  'youtube:notifications': {
+    service: 'youtube.com',
+    label: 'Notification bell',
+    selectors: [
+      'ytd-notification-topbar-button-renderer',
+      'ytd-topbar-menu-button-renderer:has(.yt-spec-icon-badge-shape--type-notification)'
+    ]
+  },
+  'youtube:autoplay': {
+    service: 'youtube.com',
+    label: 'Stop autoplay',
+    behavior: 'autoplay',
+    selectors: [
+      '.ytp-autonav-endscreen-countdown-overlay',
+      '.ytp-autonav-endscreen-upnext-container'
+    ]
+  },
+
+  // ---- X / Twitter ------------------------------------------------------
+  'x:for_you': {
+    service: 'x.com',
+    label: 'For You tab',
+    behavior: 'x_for_you',
+    selectors: [
+      '[data-intention-hide="x:for_you"]',
+      '[aria-label="Home timeline"] nav[aria-live="polite"] [role="tablist"] > div:first-child'
+    ]
+  },
+  'x:trends': {
+    service: 'x.com',
+    label: 'Trends & sidebar suggestions',
+    selectors: [
+      '[aria-label="Timeline: Trending now"]',
+      '[data-testid="trend"]',
+      '[data-testid="sidebarColumn"] aside[aria-label="Who to follow"]',
+      'a[data-testid="AppTabBar_Explore_Link"]'
+    ]
+  },
+
+  // ---- Reddit -----------------------------------------------------------
+  'reddit:popular': {
+    service: 'reddit.com',
+    label: 'Popular & All',
+    selectors: [
+      'a[href="/r/popular/"]',
+      'a[href="/r/popular"]',
+      'a[href="/r/all/"]',
+      'a[href="/r/all"]'
+    ]
+  },
+  'reddit:sidebar': {
+    service: 'reddit.com',
+    label: 'Sidebar recommendations',
+    selectors: [
+      '#right-sidebar-container',
+      'aside[aria-label="Popular Communities"]',
+      'recent-posts',
+      'reddit-recent-pages',
+      '.side .promotedlink',
+      '.listingsignupbar'
+    ]
+  },
+
+  // ---- Instagram --------------------------------------------------------
+  'instagram:reels': {
+    service: 'instagram.com',
+    label: 'Reels',
+    selectors: [
+      'a[href="/reels/"]',
+      'a[href^="/reels/"]',
+      'a[href^="/reel/"]'
+    ]
+  },
+  'instagram:explore': {
+    service: 'instagram.com',
+    label: 'Explore',
+    selectors: [
+      'a[href="/explore/"]',
+      'a[href^="/explore/"]'
+    ]
+  },
+  'instagram:stories': {
+    service: 'instagram.com',
+    label: 'Stories',
+    selectors: [
+      '[aria-label="Stories"]'
+    ]
+  }
+};
+
+// Distractions stripped automatically on YouTube study passes and trusted
+// channels/playlists so purposeful watching stays distraction-free.
+const YOUTUBE_STUDY_HIDE_UI = [
+  'youtube:home_feed',
+  'youtube:sidebar',
+  'youtube:end_screens',
+  'youtube:comments',
+  'youtube:shorts',
+  'youtube:autoplay'
+];
+
+function hideUiServiceForHost(host) {
+  try {
+    if (!host) return null;
+    if (hostOnDomain(host, 'youtube.com')) return 'youtube.com';
+    if (hostOnDomain(host, 'x.com') || hostOnDomain(host, 'twitter.com')) return 'x.com';
+    if (hostOnDomain(host, 'reddit.com')) return 'reddit.com';
+    if (hostOnDomain(host, 'instagram.com')) return 'instagram.com';
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+function hideUiOptionsFor(host) {
+  try {
+    const service = hideUiServiceForHost(host);
+    if (!service) return [];
+    const out = [];
+    for (const [id, def] of Object.entries(HIDE_UI_CATALOGUE)) {
+      if (def.service === service) {
+        out.push({ id, label: def.label, behavior: def.behavior || null });
+      }
+    }
+    return out;
+  } catch {
+    return [];
+  }
+}
+
+function hideUiSupportedFor(host) {
+  return hideUiOptionsFor(host).length > 0;
+}
+
+function sanitizeHideUi(raw, host) {
+  try {
+    if (!Array.isArray(raw)) return [];
+    const service = host ? hideUiServiceForHost(host) : null;
+    const out = [];
+    for (const item of raw) {
+      if (typeof item !== 'string') continue;
+      const id = item.trim().toLowerCase();
+      if (!Object.prototype.hasOwnProperty.call(HIDE_UI_CATALOGUE, id)) continue;
+      if (service && HIDE_UI_CATALOGUE[id].service !== service) continue;
+      if (!out.includes(id)) out.push(id);
+    }
+    return out;
+  } catch {
+    return [];
+  }
+}
+
+function hideUiOf(entry, host) {
+  if (!entry || typeof entry !== 'object') return [];
+  if (!Object.prototype.hasOwnProperty.call(entry, 'hideUi')) return [];
+  return sanitizeHideUi(entry.hideUi, host);
+}
+
+// Effective UI-hiding list for a live page visit: the user's configured
+// `hideUi`, plus automatic distraction stripping on YouTube study passes,
+// trusted YouTube channels/playlists, and autoplay stop on pinned passes.
+function effectiveHideUiFor(entry, host, { session = null, trustedAllowed = false } = {}) {
+  try {
+    const service = hideUiServiceForHost(host);
+    if (!service) return [];
+    const ids = sanitizeHideUi(hideUiOf(entry, host), host);
+    const set = new Set(ids);
+    if (service === 'youtube.com') {
+      const isStudy = !!(session && (session.category === 'worthwhile' || session.source === 'study'));
+      const isPinned = !!(session && session.scope && session.scope.kind === 'page');
+      if (isStudy || trustedAllowed) {
+        for (const id of YOUTUBE_STUDY_HIDE_UI) set.add(id);
+      } else if (isPinned) {
+        set.add('youtube:autoplay');
+      }
+    }
+    return [...set];
+  } catch {
+    return [];
+  }
+}
+
+// Turning off any previously active hide rule is a loosening; turning one on
+// is a tightening and applies immediately. Fails closed (true) on error.
+function hideUiEditIsLoosening(before, after, host) {
+  try {
+    const prev = sanitizeHideUi(before, host);
+    const next = new Set(sanitizeHideUi(after, host));
+    return prev.some(id => !next.has(id));
+  } catch {
+    return true;
+  }
+}
+
+function describeHideUiForHuman(list, siteLabel, host) {
+  try {
+    const label = String(siteLabel == null ? '' : siteLabel).trim() || 'this site';
+    const ids = sanitizeHideUi(list, host);
+    if (!ids.length) return `no distractions hidden on ${label}`;
+    const names = ids.map(id => (HIDE_UI_CATALOGUE[id] && HIDE_UI_CATALOGUE[id].label) || id);
+    return `hiding ${joinWithAnd(names)} on ${label}`;
+  } catch {
+    return 'distraction hiding';
+  }
+}
+
+function hideCssForUi(hideIds, host) {
+  try {
+    const ids = sanitizeHideUi(hideIds, host);
+    if (!ids.length) return '';
+    const seen = new Set();
+    const selectors = [];
+    for (const id of ids) {
+      const def = HIDE_UI_CATALOGUE[id];
+      if (!def || !Array.isArray(def.selectors)) continue;
+      for (const sel of def.selectors) {
+        if (!seen.has(sel)) {
+          seen.add(sel);
+          selectors.push(sel);
+        }
+      }
+    }
+    if (!selectors.length) return '';
+    return `${selectors.join(', ')} { display: none !important; }`;
+  } catch {
+    return '';
+  }
+}
+
+function combinedHideCss({ rule = null, hideUi = null, host = '' } = {}) {
+  try {
+    const seen = new Set();
+    const selectors = [];
+    const addList = (list) => {
+      if (!Array.isArray(list)) return;
+      for (const sel of list) {
+        if (!seen.has(sel)) {
+          seen.add(sel);
+          selectors.push(sel);
+        }
+      }
+    };
+    const partIds = blockedPartsForRule(rule, host);
+    for (const id of partIds) addList(PART_HIDE_SELECTORS[id]);
+    const uiIds = sanitizeHideUi(hideUi, host);
+    for (const id of uiIds) {
+      const def = HIDE_UI_CATALOGUE[id];
+      if (def) addList(def.selectors);
     }
     if (!selectors.length) return '';
     return `${selectors.join(', ')} { display: none !important; }`;

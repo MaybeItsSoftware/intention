@@ -231,3 +231,62 @@ describe('no pill-shaped chips or tags', () => {
     expect(radiusOf(selector)).toBe('var(--radius-control)');
   });
 });
+
+describe('backup import hardening (P0.2)', () => {
+  it('routes importBlocklistFile through importBlocklist and announces deferred removals/loosenings', async () => {
+    const { ctx } = loadOptions({ window: { confirm: () => true } });
+    const sent = [];
+    const statuses = [];
+    ctx.sendBg = async (msg) => {
+      sent.push(msg);
+      return { ok: true, deferredCount: 2 };
+    };
+    ctx.renderCurrentView = async () => {};
+    ctx.setStatus = (id, text, variant) => statuses.push({ id, text, variant });
+
+    const payload = JSON.stringify({
+      v: 2,
+      blockedDomains: [],
+      blockedApps: [],
+      domainLimits: {},
+      appLimits: {}
+    });
+    const input = { value: 'backup.json', files: [{ text: async () => payload }] };
+    await ctx.importBlocklistFile({ target: input });
+
+    expect(sent).toHaveLength(1);
+    expect(sent[0].action).toBe('importBlocklist');
+    expect(statuses.at(-1).id).toBe('backup-status');
+    expect(statuses.at(-1).variant).toBe('success');
+    expect(statuses.at(-1).text).toMatch(/tomorrow/i);
+    expect(input.value).toBe('');
+  });
+});
+
+describe('usage as CSV', () => {
+  const ROW = { date: '2026-12-01', target: 'instagram.com', minutes: 12.5, visits: 2, coachPasses: 1,
+    walkedAway: 3, studyMinutes: 0, leisureMinutes: 0 };
+
+  it('writes a heading and one line per day and site', () => {
+    const { ctx } = loadOptions();
+    const lines = ctx.usageCsv([ROW]).split('\r\n');
+    expect(lines[0]).toBe('Date,Site or app,Minutes,Visits,Of which from the coach,Walked away,Study minutes,Planned leisure minutes');
+    expect(lines[1]).toBe('2026-12-01,instagram.com,12.5,2,1,3,0,0');
+    expect(lines).toHaveLength(3); // the file ends on a line break
+  });
+
+  it('names an app by its label, and quotes what a comma or quote would break', () => {
+    const { ctx } = loadOptions();
+    const csv = ctx.usageCsv([{ ...ROW, target: 'com.x' }], { 'com.x': 'Notes, "Pro"' });
+    expect(csv).toContain('2026-12-01,"Notes, ""Pro""",12.5');
+  });
+
+  it('never hands a spreadsheet a formula', () => {
+    const { ctx } = loadOptions();
+    for (const label of ['=HYPERLINK("http://x")', '+1', '-1', '@SUM(A1)']) {
+      const cell = ctx.csvCell(label);
+      expect(cell.replace(/^"/, '').startsWith("'"), label).toBe(true);
+    }
+    expect(ctx.csvCell(-1)).toBe('-1');
+  });
+});

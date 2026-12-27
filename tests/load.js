@@ -266,7 +266,7 @@ export function scriptsForContext(context, variant = 'chrome') {
     );
     return manifest.background.scripts.slice();
   }
-  if (context === 'options' || context === 'coaching') {
+  if (context === 'options' || context === 'coaching' || context === 'study-player') {
     const html = readFileSync(join(dir, `${context}.html`), 'utf8');
     return [...html.matchAll(/<script\s+src="([^"]+)"/g)].map(m => m[1]);
   }

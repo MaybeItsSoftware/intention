@@ -1,0 +1,727 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Watch with Intention</title>
+  <link rel="stylesheet" href="tokens.css">
+  <link rel="stylesheet" href="paywall.css">
+  <style>
+    @font-face { font-family: 'Arvo'; font-style: normal; font-weight: 400; font-display: block; src: url('fonts/Arvo-Regular.woff2') format('woff2'); }
+    @font-face { font-family: 'Arvo'; font-style: normal; font-weight: 700; font-display: block; src: url('fonts/Arvo-Bold.woff2') format('woff2'); }
+    @font-face { font-family: 'Arvo'; font-style: italic; font-weight: 400; font-display: block; src: url('fonts/Arvo-Italic.woff2') format('woff2'); }
+    @font-face { font-family: 'Arvo'; font-style: italic; font-weight: 700; font-display: block; src: url('fonts/Arvo-BoldItalic.woff2') format('woff2'); }
+
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: var(--paper);
+      color: var(--ink);
+      font-family: 'Arvo', Georgia, 'Times New Roman', serif;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    * { box-sizing: border-box; }
+    [hidden] { display: none !important; }
+
+    :root {
+      --int-bar-height: 96px;
+    }
+
+    /* ---- Gate & status column (matches coaching.html paper-and-ink) ---- */
+    .sp-gate-shell {
+      width: 100%;
+      height: 100%;
+    }
+
+    .int-column {
+      max-width: 620px;
+      margin: 0 auto;
+      height: 100%;
+      padding: 28px 24px calc(var(--int-bar-height) + 24px);
+      display: flex;
+      flex-direction: column;
+      overflow-y: auto;
+    }
+
+    .sp-eyebrow {
+      margin: 0 0 8px;
+      font-size: 10px;
+      font-weight: 700;
+      letter-spacing: 0.15em;
+      text-transform: uppercase;
+      color: var(--text-muted);
+      font-family: 'Geist Mono', ui-monospace, 'SFMono-Regular', Menlo, monospace;
+    }
+
+    h1.int-heading {
+      margin: 0 0 22px;
+      font-size: 26px;
+      font-weight: 700;
+      line-height: 1.3;
+      color: var(--ink);
+    }
+
+    .sp-video-card,
+    .sp-status-card {
+      padding: 16px 18px;
+      margin-bottom: 18px;
+      border: 1px solid var(--border-input);
+      border-radius: var(--radius-card);
+      background: var(--raised);
+    }
+
+    .sp-video-title {
+      margin: 0 0 6px;
+      font-size: 17px;
+      font-weight: 700;
+      line-height: 1.35;
+      color: var(--ink);
+    }
+
+    .sp-video-meta {
+      margin: 0;
+      font-size: 13px;
+      line-height: 1.45;
+      color: var(--text-muted);
+    }
+
+    .sp-status-body {
+      margin: 0 0 14px;
+      font-size: 15px;
+      line-height: 1.55;
+      color: var(--ink);
+    }
+
+    .sp-status-actions {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 10px;
+    }
+
+    .sp-note {
+      margin: 0 0 14px;
+      font-size: 13px;
+      line-height: 1.45;
+      color: var(--text-muted);
+    }
+
+    .int-credit-note {
+      margin: 0 0 18px;
+      font-size: 13px;
+      color: var(--text-muted);
+    }
+
+    .int-credit-note.int-credit-note-low {
+      align-self: flex-start;
+      padding: 6px 12px;
+      border: 1px solid var(--warning-line);
+      border-radius: var(--radius-control);
+      background: var(--warning-fill);
+      color: var(--warning-text);
+    }
+
+    .int-stats-row {
+      display: none;
+      flex-wrap: wrap;
+      gap: 18px;
+      margin-bottom: 22px;
+      font-size: 13px;
+    }
+
+    .int-stat { display: flex; gap: 5px; }
+    .int-stat-value { color: var(--text-muted); font-weight: 600; }
+    .int-stat-label { color: var(--text-dim); }
+
+    .int-messages {
+      flex: 1;
+      min-height: 0;
+      display: flex;
+      flex-direction: column;
+      gap: 20px;
+      overflow-y: auto;
+    }
+
+    .int-msg {
+      font-size: 18px;
+      line-height: 1.6;
+      white-space: pre-wrap;
+    }
+
+    .int-msg-assistant { color: var(--ink); }
+    .int-msg-user { color: var(--text-muted); }
+    .int-msg-user::before { content: "You: "; color: var(--text-dim); }
+    .int-thinking { opacity: 0.5; }
+
+    .int-msg.int-system {
+      align-self: center;
+      text-align: center;
+      background: var(--success-fill);
+      border: 1px solid var(--success-line);
+      border-radius: var(--radius-card);
+      color: var(--success-text);
+      font-size: 13px;
+      padding: 6px 12px;
+    }
+
+    .int-intention {
+      border-top: 1px solid var(--border);
+      padding-top: 18px;
+    }
+
+    .int-intention-count {
+      margin: 0 0 10px;
+      font-size: 10px;
+      font-weight: 700;
+      letter-spacing: 0.15em;
+      text-transform: uppercase;
+      color: var(--text-muted);
+      font-family: 'Geist Mono', ui-monospace, 'SFMono-Regular', Menlo, monospace;
+    }
+
+    .int-dots {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      margin: 0 0 18px;
+    }
+
+    .int-dot {
+      width: 10px;
+      height: 10px;
+      border-radius: var(--radius-pill);
+      border: 1px solid var(--border-input);
+    }
+
+    .int-dot-used {
+      background: var(--ink);
+      border-color: var(--ink);
+    }
+
+    .int-intention-lede {
+      margin: 0 0 20px;
+      font-size: 17px;
+      line-height: 1.55;
+    }
+
+    .int-intention-actions {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 12px;
+    }
+
+    .int-visit-fields {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 14px;
+      width: 100%;
+      margin-bottom: 4px;
+    }
+
+    .int-visit-label {
+      display: flex;
+      flex: 1 1 220px;
+      flex-direction: column;
+      gap: 7px;
+      font-size: 13px;
+      color: var(--text-muted);
+    }
+
+    .int-visit-input {
+      width: 100%;
+      min-height: 44px;
+      padding: 9px 12px;
+      border: 1px solid var(--border-input);
+      border-radius: var(--radius-control);
+      background: var(--paper);
+      color: var(--ink);
+      font: inherit;
+      font-size: 16px;
+    }
+
+    .int-visit-stepper {
+      display: flex;
+      align-items: stretch;
+      width: 100%;
+      border: 1px solid var(--border-input);
+      border-radius: var(--radius-control);
+      background: var(--paper);
+      overflow: hidden;
+    }
+
+    .int-step-btn {
+      flex: 0 0 56px;
+      min-height: 48px;
+      border: 0;
+      background: transparent;
+      color: var(--ink);
+      font: inherit;
+      font-size: 22px;
+      line-height: 1;
+      cursor: pointer;
+    }
+
+    .int-step-btn:first-child { border-right: 1px solid var(--border-input); }
+    .int-step-btn:last-child { border-left: 1px solid var(--border-input); }
+    .int-step-btn:disabled { color: var(--text-dim); cursor: default; }
+
+    .int-step-value {
+      flex: 1 1 auto;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      color: var(--ink);
+      font-size: 18px;
+      font-variant-numeric: tabular-nums;
+    }
+
+    .int-step-input {
+      width: 5ch;
+      min-width: 0;
+      padding: 4px 6px;
+      border: 1px solid var(--border-input);
+      border-radius: var(--radius-control);
+      outline: none;
+      background: var(--well);
+      color: inherit;
+      font: inherit;
+      font-size: 18px;
+      text-align: center;
+    }
+
+    .int-step-unit { color: var(--text-muted); }
+
+    .int-visit-note, .int-visit-hint {
+      width: 100%;
+      margin: -4px 0 0;
+      font-size: 13px;
+      color: var(--text-muted);
+    }
+
+    .int-visit-hint { color: var(--danger-text); }
+
+    .int-solid-btn {
+      border: 1px solid var(--ink);
+      background: var(--ink);
+      color: var(--paper);
+      font-size: 15px;
+      min-height: 44px;
+      padding: 10px 18px;
+      border-radius: var(--radius-control);
+      cursor: pointer;
+      font-family: inherit;
+    }
+
+    .int-solid-btn:disabled { opacity: 0.6; cursor: default; }
+
+    .int-outline-btn {
+      border: 1px solid var(--border-input);
+      background: transparent;
+      color: var(--ink);
+      font-size: 15px;
+      min-height: 44px;
+      padding: 10px 18px;
+      border-radius: var(--radius-control);
+      cursor: pointer;
+      font-family: inherit;
+    }
+
+    .int-outline-btn:disabled { opacity: 0.6; cursor: default; }
+
+    .int-choice-row { display: flex; flex-wrap: wrap; gap: 10px; width: 100%; }
+    .int-choice-row > button { flex: 1 1 180px; }
+
+    .int-same-again {
+      display: flex;
+      flex-direction: column;
+      align-items: flex-start;
+      gap: 2px;
+      width: 100%;
+      padding: 10px 14px;
+      border: 1px solid var(--border-input);
+      border-radius: var(--radius-control);
+      background: var(--raised);
+      color: var(--ink);
+      font: inherit;
+      font-size: 15px;
+      text-align: left;
+      cursor: pointer;
+    }
+
+    .int-same-again-label {
+      font-family: 'Geist Mono', ui-monospace, 'SFMono-Regular', Menlo, monospace;
+      font-size: 10px;
+      font-weight: 700;
+      letter-spacing: 0.15em;
+      text-transform: uppercase;
+      color: var(--text-muted);
+    }
+
+    .int-judge { margin-bottom: 18px; }
+    .int-judge-card {
+      padding: 14px 16px;
+      border: 1px solid var(--border-input);
+      border-radius: var(--radius-card);
+      background: var(--raised);
+    }
+    .int-judge-study_pass { border-color: var(--primary); }
+    .int-judge-eyebrow {
+      margin: 0 0 6px;
+      font-size: 10px;
+      font-weight: 700;
+      letter-spacing: 0.14em;
+      text-transform: uppercase;
+      color: var(--text-muted);
+    }
+    .int-judge-title { margin: 0 0 4px; font-size: 16px; font-weight: 700; color: var(--ink); line-height: 1.35; }
+    .int-judge-meta, .int-judge-status { margin: 0 0 8px; font-size: 13px; color: var(--text-muted); }
+    .int-judge-status { margin-bottom: 0; }
+    .int-judge-rationale, .int-judge-question { margin: 0 0 12px; font-size: 14px; line-height: 1.5; color: var(--ink); }
+    .int-judge-footnote { margin: 8px 0 0; font-size: 12px; color: var(--text-muted); }
+
+    .int-focus-card {
+      padding: 18px 20px;
+      border: 1px solid var(--border-input);
+      border-radius: var(--radius-card);
+      background: var(--raised);
+      margin-bottom: 18px;
+    }
+    .int-focus-eyebrow {
+      margin: 0 0 6px;
+      font-size: 10px;
+      font-weight: 700;
+      letter-spacing: 0.14em;
+      text-transform: uppercase;
+      color: var(--text-muted);
+    }
+    .int-focus-timer {
+      margin: 0 0 8px;
+      font-size: 36px;
+      font-weight: 700;
+      font-variant-numeric: tabular-nums;
+      line-height: 1.15;
+      color: var(--ink);
+    }
+    .int-focus-meta { margin: 0 0 14px; font-size: 14px; line-height: 1.5; color: var(--text-muted); }
+    .int-focus-actions { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+    .int-focus-exit {
+      margin-top: 16px;
+      padding-top: 14px;
+      border-top: 1px solid var(--border);
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+    .int-focus-exit-input {
+      width: 100%;
+      padding: 10px 12px;
+      border: 1px solid var(--border-input);
+      border-radius: var(--radius-control);
+      background: var(--paper);
+      color: var(--ink);
+      font: inherit;
+      font-size: 14px;
+    }
+    .int-focus-exit-note, .int-focus-exit-error { margin: 0; font-size: 13px; color: var(--text-muted); }
+    .int-focus-exit-error { color: var(--danger-text); }
+
+    .int-retry-row { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 4px; }
+    .int-retry-btn {
+      border: 1px solid var(--border-input);
+      background: transparent;
+      color: var(--ink);
+      font-size: 14px;
+      min-height: 44px;
+      padding: 0 16px;
+      border-radius: var(--radius-card);
+      cursor: pointer;
+      font-family: inherit;
+    }
+
+    .int-bottom-bar {
+      position: fixed;
+      left: 0;
+      right: 0;
+      bottom: 0;
+      z-index: 20;
+      background: var(--paper);
+      border-top: 1px solid var(--border);
+      padding-bottom: env(safe-area-inset-bottom, 0px);
+    }
+
+    .int-bottom-bar-inner {
+      max-width: 620px;
+      margin: 0 auto;
+      padding: 12px 24px 16px;
+      display: flex;
+      flex-direction: column;
+    }
+
+    .int-composer {
+      display: flex;
+      align-items: stretch;
+      gap: 8px;
+      border-bottom: 1px solid var(--border-input);
+      padding-bottom: 6px;
+    }
+
+    .int-composer input {
+      flex: 1;
+      border: none;
+      background: transparent;
+      color: var(--ink);
+      font-size: 17px;
+      outline: none;
+      font-family: inherit;
+      min-height: 44px;
+      padding: 0;
+    }
+
+    .int-composer input::placeholder { color: var(--text-dim); }
+
+    .int-composer button {
+      border: 1px solid var(--border-input);
+      border-radius: var(--radius-card);
+      background: transparent;
+      color: var(--text-muted);
+      font-weight: 600;
+      font-size: 15px;
+      cursor: pointer;
+      font-family: inherit;
+      min-height: 44px;
+      min-width: 72px;
+      padding: 0 16px;
+    }
+
+    .int-close-row { margin-top: 8px; }
+
+    button.int-secondary.int-block {
+      display: block;
+      width: 100%;
+      min-height: 48px;
+      padding: 12px 16px;
+      border: 1px solid var(--primary);
+      border-radius: var(--radius-control);
+      background: var(--primary-solid);
+      color: var(--primary-on);
+      font-size: 15px;
+      text-align: center;
+      cursor: pointer;
+      font-family: inherit;
+    }
+
+    .int-walkaway {
+      position: fixed;
+      inset: 0;
+      z-index: 2147483647;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 24px;
+      text-align: center;
+      font-size: 20px;
+      color: var(--ink);
+      background: var(--paper);
+      font-family: inherit;
+    }
+
+    /* ---- Distraction-free Study Player view ---- */
+    .sp-player-shell {
+      width: 100%;
+      height: 100%;
+      display: flex;
+      flex-direction: column;
+      background: var(--paper);
+    }
+
+    .sp-player-bar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 10px 14px;
+      background: var(--raised);
+      border-bottom: 1px solid var(--border);
+      flex-shrink: 0;
+    }
+
+    .sp-player-meta {
+      min-width: 0;
+      flex: 1 1 auto;
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+    }
+
+    .sp-player-title {
+      margin: 0;
+      font-size: 14px;
+      font-weight: 700;
+      color: var(--ink);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .sp-player-badge {
+      margin: 0;
+      font-size: 11px;
+      color: var(--text-muted);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .sp-player-controls {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-shrink: 0;
+    }
+
+    .sp-timer {
+      font-family: 'Geist Mono', ui-monospace, 'SFMono-Regular', Menlo, monospace;
+      font-size: 13px;
+      font-weight: 700;
+      font-variant-numeric: tabular-nums;
+      color: var(--ink);
+      padding: 6px 8px;
+      border: 1px solid var(--border);
+      border-radius: var(--radius-control);
+      background: var(--paper);
+    }
+
+    .sp-timer-warn {
+      border-color: var(--warning-line);
+      color: var(--warning-text);
+      background: var(--warning-fill);
+    }
+
+    .sp-bar-btn {
+      min-height: 40px;
+      padding: 6px 12px;
+      border: 1px solid var(--border-input);
+      border-radius: var(--radius-control);
+      background: var(--paper);
+      color: var(--ink);
+      font-family: inherit;
+      font-size: 13px;
+      font-weight: 700;
+      cursor: pointer;
+    }
+
+    .sp-bar-btn-accent {
+      border-color: var(--primary);
+      color: var(--primary);
+    }
+
+    .sp-warn-strip {
+      padding: 8px 14px;
+      background: var(--warning-fill);
+      border-bottom: 1px solid var(--warning-line);
+      color: var(--warning-text);
+      font-size: 13px;
+      flex-shrink: 0;
+    }
+
+    .sp-stage {
+      flex: 1 1 auto;
+      min-height: 0;
+      background: #000000;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      position: relative;
+    }
+
+    .sp-iframe-host {
+      width: 100%;
+      height: 100%;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+
+    .sp-iframe-host iframe {
+      width: 100%;
+      height: 100%;
+      border: 0;
+      display: block;
+      background: #000000;
+    }
+
+    @media (max-width: 520px) {
+      .int-intention-actions > button { flex: 1 1 100%; }
+      .sp-status-actions > button { flex: 1 1 100%; }
+    }
+  </style>
+</head>
+<body>
+  <div class="sp-gate-shell" id="sp-gate-shell">
+    <div class="int-column">
+      <p class="sp-eyebrow">Watch with Intention</p>
+      <h1 class="int-heading" id="int-heading">Checking link…</h1>
+      <div class="sp-status-card" id="sp-status-card" hidden></div>
+      <div class="sp-video-card" id="sp-video-card" hidden>
+        <p class="sp-video-title" id="sp-video-title"></p>
+        <p class="sp-video-meta" id="sp-video-meta"></p>
+      </div>
+      <div class="int-focus" id="int-focus" hidden></div>
+      <div class="int-intention" id="int-intention" hidden>
+        <p class="int-intention-count" id="int-intention-count"></p>
+        <div class="int-dots" id="int-intention-dots" aria-hidden="true"></div>
+        <p class="int-intention-lede" id="int-intention-lede"></p>
+        <div class="int-judge" id="int-judge" hidden></div>
+        <div class="int-intention-actions" id="int-intention-actions"></div>
+        <div class="int-usage" id="int-usage" hidden></div>
+      </div>
+      <div class="int-credit-note" id="int-credit-note" data-persistent hidden></div>
+      <div class="int-stats-row" id="int-stats-row"></div>
+      <div class="int-messages" id="int-messages"></div>
+      <div id="int-paywall" hidden></div>
+    </div>
+
+    <div class="int-bottom-bar" id="int-bottom-bar">
+      <div class="int-bottom-bar-inner">
+        <div class="int-composer" id="sp-composer" style="display: none;">
+          <input type="text" id="int-input" placeholder="Type your reply…" autocomplete="off">
+          <button id="int-send" type="button">Send</button>
+        </div>
+        <div class="int-close-row">
+          <button id="int-close" type="button" class="int-secondary int-block">Close</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="sp-player-shell" id="sp-player-shell" hidden>
+    <div class="sp-player-bar">
+      <div class="sp-player-meta">
+        <p class="sp-player-title" id="sp-player-title">YouTube</p>
+        <p class="sp-player-badge" id="sp-player-badge"></p>
+      </div>
+      <div class="sp-player-controls">
+        <span class="sp-timer" id="sp-timer" hidden></span>
+        <button type="button" class="sp-bar-btn sp-bar-btn-accent" id="sp-extend-btn" hidden></button>
+        <button type="button" class="sp-bar-btn" id="sp-done-btn">Done</button>
+      </div>
+    </div>
+    <div class="sp-warn-strip" id="sp-warn-strip" hidden>About a minute left. Time to wrap up.</div>
+    <div class="sp-stage">
+      <div class="sp-iframe-host" id="sp-iframe-host"></div>
+    </div>
+  </div>
+
+  <script src="providers.js"></script>
+  <script src="billing.js"></script>
+  <script src="report.js"></script>
+  <script src="sites.js"></script>
+  <script src="rules.js"></script>
+  <script src="gate-ui.js"></script>
+  <script src="study-player.js"></script>
+</body>
+</html>

@@ -128,6 +128,7 @@ export async function handleRequest({ method, path, headers = {}, body = null, q
       case '/v1/entitlement/recover': return recoverEndpoint(body, backing, limiter, ip);
       case '/v1/entitlement/delete': return deleteEndpoint(body, backing, limiter, ip, deps.reports || defaultReports);
       case '/v1/chat': return await chatEndpoint(headers, body, deps, backing, limiter);
+      case '/v1/classify': return await chatEndpoint(headers, { ...(body && typeof body === 'object' ? body : {}), tier: 'fast' }, deps, backing, limiter);
       case '/v1/report': return reportEndpoint(headers, body, deps.reports || defaultReports);
       case '/v1/admin/revoke': return adminRevokeEndpoint(headers, body, backing);
       case '/v1/admin/move-balance': return adminMoveBalanceEndpoint(headers, body, backing);
@@ -799,6 +800,14 @@ async function chatEndpoint(headers, body, deps, backing, limiter) {
     tools.push({ name: tool.name, description: tool.description || '', schema });
   }
 
+  const rawTier = body?.tier;
+  if (rawTier !== undefined && rawTier !== 'default' && rawTier !== 'fast') {
+    return json(400, { error: 'unknown tier', code: 'bad_request' });
+  }
+  const isFast = rawTier === 'fast';
+  const resolvedModel = isFast ? config.llm.fastModel : config.llm.model;
+  const resolvedMaxTokens = isFast ? config.llm.fastMaxTokens : config.llm.maxTokens;
+
   // The aggregate bound is what actually caps upstream cost — see the
   // constants above for why per-field caps alone are not enough.
   const totalChars = systemChars
@@ -819,7 +828,7 @@ async function chatEndpoint(headers, body, deps, backing, limiter) {
       code: 'too_many_inflight'
     });
   }
-  const estimateMicros = estimateCostMicros({ systemChars, messages, tools });
+  const estimateMicros = estimateCostMicros({ systemChars, messages, tools, model: resolvedModel, maxTokens: resolvedMaxTokens });
   const availableMicros = getBalanceMicros(claims.sub, backing) - holds.heldMicros(claims.sub);
   if (availableMicros <= 0) {
     return json(402, {
@@ -836,7 +845,9 @@ async function chatEndpoint(headers, body, deps, backing, limiter) {
   const usageCounters = deps.chatUsage || chatUsage;
   let result;
   try {
-    result = await llm({ system, messages, tools });
+    result = isFast
+      ? await llm({ system, messages, tools }, { model: resolvedModel, maxTokens: resolvedMaxTokens })
+      : await llm({ system, messages, tools });
   } catch (e) {
     if (e instanceof UpstreamError) usageCounters.recordUpstreamError();
     throw e;
@@ -854,7 +865,7 @@ async function chatEndpoint(headers, body, deps, backing, limiter) {
   // how many requests arrive at once, where before it was unbounded.
   const usage = result.usage || {};
   usageCounters.recordCall(claims.sub, usage);
-  const costMicros = priceMicros(usage);
+  const costMicros = priceMicros(usage, resolvedModel);
   const newBalance = adjustBalance(claims.sub, -costMicros, backing);
   // estimate-vs-actual is how the reservation's overdraft bound gets verified
   // against production traffic; a persistent estimate < actual would mean the
@@ -862,6 +873,7 @@ async function chatEndpoint(headers, body, deps, backing, limiter) {
   // makes real cache hit rates observable from the logs.
   logEvent('llm_spend', {
     subject: claims.sub,
+    ...(isFast ? { tier: 'fast' } : {}),
     estimateMicros,
     costMicros,
     inputTokens: usage.inputTokens || 0,
@@ -884,8 +896,8 @@ async function chatEndpoint(headers, body, deps, backing, limiter) {
 // input_tokens excludes cache_read_input_tokens and cache_creation_input_tokens,
 // so the billable input is the sum of all three, each at its own rate. Models
 // whose pricing entry has no cache rates fall back to the plain input rate.
-function priceMicros({ inputTokens = 0, outputTokens = 0, cacheReadTokens = 0, cacheWriteTokens = 0 } = {}) {
-  const pricing = config.llm.pricing[config.llm.model] || config.llm.pricing.default;
+function priceMicros({ inputTokens = 0, outputTokens = 0, cacheReadTokens = 0, cacheWriteTokens = 0 } = {}, model = config.llm.model) {
+  const pricing = config.llm.pricing[model] || config.llm.pricing.default;
   const costUsd = (
     inputTokens * pricing.inputPerMillionUsd
     + cacheReadTokens * (pricing.cacheReadPerMillionUsd ?? pricing.inputPerMillionUsd)
@@ -896,20 +908,20 @@ function priceMicros({ inputTokens = 0, outputTokens = 0, cacheReadTokens = 0, c
 }
 
 // Worst case for the call about to be made, used only to size the hold. Output
-// is bounded server-side by config.llm.maxTokens, which llm.js sends to every
-// provider (max_tokens to Anthropic, max_completion_tokens to OpenAI) and the
-// client cannot raise,
+// is bounded server-side by config.llm.maxTokens (or fastMaxTokens for fast
+// tier), which llm.js sends to every provider (max_tokens to Anthropic,
+// max_completion_tokens to OpenAI) and the client cannot raise,
 // and input by the request caps above, so this is a real ceiling rather than a
 // guess. ~4 chars per token is the usual rough ratio; erring high is safe here
 // because the hold is released as soon as the call returns. All estimated
 // input is priced at the cache-WRITE rate (1.25x the plain input rate): the
 // most expensive real outcome is the whole prompt being written to cache, so
 // this keeps the estimate a true ceiling over every cache mix.
-function estimateCostMicros({ systemChars, messages, tools }) {
+function estimateCostMicros({ systemChars, messages, tools, model = config.llm.model, maxTokens = config.llm.maxTokens }) {
   const chars = systemChars
     + messages.reduce((sum, m) => sum + (m.content?.length || 0), 0)
     + JSON.stringify(tools || []).length;
-  return priceMicros({ cacheWriteTokens: Math.ceil(chars / 4), outputTokens: config.llm.maxTokens });
+  return priceMicros({ cacheWriteTokens: Math.ceil(chars / 4), outputTokens: maxTokens }, model);
 }
 
 // Tool schemas reach the provider verbatim as input_schema, so bound their

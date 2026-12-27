@@ -50,7 +50,6 @@ const screenTitle = screenContext && typeof screenContext.title === 'string'
 // the answer and the reason the pass was opened for, which it quotes.
 let checkinAnswered = false;
 let lastPassReason = '';
-let screenConsent = 'off';
 // The pinned pass they wandered off, if that is why this gate is up.
 let driftedScope = null;
 // On iOS the coach grants a pass across all shielded apps (the Screen Time
@@ -108,7 +107,9 @@ let intendedUrl = '';
 // fired into a tab that is about to close itself would burn a request for
 // nothing. Resolves true when this tab is the duplicate (window.close()
 // already called); a hung check falls through as false via the timeout.
-const dupCheckPromise = sendTabMessage({ action: 'checkDuplicateCoaching', domain }, 10000)
+// A gate put over a tab that was already open (`kept`) is never the duplicate:
+// closing it would close the user's own tab.
+const dupCheckPromise = urlParams.get('kept') === '1' ? Promise.resolve(false) : sendTabMessage({ action: 'checkDuplicateCoaching', domain }, 10000)
   .then((resp) => {
     if (resp?.duplicate) {
       window.close();
@@ -273,18 +274,116 @@ async function init() {
   if (await passThroughIfGranted()) return;
 
   let intention = null;
+  let focusBlocked = false;
+  let focusSession = null;
   try {
     const resp = await sendChatMessage({ action: 'getBlockInfo', domain, isApp });
     intention = resp?.intention || null;
     if (resp?.lastPass?.reason) lastPassReason = resp.lastPass.reason;
-    if (resp?.screenConsent) screenConsent = resp.screenConsent;
+    if (resp?.focusBlocked && resp?.focusSession) {
+      focusBlocked = true;
+      focusSession = resp.focusSession;
+    }
   } catch (e) {
     intention = null;
   }
+
+  // Layer 0 Focus Mode: short-circuit locally without starting a coach chat or
+  // spending credit.
+  if (focusBlocked && focusSession) {
+    renderFocusBlockedPage(focusSession);
+    return;
+  }
+
   // No answer at all: the worker is unreachable, and the safe reading is an
   // intention with nothing left in it — which offers the coach, and the coach
   // path already knows how to report an unreachable background.
   renderIntentionUI(intention || { opens: 0, minutesEach: 10, opensUsed: 0 });
+  maybeAutoJudgeYouTube();
+}
+
+function renderFocusBlockedPage(focusSession) {
+  const focusEl = document.getElementById('int-focus');
+  const heading = document.getElementById('int-heading');
+  const panel = document.getElementById('int-intention');
+  const composer = document.querySelector('.int-composer');
+  if (heading) heading.textContent = 'Focus running';
+  if (panel) panel.hidden = true;
+  if (composer) composer.style.display = 'none';
+  document.getElementById('int-messages').style.display = 'none';
+  document.getElementById('int-stats-row').style.display = 'none';
+  updateBarHeightVar();
+  if (!focusEl || typeof renderFocusGateView !== 'function') return;
+  renderFocusGateView(focusEl, focusSession, {
+    targetLabel: displayName,
+    closeLabel: isApp ? 'Close app' : (window.intentionApps ? 'Not now' : 'Back to work'),
+    onWalkAway: () => {
+      if (isApp && window.intentionApps && typeof window.intentionApps.goHome === 'function') {
+        window.intentionApps.goHome();
+        return;
+      }
+      postTabMessage({ action: 'closeCurrentTab' });
+      window.close();
+    },
+    onRequestEarlyExit: () => sendTabMessage({ action: 'requestFocusEarlyExit' }, 5000).catch(() => null),
+    onStopEarly: (reason) => sendTabMessage({ action: 'stopFocusSession', reason }, 5000),
+    onFocusEnded: async () => {
+      await intendedUrlReady;
+      if (!isApp && intendedUrl) {
+        window.location.href = intendedUrl;
+      } else {
+        window.location.reload();
+      }
+    }
+  });
+}
+
+async function maybeAutoJudgeYouTube() {
+  if (isApp || mode !== 'gate') return;
+  const host = String(domain || '').toLowerCase();
+  if (!(host === 'youtube.com' || host.endsWith('.youtube.com') || host === 'youtu.be')) return;
+  const judgeEl = document.getElementById('int-judge');
+  if (!judgeEl || typeof renderVideoJudgeCard !== 'function') return;
+  await intendedUrlReady;
+  if (!intendedUrl || /\/shorts(?:\/|$)/i.test(intendedUrl)) return;
+  if (!/(?:youtube\.com\/(?:watch\?.*v=|live\/)|youtu\.be\/)/i.test(intendedUrl)) return;
+  renderVideoJudgeCard(judgeEl, { status: 'checking' });
+  let verdict = null;
+  try {
+    verdict = await sendTabMessage({ action: 'judgeYouTubeVideo', domain, url: intendedUrl }, 15000);
+  } catch (e) {
+    verdict = null;
+  }
+  if (verdict && verdict.balanceCredits !== undefined) {
+    renderCreditNote(verdict.lowCredit, verdict.balanceCredits, 'hosted');
+  }
+  renderVideoJudgeCard(judgeEl, verdict, {
+    onStartStudyPass: async (v, btn) => {
+      if (!v || !v.pageScope || !v.pageScope.key) return;
+      if (btn) btn.disabled = true;
+      let resp = null;
+      try {
+        resp = await sendTabMessage({ action: 'claimStudyPass', domain, scopeKey: v.pageScope.key }, 10000);
+      } catch (e) {
+        resp = null;
+      }
+      if (resp && resp.grantedSession) {
+        followGrantedSession(resp.grantedSession, 300);
+        return;
+      }
+      if (btn) btn.disabled = false;
+    },
+    onAskCoach: () => {
+      const panel = document.getElementById('int-intention');
+      const heading = document.getElementById('int-heading');
+      const composer = document.querySelector('.int-composer');
+      if (panel) panel.hidden = true;
+      if (heading) heading.textContent = 'Why are you here?';
+      if (composer) composer.style.display = '';
+      document.getElementById('int-stats-row').style.display = '';
+      renderCoachUI();
+    }
+  });
 }
 
 // A gate that opens on a domain the user already holds a pass for has nothing
@@ -357,55 +456,12 @@ async function renderCoachUI() {
   // Bail if this tab is the duplicate — window.close() is already on its way.
   if (await dupCheckPromise) return;
 
-  // The first time there is something on screen to read, ask before the coach
-  // reads it — the answer is kept (Settings has the switch), so this is asked
-  // once per install, never per visit.
-  if (screenContext && screenConsent === 'unasked') {
-    await askScreenConsent();
-  }
-
   // Every visit opens on an empty chat and the coach speaks first. The day's
   // earlier conversation is still in the transcript the background sends the
   // model (keyed per target and day, see transcriptKeyFor), so the coach
   // remembers it; it just isn't replayed on screen, where a reopened gate
   // read as one conversation that never reset.
   conversation.attemptOpen();
-}
-
-function askScreenConsent() {
-  return new Promise((resolve) => {
-    const wrap = document.createElement('div');
-    wrap.className = 'int-consent';
-    const label = document.createElement('p');
-    label.className = 'int-checkin-label';
-    label.textContent = 'Before you talk';
-    const text = document.createElement('p');
-    text.className = 'int-consent-text';
-    text.textContent = 'Let the coach see what was on screen? It reads the title and visible text of ' +
-      (isApp ? (appLabel || 'the app') : domain) +
-      ' as this opened (a video name, a post), never what you type, and sends it with your messages. You can change this in Settings.';
-    const row = document.createElement('div');
-    row.className = 'int-choice-row';
-    const answer = (on) => {
-      screenConsent = on ? 'on' : 'off';
-      postTabMessage({ action: 'saveSettings', config: { coachReadsScreen: on } });
-      wrap.remove();
-      resolve();
-    };
-    const yes = document.createElement('button');
-    yes.type = 'button';
-    yes.className = 'int-solid-btn';
-    yes.textContent = 'Yes, let it see';
-    yes.addEventListener('click', () => answer(true));
-    const no = document.createElement('button');
-    no.type = 'button';
-    no.className = 'int-outline-btn';
-    no.textContent = 'No';
-    no.addEventListener('click', () => answer(false));
-    row.append(yes, no);
-    wrap.append(label, text, row);
-    messagesEl.parentNode.insertBefore(wrap, messagesEl);
-  });
 }
 
 // The gate, before any conversation. Three states, decided by the intention:
@@ -486,6 +542,8 @@ function renderIntentionUI(intention) {
     return;
   }
 
+  const pause = mode === 'checkin' ? 0 : intention.gatePauseSeconds;
+  const ownLine = mode === 'checkin' ? '' : fillGateLine(intention.gateLine, intention);
   const longerAvailable = !!(intention.longerAllowance && intention.longerAllowance.available);
   if (left > 0 || longerAvailable) {
     countEl.textContent = left <= 0 && longerAvailable
@@ -497,13 +555,14 @@ function renderIntentionUI(intention) {
           : `Open ${used + 1} of ${opens} today \u00b7 ${minutesEach} min`;
     ledeEl.textContent = mode === 'checkin'
       ? isDailyTime ? "Done, or use some of today's remaining time?" : 'Done, or another open?'
-      : 'You set this intention yourself. Is this one of those times?';
+      : ownLine || 'You set this intention yourself. Is this one of those times?';
     let take;
-    const form = createIntentionVisitForm(actionsEl, intention, intentionVisitDraft, (state) => {
-      if (!take) return;
+    const paintTake = (state) => {
+      if (!take || gatePauseLeft(pause) > 0) return;
       take.disabled = !state.valid;
       take.textContent = intentionTakeLabel(intention, mode, state.minutes);
-    });
+    };
+    const form = createIntentionVisitForm(actionsEl, intention, intentionVisitDraft, paintTake);
     // The bottom bar's Leave is the weighted button on this page; taking the
     // time is the quieter one, as it is on the browser gate.
     take = button(intentionTakeLabel(intention, mode, form.read().minutes), 'int-outline-btn', async () => {
@@ -527,7 +586,14 @@ function renderIntentionUI(intention) {
       take.disabled = !form.read().valid;
       ledeEl.textContent = "Couldn't open a pass. Please try again.";
     });
-    take.disabled = !form.read().valid;
+    holdForGatePause(take, pause, () => paintTake(form.read()));
+    return;
+  }
+
+  // The bottom bar's Leave is the only thing to do here.
+  if (intention.noPasses) {
+    countEl.textContent = 'Never opens';
+    ledeEl.textContent = ownLine || 'You set this site to stay closed.';
     return;
   }
 
@@ -553,17 +619,21 @@ function renderIntentionUI(intention) {
       });
       return;
     }
-    ledeEl.textContent = isDailyTime
+    ledeEl.textContent = ownLine ? ownLine : isDailyTime
       ? "Today's time is used. If something genuinely needs more, you can make your case to the coach."
       : opens === 0
       ? 'You chose not to open this at all. If something genuinely needs it, you can make your case to the coach.'
       : "That was today's intention. If something genuinely needs more, you can make your case to the coach.";
-    button('Ask the coach', 'int-solid-btn', () => {
+    const ask = button('Ask the coach', 'int-solid-btn', () => {
       panel.hidden = true;
       heading.textContent = mode === 'checkin' ? "Time's up." : 'Why are you here?';
       if (composer) composer.style.display = '';
       document.getElementById('int-stats-row').style.display = '';
       renderCoachUI();
+    });
+    holdForGatePause(ask, pause, () => {
+      ask.disabled = false;
+      ask.textContent = 'Ask the coach';
     });
   });
 }

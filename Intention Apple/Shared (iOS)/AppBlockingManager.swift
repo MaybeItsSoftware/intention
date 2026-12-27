@@ -31,9 +31,11 @@ final class AppBlockingManager {
     static let shared = AppBlockingManager()
 
     static let passActivityName = DeviceActivityName("intentionPass")
+    static let focusActivityName = DeviceActivityName("intentionFocus")
     private static let selectionKey = "screenTimeSelection"
 
     private let store = ManagedSettingsStore()
+    private let focusStore = ManagedSettingsStore(named: .init("focus"))
     private init() {}
 
     // MARK: - Authorization
@@ -121,9 +123,11 @@ final class AppBlockingManager {
     }
 
     func clearAllBlocking() {
-        DeviceActivityCenter().stopMonitoring([Self.passActivityName])
+        DeviceActivityCenter().stopMonitoring([Self.passActivityName, Self.focusActivityName])
         store.shield.applications = nil
         store.shield.applicationCategories = nil
+        focusStore.shield.applications = nil
+        focusStore.shield.applicationCategories = nil
         if let defaults = UserDefaults(suiteName: AppGroupConfig.identifier) {
             defaults.removeObject(forKey: Self.selectionKey)
             PassClock.clear(in: defaults)
@@ -132,6 +136,47 @@ final class AppBlockingManager {
         // ended early — take its Lock Screen card and its expiry notice with it
         // rather than leaving a clock counting down against nothing.
         endPassTimerUI()
+    }
+
+    // MARK: - Focus Mode Shield (dedicated named ManagedSettingsStore)
+
+    @discardableResult
+    func startFocusShield(endsAt: Date) -> Bool {
+        let now = Date()
+        guard endsAt > now else {
+            stopFocusShield()
+            return false
+        }
+        Self.applyShields(to: focusStore)
+        let center = DeviceActivityCenter()
+        center.stopMonitoring([Self.focusActivityName])
+        let minimum: TimeInterval = 15 * 60
+        let calendar = Calendar.current
+        let fields: Set<Calendar.Component> = [.year, .month, .day, .hour, .minute, .second]
+        func components(_ date: Date) -> DateComponents {
+            var c = calendar.dateComponents(fields, from: date)
+            c.calendar = calendar
+            c.timeZone = calendar.timeZone
+            return c
+        }
+        let start = min(now, endsAt.addingTimeInterval(-minimum))
+        do {
+            try center.startMonitoring(Self.focusActivityName, during: DeviceActivitySchedule(
+                intervalStart: components(start),
+                intervalEnd: components(endsAt),
+                repeats: false
+            ))
+            return true
+        } catch {
+            NSLog("Intention: could not schedule focus shield end: \(error)")
+            return false
+        }
+    }
+
+    func stopFocusShield() {
+        DeviceActivityCenter().stopMonitoring([Self.focusActivityName])
+        focusStore.shield.applications = nil
+        focusStore.shield.applicationCategories = nil
     }
 
     // MARK: - Timed pass (coach-granted)
