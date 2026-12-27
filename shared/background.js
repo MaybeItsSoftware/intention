@@ -181,6 +181,7 @@ async function enforceGateBackstop(tabId, url) {
   const focusBlocked = !!(focusLive && focusLive.phase === 'work' && focusBlocksHost(focusLive, host, blockedDomains, now));
   const matchedDomain = matchBlockedDomain(host, blockedDomains);
   if (!matchedDomain && !focusBlocked) return;
+  const gateTarget = matchedDomain || normalizeHost(host);
   // Outside the hours the user set, the site is simply open: the content script
   // renders nothing and so never reports an overlay, which without this line
   // reads exactly like one that failed. Focus mode still blocks outside the
@@ -204,38 +205,42 @@ async function enforceGateBackstop(tabId, url) {
   try {
     const tab = await chrome.tabs.get(tabId);
     if (!tab || !tab.url) return;
-    if (!hostMatchesDomain(new URL(tab.url).hostname, matchedDomain)) return;
+    const currentHost = new URL(tab.url).hostname;
+    if (!hostMatchesDomain(currentHost, gateTarget)) return;
+    if (focusBlocked && !focusBlocksHost(focusLive, currentHost, blockedDomains, now)) return;
     currentUrl = tab.url;
   } catch (e) {
     return;
   }
-  // A part rule can mean this address is not blocked at all — "only Reels on
-  // instagram.com" leaves every other page of the site open, and an open page
-  // never calls markHandled() because there is nothing to handle.
-  //
-  // So this check is load-bearing rather than defensive: without it the
-  // backstop would read "no overlay reported" as "the overlay failed" on every
-  // allowed page, and navigate a page the user was explicitly allowed to be on
-  // to the coach three seconds after it loaded. resolvePartVerdict fails
-  // closed, so anything it cannot evaluate still gates here.
-  //
-  // Through resolvePageVerdict rather than straight to parts.js, because an
-  // allowed channel's video on YouTube is only known to be open once its
-  // channel has been looked up — and the content script, which asked the same
-  // question through checkPageMatch, rendered nothing on the strength of it.
-  if (!(await resolvePageVerdict(limitEntryFor(matchedDomain, { domainLimits }), currentUrl)).gated) return;
-  // A live pass stands the backstop down — but only for the page it actually
-  // covers. On Safari this is the second line of defence and there is no DNR
-  // behind it, so a scoped pass whose page the tab has since left has to leave
-  // the backstop armed, or the scope would hold on every platform except the
-  // one where the overlay is the only enforcement there is.
-  // sessionCoversUrl returns true for any session with no scope, which is
-  // every pass granted before this existed and every site pass since.
-  const session = readSession(activeSessions, tabId, matchedDomain, { url: currentUrl });
-  if (session && sessionCoversUrl(session, currentUrl)) return;
-  console.warn(INT_LOG, 'gate backstop firing for', matchedDomain, '- the page never reported an overlay');
+  if (!focusBlocked) {
+    // A part rule can mean this address is not blocked at all — "only Reels on
+    // instagram.com" leaves every other page of the site open, and an open page
+    // never calls markHandled() because there is nothing to handle.
+    //
+    // So this check is load-bearing rather than defensive: without it the
+    // backstop would read "no overlay reported" as "the overlay failed" on every
+    // allowed page, and navigate a page the user was explicitly allowed to be on
+    // to the coach three seconds after it loaded. resolvePartVerdict fails
+    // closed, so anything it cannot evaluate still gates here.
+    //
+    // Through resolvePageVerdict rather than straight to parts.js, because an
+    // allowed channel's video on YouTube is only known to be open once its
+    // channel has been looked up — and the content script, which asked the same
+    // question through checkPageMatch, rendered nothing on the strength of it.
+    if (!(await resolvePageVerdict(limitEntryFor(matchedDomain, { domainLimits }), currentUrl)).gated) return;
+    // A live pass stands the backstop down — but only for the page it actually
+    // covers. On Safari this is the second line of defence and there is no DNR
+    // behind it, so a scoped pass whose page the tab has since left has to leave
+    // the backstop armed, or the scope would hold on every platform except the
+    // one where the overlay is the only enforcement there is.
+    // sessionCoversUrl returns true for any session with no scope, which is
+    // every pass granted before this existed and every site pass since.
+    const session = readSession(activeSessions, tabId, matchedDomain, { url: currentUrl });
+    if (session && sessionCoversUrl(session, currentUrl)) return;
+  }
+  console.warn(INT_LOG, 'gate backstop firing for', gateTarget, '- the page never reported an overlay');
   await chrome.tabs.update(tabId, {
-    url: chrome.runtime.getURL(`coaching.html?domain=${encodeURIComponent(matchedDomain)}`)
+    url: chrome.runtime.getURL(`coaching.html?domain=${encodeURIComponent(gateTarget)}`)
   });
 }
 

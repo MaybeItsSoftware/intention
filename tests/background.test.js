@@ -3465,6 +3465,122 @@ describe('the gate backstop', () => {
     expect(chrome.tabs._updates[0].props.url).toContain('coaching.html?domain=instagram.com');
   });
 
+  it('gates a non-blocked host during allowlist Focus mode', async () => {
+    const now = Date.now();
+    const { ctx, chrome } = loadBackground({
+      seed: {
+        ...BLOCKED,
+        focusSession: {
+          active: true,
+          kind: 'timer',
+          mode: 'allowlist',
+          allowedDomains: ['docs.python.org'],
+          phase: 'work',
+          startedAt: now - 60000,
+          phaseStartedAt: now - 60000,
+          endsAt: now + 30 * 60000,
+          durationMinutes: 30
+        }
+      }
+    });
+    const url = 'https://news.ycombinator.com/newest';
+    withTab(chrome, 4, url);
+    await ctx.enforceGateBackstop(4, url);
+    expect(chrome.tabs._updates).toHaveLength(1);
+    expect(chrome.tabs._updates[0].id).toBe(4);
+    expect(chrome.tabs._updates[0].props.url).toContain('coaching.html?domain=news.ycombinator.com');
+  });
+
+  it('leaves an allowed host alone during allowlist Focus mode', async () => {
+    const now = Date.now();
+    const { ctx, chrome } = loadBackground({
+      seed: {
+        ...BLOCKED,
+        focusSession: {
+          active: true,
+          kind: 'timer',
+          mode: 'allowlist',
+          allowedDomains: ['docs.python.org'],
+          phase: 'work',
+          startedAt: now - 60000,
+          phaseStartedAt: now - 60000,
+          endsAt: now + 30 * 60000,
+          durationMinutes: 30
+        }
+      }
+    });
+    const url = 'https://docs.python.org/3/';
+    withTab(chrome, 4, url);
+    await ctx.enforceGateBackstop(4, url);
+    expect(chrome.tabs._updates).toHaveLength(0);
+  });
+
+  it('leaves a non-blocked host alone during a Focus break phase', async () => {
+    const now = Date.now();
+    const { ctx, chrome } = loadBackground({
+      seed: {
+        ...BLOCKED,
+        focusSession: {
+          active: true,
+          kind: 'pomodoro',
+          mode: 'allowlist',
+          allowedDomains: ['docs.python.org'],
+          phase: 'break',
+          workMinutes: 25,
+          breakMinutes: 5,
+          rounds: 2,
+          currentRound: 1,
+          startedAt: now - 26 * 60000,
+          phaseStartedAt: now - 60000,
+          endsAt: now + 4 * 60000
+        }
+      }
+    });
+    const url = 'https://news.ycombinator.com/';
+    withTab(chrome, 4, url);
+    await ctx.enforceGateBackstop(4, url);
+    expect(chrome.tabs._updates).toHaveLength(0);
+  });
+
+  it('does not stand down for a part rule or active pass during a live Focus work phase', async () => {
+    const now = Date.now();
+    const { ctx, chrome } = loadBackground({
+      seed: {
+        ...BLOCKED,
+        domainLimits: {
+          'instagram.com': {
+            maxGrants: 1,
+            passMinutes: 5,
+            scope: 'only',
+            parts: ['instagram:reels']
+          }
+        },
+        activeSessions: {
+          'target:instagram.com': {
+            domain: 'instagram.com',
+            startTime: now - 60000,
+            intervalMinutes: 10
+          }
+        },
+        focusSession: {
+          active: true,
+          kind: 'timer',
+          mode: 'blocklist',
+          phase: 'work',
+          startedAt: now - 60000,
+          phaseStartedAt: now - 60000,
+          endsAt: now + 30 * 60000,
+          durationMinutes: 30
+        }
+      }
+    });
+    const directUrl = 'https://www.instagram.com/direct/inbox/';
+    withTab(chrome, 4, directUrl);
+    await ctx.enforceGateBackstop(4, directUrl);
+    expect(chrome.tabs._updates).toHaveLength(1);
+    expect(chrome.tabs._updates[0].props.url).toContain('coaching.html?domain=instagram.com');
+  });
+
   it('leaves a tab that has moved on since it was scheduled', async () => {
     const { ctx, chrome } = loadBackground({ seed: BLOCKED });
     withTab(chrome, 4, 'https://example.com/');
