@@ -147,16 +147,13 @@ jobs:
           bundler-cache: true
           working-directory: Intention Apple
 
-      # changesNotSentForReview is right in one Play state and refused in the
-      # other. While a review on the app is open (a rejection, say), Play will
-      # not auto-submit and the edit only commits with it set. Once nothing is
-      # open, Play sends changes for review automatically and rejects any edit
-      # that sets it ("Changes are sent for review automatically. The query
-      # parameter changesNotSentForReview must not be set") — which is how
-      # v1.3.4 uploaded and then never reached the track. Which state the app
-      # is in is not something this workflow can read, so try the first and
-      # fall back to the second. Nothing is lost by the retry: a refused edit
-      # is never committed, so the same versionCode uploads again cleanly.
+      # Always changesNotSentForReview, with no retry that drops it (fastlane has
+      # its own, on by default, hence rescue_...:false). Without the
+      # flag Play sends EVERY saved change on the app for public review, not just
+      # this build: store text, declarations and all. When no review is open Play
+      # may refuse the flag ("Changes are sent for review automatically"); the
+      # run then fails and nothing is committed. Upload that build by hand, or
+      # turn on managed publishing, rather than letting a merge submit the app.
       - name: Upload & publish to Google Play
         if: steps.check.outputs.configured == 'true'
         env:
@@ -171,28 +168,16 @@ jobs:
             KEY_ARGS+=(json_key_data:"$GOOGLE_PLAY_SERVICE_ACCOUNT_JSON")
           fi
           cd "Intention Apple"
-          if ! bundle exec fastlane run upload_to_play_store \
+          bundle exec fastlane run upload_to_play_store \
             package_name:uk.co.maybeitssoftware.intention \
             aab:"$AAB" \
             track:internal \
             release_status:completed \
             changes_not_sent_for_review:true \
+            rescue_changes_not_sent_for_review:false \
             skip_upload_apk:true \
             skip_upload_metadata:true \
             skip_upload_images:true \
             skip_upload_screenshots:true \
             skip_upload_changelogs:true \
-            "${KEY_ARGS[@]}"; then
-            echo "::notice::Retrying upload without changes_not_sent_for_review (Play auto-submits when no review is open)."
-            bundle exec fastlane run upload_to_play_store \
-              package_name:uk.co.maybeitssoftware.intention \
-              aab:"$AAB" \
-              track:internal \
-              release_status:completed \
-              skip_upload_apk:true \
-              skip_upload_metadata:true \
-              skip_upload_images:true \
-              skip_upload_screenshots:true \
-              skip_upload_changelogs:true \
-              "${KEY_ARGS[@]}"
-          fi
+            "${KEY_ARGS[@]}"
