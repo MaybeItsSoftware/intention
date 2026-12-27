@@ -19,14 +19,17 @@ PRIVACY
 There is no account. Your settings and history are saved on your device, and Intention does not sync them. When you open a chat with the coach, your messages and what it needs to reply, such as the app or site, your reasons, your time there and notes about what you are working on, are sent to an AI service.
 
 ACCESSIBILITY SERVICE (AccessibilityService API)
-Intention is a digital wellbeing app, not an accessibility tool. It uses the AccessibilityService API for one purpose: to detect when you open an app or website you have chosen to block, and show Intention's pause screen over it. You turn the service on yourself after agreeing to an in-app disclosure, and you can turn it off at any time in Android Settings > Accessibility.
+Intention is a digital wellbeing app, not an accessibility tool. It uses the AccessibilityService API to block the apps and websites you choose and to open your coach when you visit one. It reads nothing until you agree to an in-app disclosure, and you can turn it off at any time in Android Settings > Accessibility.
 
 While the service is on, it reads:
-- The name of the app in the foreground, to check whether it is one you blocked.
-- In supported browsers, the address shown in the address bar after a page loads, to check it against the websites you blocked. Text you are typing in the address bar is ignored.
-- Only in an app where you chose to block one part (for example Reels), on-screen section labels and view IDs, to tell which part is open. They are only matched against section names Intention knows. Posts, messages, passwords and anything you type are not kept or sent.
-- Whether you have opened Intention's own App info page or its Accessibility settings, so it can offer a conversation with your coach first. It never blocks you from leaving or switching the service off.
+- The name of the app on screen.
+- In supported browsers, the address in the address bar.
+- Only if you block part of an app (for example Reels), item names and view IDs on that app's screen.
+- In Android Settings, screen text, to spot Intention's own page so your coach can talk with you before you switch it off. It never stops you.
+- Which apps you install, to offer to block a new one.
 
-How this data is used: it is checked on your device against your own block list. Intention keeps a record on your device of your visits to, and time on, what you have blocked. It is not sold. It leaves your device only when you choose to talk to your coach: the name of the app or the address of the site you were opening is sent, with your messages, reasons and time there, to the AI service that answers.
+Optional, off unless you turn it on: when the coach opens over a blocked app or website, it reads the visible text there, which can include posts, comments, messages and names. Text boxes and passwords are skipped and no screenshots are taken.
+
+How this data is used: blocking is checked on your device, and your visit history is kept there. It is not sold or used for ads. When you chat with the coach, the app or website, your messages, reasons and time there, and any on-screen text you allowed, are sent to an AI service.
 
 Intention never taps or types in other apps, and never changes your device settings. When you choose to close a blocked app or finish a pass, it takes you to your home screen, or opens a blank tab for a website.
