@@ -16,13 +16,15 @@ import org.json.JSONObject
 // more of it, at those two moments only, never continuously.
 //
 // What it will not read, by construction:
-//   * editable fields — whatever the user is typing (a search, a message) is
-//     theirs, not context;
-//   * password nodes;
+//   * editable fields and their children (so typed text in web contenteditable
+//     children is skipped too) — whatever the user is typing is theirs, not context;
+//   * password nodes and their children;
 //   * anything off screen.
-// And none of it leaves the device unless the user has turned on "Let the
-// coach read what's on screen" — background.js drops it otherwise. The cap
-// below keeps it to a glance, not a transcript.
+// Visible non-editable text on screen can include titles, posts, comments,
+// messages, and names. IntentionAccessibilityService checks
+// A11yConsent.screenTextAllowed BEFORE reading the tree (and background.js
+// checks coachReadsScreen too), so nothing is read unless the user has agreed
+// and opted in. The cap below keeps it to a glance, not a transcript.
 //
 // The selection logic is a pure function of plain candidates (pick), so it is
 // tested without a device; the tree walk is the thin part that is not.
@@ -168,6 +170,9 @@ object ScreenReader {
         var count = 0
         fun go(node: AccessibilityNodeInfo, depth: Int, inWeb: Boolean) {
             if (count >= MAX_NODES || depth > MAX_DEPTH) return
+            // Do not read or descend into editable or password nodes (typed
+            // text inside web contenteditable children must not be read).
+            if (node.isEditable || node.isPassword) return
             count++
             val web = inWeb || node.className?.toString() == WEBVIEW_CLASS
             visit(node, web)

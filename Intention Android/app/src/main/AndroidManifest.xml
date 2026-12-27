@@ -50,6 +50,11 @@
         </activity>
 
         <activity
+            android:name=".AccessibilityDisclosureActivity"
+            android:exported="false"
+            android:theme="@style/Theme.Intention" />
+
+        <activity
             android:name=".CoachingActivity"
             android:exported="false"
             android:launchMode="singleInstance"
