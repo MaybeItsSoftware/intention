@@ -1,6 +1,7 @@
 package uk.co.maybeitssoftware.intention
 
 import android.graphics.Rect
+import android.os.Build
 import android.view.accessibility.AccessibilityNodeInfo
 import org.json.JSONArray
 import org.json.JSONObject
@@ -160,7 +161,7 @@ object ScreenReader {
             top = bounds.top,
             height = bounds.height(),
             viewId = node.viewIdResourceName.orEmpty(),
-            isHeading = node.isHeading
+            isHeading = Build.VERSION.SDK_INT >= Build.VERSION_CODES.P && node.isHeading
         )
     }
 
