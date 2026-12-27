@@ -1,3 +1,36 @@
+## [1.12.0](https://github.com/MaybeItsSoftware/intention/compare/v1.11.1...v1.12.0) (2026-12-27)
+
+### Features
+
+* **android:** watch shared videos in a clean player ([f34c996](https://github.com/MaybeItsSoftware/intention/commit/f34c996c56d9c9dc9a6ae17464f477b23bdb07f1))
+* **badge:** today's use so far, counted live during a pass ([8aec47e](https://github.com/MaybeItsSoftware/intention/commit/8aec47e7a3554c00b6b3605bcdb99f7dfb599d9c))
+* **gate:** an optional wait, and a line in your own words with today's numbers ([7fd067b](https://github.com/MaybeItsSoftware/intention/commit/7fd067baa8fe2fb755e3f8dc3c12beca33f62a93))
+* hide YouTube distractions, focus mode, per-weekday hours ([744b072](https://github.com/MaybeItsSoftware/intention/commit/744b072acc1355496d2112ea0b9dfc2ba98f11bf))
+* judge what something is - study passes, trusted channels, planned events ([226ee32](https://github.com/MaybeItsSoftware/intention/commit/226ee32a3f5773637edb17a4e17da2b3b42ebae9))
+* make the automatic YouTube check opt-in ([c89ba80](https://github.com/MaybeItsSoftware/intention/commit/c89ba801e519ef264d40b67fffbf2706b08cb494))
+* **setup:** show what the time comes to over a year ([a5737f4](https://github.com/MaybeItsSoftware/intention/commit/a5737f4967544903e483fb4be091af716b260ded))
+* **sites:** a site can be set to never open ([00c24bf](https://github.com/MaybeItsSoftware/intention/commit/00c24bff75a2404a8d4749313c14aab861be1152))
+* **sites:** show a site in black and white ([6b77c07](https://github.com/MaybeItsSoftware/intention/commit/6b77c073506de4514327970debdf886d2a67f739))
+* **stats:** download usage as a CSV file ([cc6eade](https://github.com/MaybeItsSoftware/intention/commit/cc6eade87de1224dcb191f65ad5a4051e35d08c1))
+
+### Bug Fixes
+
+* **android:** complete Accessibility disclosure and read nothing without consent ([0eab0a0](https://github.com/MaybeItsSoftware/intention/commit/0eab0a007df9885d46bb11e56eb806ea94aec277))
+* **android:** do not crash reading headings on Android 8 ([a9ce3e6](https://github.com/MaybeItsSoftware/intention/commit/a9ce3e6c0f51ff47f466065ebab78347817b9069))
+* **android:** keep the player clear of the status bar and say when a link check fails ([d6e45be](https://github.com/MaybeItsSoftware/intention/commit/d6e45bee668ec096d1a4493241bb6508d04be101))
+* **android:** never fetch the live site into the study player; refuse encoded paths ([cf0c1ca](https://github.com/MaybeItsSoftware/intention/commit/cf0c1cad3a001099d5b726941edd62a79565d6a8))
+* **android:** scope the study player bridge to its own page ([58f12d2](https://github.com/MaybeItsSoftware/intention/commit/58f12d2c83992af0c3925ea73b0015d7c3652111))
+* **apple:** bundle the video player files the extension ships ([d40158c](https://github.com/MaybeItsSoftware/intention/commit/d40158c2730cb6cc022a0bff0017ef22bdfae742))
+* apply approved loosenings, delay imported unblocks, correct coach pass count ([72414ef](https://github.com/MaybeItsSoftware/intention/commit/72414ef94443597b36291a3dbaa5987eaaeb2869))
+* **focus:** gate non-blocked sites when the page never shows its overlay ([1ca29a9](https://github.com/MaybeItsSoftware/intention/commit/1ca29a900f5cbc37a529c1115fc4f91fdd7f1eac))
+* gate tabs already open when a site is blocked, and keep coach context out of imports ([79eeb2b](https://github.com/MaybeItsSoftware/intention/commit/79eeb2b6ea87ea2a6c46a3e25ae90ed87bc06d30))
+* **gate:** keep a second open tab of a newly blocked site ([ab8fd6a](https://github.com/MaybeItsSoftware/intention/commit/ab8fd6a499eddfb4f6bf4c0a617332e1eb47734e))
+* hold four loosenings and keep distraction time out of study time ([42d50f2](https://github.com/MaybeItsSoftware/intention/commit/42d50f228c7a9623544f09ba1d744911b84c75fb))
+* **macos:** add a Window menu that reopens the main window ([a76312c](https://github.com/MaybeItsSoftware/intention/commit/a76312c29c5e360a171ead588eaed6aa87f8a197))
+* **schedule:** leave a site alone outside its blocking hours ([f01a62e](https://github.com/MaybeItsSoftware/intention/commit/f01a62ed348bef403fb364548d939779a1436d28))
+* **server:** use the real Anthropic fast model id ([ba34c64](https://github.com/MaybeItsSoftware/intention/commit/ba34c64b9a9015dfdf419e6de398729499e8c85c))
+* **setup:** keep the YouTube check opt-in within the smallest phone screen ([1f2ab2a](https://github.com/MaybeItsSoftware/intention/commit/1f2ab2a16977b22f9b62caa2da9f020429cf2c6b))
+
 ## [1.11.1](https://github.com/MaybeItsSoftware/intention/compare/v1.11.0...v1.11.1) (2026-12-24)
 
 ### Bug Fixes
