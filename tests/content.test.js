@@ -2474,3 +2474,159 @@ describe('Focus Mode overlay short-circuit (P2.2)', () => {
     expect(dom.document.getElementById('intention-part-hide').textContent).toContain('ytd-watch-flexy #secondary');
   });
 });
+
+describe('grayscale on the page', () => {
+  afterEach(() => { vi.useRealTimers(); });
+  const styles = (dom) => dom.document.documentElement.children.filter(c => c.id === 'intention-grayscale');
+  const page = (reply, storage = {}) => loadContent({
+    storage: { setupComplete: true, blockedDomains: ['x.com'], ...storage },
+    dom: { href: 'https://x.com/home' },
+    sendMessage(msg, cb) {
+      if (msg.action === 'checkPageMatch' && reply) cb({ setupComplete: true, matchedDomain: 'x.com', accessRoute: 'hosted', ...reply });
+    }
+  });
+  const change = (dom, entry) => dom.chrome.storage._fireChange({ domainLimits: { newValue: { 'x.com': entry } } }, 'local');
+
+  it('covers a page on a pass, and follows a change made in another tab', async () => {
+    vi.useFakeTimers();
+    const session = { domain: 'x.com', startTime: Date.now() - 1000, intervalMinutes: 10 };
+    const dom = page({ isBlocked: true, session, grayscale: true });
+    await vi.advanceTimersByTimeAsync(200);
+    expect(styles(dom)).toHaveLength(1);
+    expect(styles(dom)[0].textContent).toContain('html, :fullscreen');
+    change(dom, { maxGrants: 2 });
+    expect(styles(dom)).toHaveLength(0);
+    change(dom, { maxGrants: 2, grayscale: 'hours' });
+    expect(styles(dom)).toHaveLength(1);
+  });
+
+  it('covers a page that is open because it is outside blocking hours', async () => {
+    vi.useFakeTimers();
+    const dom = page({ isBlocked: false, scheduleInactive: true, grayscale: true });
+    await vi.advanceTimersByTimeAsync(200);
+    expect(styles(dom)).toHaveLength(1);
+    expect(gated(dom)).toBe(false);
+  });
+
+  it('never colours the gate itself, even with the background unreachable', async () => {
+    vi.useFakeTimers();
+    const dom = page(null, { domainLimits: { 'x.com': { maxGrants: 2, grayscale: 'always' } } });
+    await vi.advanceTimersByTimeAsync(20000);
+    expect(gated(dom)).toBe(true);
+    expect(styles(dom)).toHaveLength(0);
+  });
+});
+
+describe('the wait and the line at the gate', () => {
+  afterEach(() => { vi.useRealTimers(); });
+  const open = (intention, accessRoute = 'hosted') => loadContent({
+    storage: { setupComplete: true, blockedDomains: ['x.com'] },
+    dom: { href: 'https://x.com/home' },
+    sendMessage(msg, cb) {
+      if (msg.action === 'checkPageMatch') cb({ setupComplete: true, isBlocked: true, matchedDomain: 'x.com', accessRoute, session: null, intention });
+    }
+  });
+  const says = (dom, text) => dom.created.some(el => el.textContent === text);
+
+  it('holds the open button until the wait is over, and never the way out', async () => {
+    vi.useFakeTimers();
+    const dom = open({ opens: 2, minutesEach: 3, opensUsed: 0, reasonFreeMinutes: 3, gatePauseSeconds: 10, gateLine: 'Used {used_today}.', minutesUsed: 7 });
+    await vi.advanceTimersByTimeAsync(1000);
+    const take = dom.created.find(el => el.className === 'int-outline-btn');
+    expect(take.disabled).toBe(true);
+    expect(take.textContent).toMatch(/^Wait \d+ s$/);
+    expect(dom.created.find(el => el.textContent === 'Leave').disabled).toBeFalsy();
+    expect(says(dom, 'Used 7 min.')).toBe(true);
+
+    // Changing the length meanwhile does not hand the button back early.
+    dom.created.filter(el => el.className === 'int-step-btn')[0]._on.click[0]();
+    expect(take.disabled).toBe(true);
+
+    await vi.advanceTimersByTimeAsync(10000);
+    expect(take.disabled).toBe(false);
+    expect(take.textContent).toBe('Open for 2 minutes');
+  });
+
+  it('holds the coach the same way once the day is spent', async () => {
+    vi.useFakeTimers();
+    const dom = open({ opens: 1, minutesEach: 3, opensUsed: 1, gatePauseSeconds: 5 });
+    await vi.advanceTimersByTimeAsync(1000);
+    const ask = dom.created.find(el => el.className === 'int-solid-btn' && /^Wait/.test(el.textContent));
+    expect(ask.disabled).toBe(true);
+    await vi.advanceTimersByTimeAsync(6000);
+    expect(ask).toMatchObject({ disabled: false, textContent: 'Ask the coach' });
+  });
+
+  it('still waits when only storage could answer', async () => {
+    vi.useFakeTimers();
+    const dom = loadContent({
+      storage: { setupComplete: true, blockedDomains: ['x.com'], gatePauseSeconds: 60, gateLine: 'Go outside.' },
+      dom: { href: 'https://x.com/home' }, sendMessage() {}
+    });
+    await vi.advanceTimersByTimeAsync(20000);
+    expect(gated(dom)).toBe(true);
+    expect(dom.created.find(el => el.className === 'int-outline-btn').disabled).toBe(true);
+    expect(says(dom, 'Go outside.')).toBe(true);
+  });
+});
+
+describe('the gate of a site that never opens', () => {
+  afterEach(() => { vi.useRealTimers(); });
+  it('offers the way out and nothing else, with or without the background', async () => {
+    vi.useFakeTimers();
+    const storage = { setupComplete: true, blockedDomains: ['x.com'], domainLimits: { 'x.com': { maxGrants: 3, noPasses: true } } };
+    const answers = {
+      worker(msg, cb) {
+        if (msg.action === 'checkPageMatch') cb({ setupComplete: true, isBlocked: true, matchedDomain: 'x.com', accessRoute: 'hosted', session: null, intention: { opens: 0, opensUsed: 0, noPasses: true } });
+      },
+      storage() {}
+    };
+    for (const [name, sendMessage] of Object.entries(answers)) {
+      const dom = loadContent({ storage, dom: { href: 'https://x.com/home' }, sendMessage });
+      await vi.advanceTimersByTimeAsync(20000);
+      expect(gated(dom), name).toBe(true);
+      expect(dom.created.filter(el => el.tagName === 'button').map(el => el.textContent), name).toEqual(['Close']);
+    }
+  });
+});
+
+describe("today's numbers in the badge", () => {
+  afterEach(() => { vi.useRealTimers(); });
+  const badge = (intention, session = {}) => loadContent({
+    storage: { setupComplete: true, blockedDomains: ['x.com'] },
+    dom: { href: 'https://x.com/home' },
+    sendMessage(msg, cb) {
+      if (msg.action === 'checkPageMatch') {
+        cb({ setupComplete: true, isBlocked: true, matchedDomain: 'x.com', accessRoute: 'hosted', intention,
+          session: { domain: 'x.com', startTime: Date.now(), intervalMinutes: 10, ...session } });
+      }
+      if (msg.action === 'getBlockInfo') cb({ intention });
+    }
+  });
+  const line = (dom) => dom.created.find(el => el.id === 'intention-badge-today');
+
+  it('keeps counting through the pass, up to the day\'s allowance', async () => {
+    vi.useFakeTimers();
+    const dom = badge({ mode: 'dailyTime', dailyMinutes: 30, minutesUsed: 27, minutesLeft: 3 });
+    await vi.advanceTimersByTimeAsync(500);
+    expect(line(dom).textContent).toBe('27 of 30 min used today');
+    await vi.advanceTimersByTimeAsync(2 * 60000);
+    expect(line(dom).textContent).toBe('29 of 30 min used today');
+    await vi.advanceTimersByTimeAsync(5 * 60000);
+    expect(line(dom).textContent).toBe('30 of 30 min used today');
+  });
+
+  it('says how many opens are left on a site counted in opens', async () => {
+    vi.useFakeTimers();
+    const dom = badge({ opens: 3, opensUsed: 2, opensLeft: 1, minutesEach: 10, minutesUsed: 14 });
+    await vi.advanceTimersByTimeAsync(500);
+    expect(line(dom).textContent).toBe('14 min today, 1 open left');
+  });
+
+  it('stays out of a study pass, which the limits do not count', async () => {
+    vi.useFakeTimers();
+    const dom = badge({ opens: 3, opensLeft: 3, minutesUsed: 0 }, { category: 'worthwhile' });
+    await vi.advanceTimersByTimeAsync(500);
+    expect(line(dom).hidden).toBe(true);
+  });
+});

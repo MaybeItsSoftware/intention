@@ -116,7 +116,7 @@ const BOOT_STORAGE_KEYS = [
   'appLimits', 'appLabels', 'serviceReasons', 'pendingChanges', 'userContext',
   'contextProjects', 'contextReasons', 'studyProfile', 'plannedEvents', 'autoJudgeYouTube',
   'studyPassCapMinutes', 'studyPlayerEnabled', 'coachInstructions', 'coachPersonality', 'provider', 'model',
-  'apiKey', 'entitlement', 'leaveDelayMinutes', 'reasonFreeMinutes', 'promptNewApps',
+  'apiKey', 'entitlement', 'leaveDelayMinutes', 'reasonFreeMinutes', 'gatePauseSeconds', 'gateLine', 'promptNewApps',
   'coachReadsScreen'
 ];
 
@@ -894,6 +894,7 @@ function renderCoachPersonalityCard(currentPersonality) {
   renderDomains(state.blockedDomains || [], state.domainLimits || {}, state.serviceReasons || {});
   renderPendingChanges(state);
   renderReasonFreeMinutes(state);
+  renderGateCard(state);
   renderPlannedEventsCard(state);
   wirePlannedEventsCard();
   renderFocusCard(state);
@@ -957,6 +958,7 @@ function renderCoachPersonalityCard(currentPersonality) {
   if (deleteBlock) deleteBlock.hidden = BILLING_MODE !== 'store';
   bindOnce('delete-data-btn', 'click', deleteCoachingDataFlow);
   bindOnce('export-list-btn', 'click', exportBlocklistFile);
+  bindOnce('usage-csv-btn', 'click', exportUsageCsv);
   bindOnce('import-list-btn', 'click', () => document.getElementById('import-list-input')?.click());
   bindOnce('import-list-input', 'change', importBlocklistFile);
   applyLeaveDeepLink();
@@ -1019,7 +1021,7 @@ const IMPORTABLE_LIST_KEYS = [
   'blockedDomains', 'domainLimits', 'blockedApps', 'appLimits', 'appLabels',
   'serviceReasons', 'userContext', 'contextProjects', 'contextReasons',
   'studyProfile', 'plannedEvents', 'autoJudgeYouTube', 'studyPassCapMinutes', 'studyPlayerEnabled',
-  'focusPresets', 'coachInstructions', 'coachPersonality', 'leaveDelayMinutes'
+  'focusPresets', 'coachInstructions', 'coachPersonality', 'leaveDelayMinutes', 'gatePauseSeconds', 'gateLine'
 ];
 
 function buildExportPayload(state) {
@@ -1043,7 +1045,9 @@ function buildExportPayload(state) {
     focusPresets: sanitizeFocusPresets(state.focusPresets),
     coachInstructions: state.coachInstructions || '',
     coachPersonality: normalizeCoachPersonality(state.coachPersonality),
-    leaveDelayMinutes: normalizeLeaveDelay(state.leaveDelayMinutes)
+    leaveDelayMinutes: normalizeLeaveDelay(state.leaveDelayMinutes),
+    gatePauseSeconds: normalizeGatePause(state.gatePauseSeconds),
+    gateLine: sanitizeGateLine(state.gateLine)
   };
 }
 
@@ -1079,7 +1083,9 @@ async function importBlocklistFile(event) {
     const message = result?.deferredCount > 0
       ? 'Tighter rules restored now. Removals and looser limits are queued for tomorrow.'
       : 'List restored. API keys, credit and history were left on this device.';
-    setStatus('backup-status', message, 'success');
+    const kept = result?.contextKept
+      ? ' What your coach knows about you was left as it is; talk to your coach to change it.' : '';
+    setStatus('backup-status', message + kept, 'success');
   } catch (e) {
     setStatus('backup-status', String(e.message || e), 'error');
   } finally {
@@ -1136,22 +1142,62 @@ async function deleteCoachingDataFlow() {
   }
 }
 
-async function exportBlocklistFile() {
-  const state = await getConfig();
-  const payload = buildExportPayload(state);
-  const stamp = new Date().toISOString().slice(0, 10);
-  const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
-  const url = URL.createObjectURL(blob);
+function downloadTextFile(name, text, type) {
+  const url = URL.createObjectURL(new Blob([text], { type }));
   const a = document.createElement('a');
   a.href = url;
-  a.download = `intention-list-${stamp}.json`;
+  a.download = name;
   document.body.appendChild(a);
   a.click();
   a.remove();
   // Revoked on a turn of the event loop rather than immediately: Safari has
   // not always started the download by the time click() returns.
   setTimeout(() => URL.revokeObjectURL(url), 10000);
+}
+
+async function exportBlocklistFile() {
+  const state = await getConfig();
+  const payload = buildExportPayload(state);
+  const stamp = new Date().toISOString().slice(0, 10);
+  downloadTextFile(`intention-list-${stamp}.json`, JSON.stringify(payload, null, 2), 'application/json');
   setStatus('backup-status', 'Saved. Keep it somewhere you’ll find it.', 'success');
+}
+
+const USAGE_CSV_COLUMNS = [
+  ['Date', 'date'], ['Site or app', 'name'], ['Minutes', 'minutes'], ['Visits', 'visits'],
+  ['Of which from the coach', 'coachPasses'], ['Walked away', 'walkedAway'],
+  ['Study minutes', 'studyMinutes'], ['Planned leisure minutes', 'leisureMinutes']
+];
+
+// An app's label comes from whoever published the app, and a spreadsheet runs
+// a cell that opens with one of these as a formula. The leading quote is how
+// spreadsheets themselves mark a cell as plain text.
+function csvCell(value) {
+  let text = String(value == null ? '' : value);
+  if (typeof value !== 'number' && /^[=+\-@\t\r]/.test(text)) text = `'${text}`;
+  return /[",\r\n]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
+}
+
+function usageCsv(rows, appLabels = {}) {
+  const lines = [USAGE_CSV_COLUMNS.map(([heading]) => csvCell(heading))];
+  for (const row of rows || []) {
+    const named = { ...row, name: appLabels[row.target] || row.target };
+    lines.push(USAGE_CSV_COLUMNS.map(([, key]) => csvCell(named[key])));
+  }
+  return lines.map(cells => cells.join(',')).join('\r\n') + '\r\n';
+}
+
+async function exportUsageCsv() {
+  const rows = await sendBg({ action: 'getUsageExport' });
+  if (!Array.isArray(rows)) {
+    setStatus('usage-csv-status', 'Couldn’t read your usage. Please try again.', 'error');
+    return;
+  }
+  const { appLabels = {} } = await getConfig();
+  const stamp = new Date().toISOString().slice(0, 10);
+  // The byte-order mark is what makes Excel read the file as UTF-8.
+  downloadTextFile(`intention-usage-${stamp}.csv`, '\ufeff' + usageCsv(rows, appLabels), 'text/csv;charset=utf-8');
+  setStatus('usage-csv-status', 'Saved.', 'success');
 }
 
 // ---- iOS Screen Time apps card ----
@@ -1467,6 +1513,47 @@ function renderReasonFreeMinutes(state) {
   }));
 }
 
+// The wait and the user's own line, both shown by every gate.
+function renderGateCard(state) {
+  const select = document.getElementById('gate-pause-select');
+  const line = document.getElementById('gate-line-input');
+  if (!select || !line || !state) return;
+  const current = normalizeGatePause(state.gatePauseSeconds);
+  select.textContent = '';
+  for (const seconds of GATE_PAUSE_CHOICES) {
+    const option = document.createElement('option');
+    option.value = String(seconds);
+    option.textContent = seconds ? `${seconds} seconds` : 'No wait';
+    select.appendChild(option);
+  }
+  select.value = String(current);
+  select.onchange = async () => {
+    const next = normalizeGatePause(select.value);
+    const repaint = async () => renderGateCard(await getConfig());
+    if (next > current) {
+      await sendBg({ action: 'saveSettings', config: { gatePauseSeconds: next } });
+      await repaint();
+      return;
+    }
+    select.value = String(current);
+    requestLoosening({
+      changeType: 'shorten_gate_pause',
+      domain: null,
+      currentValue: current,
+      newValue: next,
+      title: next ? `Shorten the wait to ${next} seconds?` : 'Take away the wait?',
+      subtitle: `It is ${current} seconds now, on every site and app.`,
+      onApproved: repaint
+    });
+  };
+  if (document.activeElement !== line) line.value = state.gateLine || '';
+  line.onchange = async () => {
+    line.value = sanitizeGateLine(line.value);
+    await sendBg({ action: 'saveSettings', config: { gateLine: line.value } });
+    setStatus('gate-status', 'Saved.', 'success');
+  };
+}
+
 // What is waiting for tomorrow, and a way to take it back. Taking one back is
 // a tightening, so it is free and immediate.
 function renderPendingChanges(state) {
@@ -1534,9 +1621,13 @@ function describePendingChange(p, labels) {
       const value = p.newValue || {};
       return `Reddit: ${describeRedditAllowForHuman(value)}`;
     }
+    case 'allow_passes': return `${name} can be opened again`;
+    case 'loosen_grayscale': return `${name}: ${describeGrayscale(p.newValue)}`;
     case 'loosen_hide_ui': return `${name}: ${describeHideUiForHuman(p.newValue, name, p.domain)}`;
     case 'disable_all': return 'Clear all blocking rules';
     case 'decrease_leave_delay': return `Cool-off: ${formatLeaveDelay(p.newValue) || 'none'}`;
+    case 'shorten_gate_pause': return normalizeGatePause(p.newValue)
+      ? `Wait ${normalizeGatePause(p.newValue)} seconds at the gate` : 'No wait at the gate';
     case 'increase_reason_free_minutes': return `Visits up to ${normalizeReasonFreeMinutes(p.newValue)} min open without a reason`;
     case 'loosen_study_profile': return `Study profile: ${describeStudyProfileForHuman(p.newValue)}`;
     case 'enable_auto_judge_youtube': return 'Turn on automatic YouTube checking';
@@ -1653,7 +1744,7 @@ function todayTargets(config) {
   }
   return targets.map(t => {
     const entry = limitEntryFor(t.id, config);
-    return { ...t, entry, intention: resolveIntention(entry) };
+    return { ...t, entry, intention: intentionInForce(entry) };
   });
 }
 
@@ -1917,7 +2008,7 @@ function renderTodayTargets(summary, config) {
       foot.appendChild(extraNote);
     }
 
-    const quickStep = typeof tightenStepFor === 'function' ? tightenStepFor(t.entry) : null;
+    const quickStep = !neverOpens(t.entry) && typeof tightenStepFor === 'function' ? tightenStepFor(t.entry) : null;
     if (quickStep) {
       const lessBtn = document.createElement('button');
       lessBtn.type = 'button';
@@ -1954,7 +2045,7 @@ function renderTodayTargets(summary, config) {
       for (const t of targets) {
         if (dismissedStepDownTargets.has(t.id)) continue;
         const series = perTargetWeek[t.id] || Array(completedDays).fill(0);
-        const suggestion = stepDownSuggestion(t.entry, series);
+        const suggestion = !neverOpens(t.entry) && stepDownSuggestion(t.entry, series);
         if (suggestion) nudges.push({ target: t, suggestion });
       }
     }
@@ -2282,6 +2373,10 @@ function renderUsageLog(entries, appIcons) {
   const more = document.getElementById('usage-log-more');
   list.textContent = '';
   renderUsageTotals(entries, appIcons);
+  // Browsers only. The apps' web views have nothing to receive a download, and
+  // a phone's app minutes come from the system rather than from here.
+  const csvBtn = document.getElementById('usage-csv-btn');
+  if (csvBtn) csvBtn.hidden = !entries || !entries.length || HAS_APP_BLOCKING || HAS_IOS_APP_BLOCKING || HAS_SAFARI_EXTENSION;
   if (!entries || !entries.length) {
     const li = document.createElement('li');
     li.className = 'muted history-empty';

@@ -37,6 +37,9 @@ let setupWantsReasons = null;
 // touches the box: the box then shows the stored choice (unticked for anyone
 // who never chose), and Finish sends whatever the box shows.
 let setupAutoJudgeYouTube = null;
+// Minutes a day they reckon the picks take now. Kept in the draft and nowhere
+// else: it is there to be looked at once, not to be a setting.
+let setupTimePerDay = null;
 let setupStep = 1;
 let setupStepOrder = [];
 // 'full' is the wizard. 'mac-tour' is the Mac app's short welcome for someone
@@ -124,6 +127,7 @@ function showSetupView(mode = 'full') {
     // target's words in it.
     if (section === 'setup-step-intention') renderIntentionStep(targetOf(pageId));
     if (section === 'setup-step-purpose') renderPurposeStep(targetOf(pageId));
+    if (section === 'setup-step-time') renderTimeStep();
     if (section === 'setup-step-done') renderDoneStep();
     if (section === 'setup-step-access') renderAccessStep();
     // Both of these describe state the user can change from outside this
@@ -240,6 +244,7 @@ function computeStepOrder() {
   if (HAS_SAFARI_EXTENSION) order.push('setup-step-safari');
   if (HAS_APP_BLOCKING || HAS_IOS_APP_BLOCKING) order.push('setup-step-apps');
   order.push('setup-step-sites');
+  if (setupHasSomethingBlocked()) order.push('setup-step-time');
   for (const target of intentionTargets()) order.push(`setup-step-intention:${target}`);
   const groups = currentServiceGroups();
   if (groups.length) {
@@ -314,6 +319,7 @@ function setupProgressLabel(pageId) {
     case 'setup-step-safari': return 'Safari';
     case 'setup-step-apps':
     case 'setup-step-sites': return 'Pick';
+    case 'setup-step-time': return 'Time';
     case 'setup-step-intention': return `Intentions · ${runOf('setup-step-intention')}`;
     case 'setup-step-reasons': return 'Purpose';
     case 'setup-step-purpose': return `Purpose · ${runOf('setup-step-purpose')}`;
@@ -426,7 +432,8 @@ function saveSetupDraft() {
     appLabels: setupAppLabels,
     serviceAnswers: setupServiceAnswers,
     wantsReasons: setupWantsReasons,
-    autoJudgeYouTube: setupAutoJudgeYouTube
+    autoJudgeYouTube: setupAutoJudgeYouTube,
+    timePerDay: setupTimePerDay
   };
   try { chrome.storage.local.set({ [SETUP_DRAFT_KEY]: draft }); } catch (e) {}
 }
@@ -467,6 +474,7 @@ async function restoreSetupDraft() {
   setupServiceAnswers = draft.serviceAnswers || migrateLegacyServiceReasons(draft.serviceReasons);
   if (typeof draft.wantsReasons === 'boolean') setupWantsReasons = draft.wantsReasons;
   if (typeof draft.autoJudgeYouTube === 'boolean') setupAutoJudgeYouTube = draft.autoJudgeYouTube;
+  if (SETUP_TIME_CHOICES.includes(draft.timePerDay)) setupTimePerDay = draft.timePerDay;
 
   // draft.projects / draft.reasons may still be present in a draft written
   // before the general questions were dropped. Nothing reads them now; they go
@@ -508,6 +516,37 @@ function migrateLegacyServiceReasons(reasons) {
     };
   }
   return out;
+}
+
+// ---- Page: what it comes to ----------------------------------------------
+//
+// Their own guess, multiplied out. Nothing depends on the answer, so Continue
+// works without one.
+
+const SETUP_TIME_CHOICES = [30, 60, 120, 180, 240];
+
+function renderTimeStep() {
+  const choices = document.getElementById('setup-time-choices');
+  choices.textContent = '';
+  for (const minutes of SETUP_TIME_CHOICES) {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'setup-mode-chip' + (minutes === setupTimePerDay ? ' selected' : '');
+    btn.textContent = formatUsageMinutes(minutes);
+    btn.setAttribute('aria-pressed', String(minutes === setupTimePerDay));
+    btn.addEventListener('click', () => {
+      setupTimePerDay = minutes;
+      renderTimeStep();
+      saveSetupDraft();
+    });
+    choices.appendChild(btn);
+  }
+  const year = document.getElementById('setup-time-year');
+  year.hidden = !setupTimePerDay;
+  if (!setupTimePerDay) return;
+  const { hours, wakingDays } = yearOf(setupTimePerDay);
+  document.getElementById('setup-time-days').textContent = String(wakingDays);
+  document.getElementById('setup-time-hours').textContent = `${hours.toLocaleString()} hours, if most days go like that.`;
 }
 
 // ---- Page: an intention --------------------------------------------------

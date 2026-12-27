@@ -267,6 +267,8 @@ const GATE_OPENER_FALLBACKS = {
   narrow_app_block_scope: (d) => `You want to leave part of ${d} open: blocked everywhere except the bits you name. Which part, and what is it you need there?`,
   allow_accounts: (d) => `You want an account on ${d} to always stay open. Whose is it, and what do you go there for?`,
   loosen_hide_ui: (d) => `You want to stop hiding distractions on ${d}. Why bring those back today?`,
+  allow_passes: (d) => `You decided ${d} should never open. What has changed?`,
+  loosen_grayscale: (d) => `You want the colour back on ${d}. What do you need it for?`,
   disable_all: () => `You want to turn off all blocking. That's a big move. Talk to me about what's going on.`,
   // The offline fallback matters more here than anywhere else in this map: it
   // is what somebody sees when the network drops on their way out, and the
@@ -276,6 +278,7 @@ const GATE_OPENER_FALLBACKS = {
   // whether or not the model ever answers.
   uninstall: () => `You're about to take Intention off this device. I can't stop you and I'm not going to try. But tell me what happened first.`,
   decrease_leave_delay: () => `You want to shorten the wait you put on removing Intention. You chose that number for a moment like this one. What's changed?`,
+  shorten_gate_pause: () => `You want less of a wait at the gate. What is the wait getting in the way of?`,
   increase_reason_free_minutes: () => `You want longer visits to open without saying what they're for. What's making the reason feel like too much?`
 };
 

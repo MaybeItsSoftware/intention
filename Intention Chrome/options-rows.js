@@ -1703,7 +1703,7 @@ function buildRowScheduleField(target, label, limitInfo, kind, rerender) {
   toggle.type = 'button';
   toggle.className = 'chip' + (enabled ? ' selected' : '');
   toggle.setAttribute('aria-pressed', String(enabled));
-  toggle.textContent = enabled ? describeSchedule(saved) : 'Always on (tap to set hours)';
+  toggle.textContent = enabled ? describeSchedule(saved) : 'Always on';
 
   const body = document.createElement('div');
   body.className = 'row-schedule-body';
@@ -1923,8 +1923,97 @@ function buildRowHideUiField(target, label, limitInfo, rerender) {
   return field;
 }
 
+// The switch for a site that never opens (neverOpens in rules.js).
+function buildRowNoPassesField(target, label, limitInfo, rerender) {
+  const on = neverOpens(limitInfo);
+  const wrap = document.createElement('label');
+  wrap.className = 'row-checkbox row-no-passes';
+  const input = document.createElement('input');
+  input.type = 'checkbox';
+  input.checked = on;
+  input.addEventListener('change', async () => {
+    if (!on) {
+      const { domainLimits = {} } = await getConfig();
+      const before = domainLimits[target] || limitInfo || {};
+      await sendBg({ action: 'saveSettings', config: { domainLimits: { ...domainLimits, [target]: { ...before, noPasses: true } } } });
+      await rerender();
+      return;
+    }
+    input.checked = true;
+    requestLoosening({
+      isApp: false,
+      changeType: 'allow_passes',
+      domain: target,
+      currentValue: 'never opens',
+      newValue: null,
+      title: `Let ${label} open again?`,
+      subtitle: `It goes back to ${describeIntention(resolveIntention(limitInfo))}.`,
+      onApproved: rerender
+    });
+  });
+  const text = document.createElement('span');
+  text.textContent = 'Never open, not even through the coach';
+  wrap.append(input, text);
+  return wrap;
+}
+
+// Black and white. With no schedule on the site the two modes are the same
+// thing, so the choice is simply on or off.
+function buildRowGrayscaleField(target, label, limitInfo, rerender) {
+  const current = grayscaleOf(limitInfo);
+  const hasHours = !!sanitizeSchedule(limitInfo && limitInfo.schedule);
+  const select = document.createElement('select');
+  select.className = 'row-grayscale-select';
+  select.setAttribute('aria-label', `Black and white on ${label}`);
+  const choices = hasHours
+    ? [['', 'Off'], ['hours', 'During blocking hours'], ['always', 'All the time']]
+    : [['', 'Off'], ['always', 'On']];
+  const shown = hasHours ? (current || '') : (current ? 'always' : '');
+  for (const [value, text] of choices) {
+    const option = document.createElement('option');
+    option.value = value;
+    option.textContent = text;
+    option.selected = value === shown;
+    select.appendChild(option);
+  }
+  select.value = shown;
+  select.addEventListener('change', async () => {
+    const next = select.value || null;
+    const { domainLimits = {} } = await getConfig();
+    const before = domainLimits[target] || limitInfo || {};
+    if (!isGrayscaleLoosening(grayscaleOf(before), next)) {
+      await sendBg({ action: 'saveSettings', config: { domainLimits: { ...domainLimits, [target]: { ...before, grayscale: next } } } });
+      await rerender();
+      return;
+    }
+    // The control keeps showing the rule in force until the change lands.
+    select.value = shown;
+    requestLoosening({
+      isApp: false,
+      changeType: 'loosen_grayscale',
+      domain: target,
+      currentValue: grayscaleOf(before),
+      newValue: next,
+      title: `Bring back colour on ${label}?`,
+      subtitle: `From ${describeGrayscale(grayscaleOf(before))} to ${describeGrayscale(next)}.`,
+      onApproved: rerender
+    });
+  });
+  const field = buildRowField(microLabel('Black and white'), select);
+  field.className += ' row-grayscale';
+  return field;
+}
+
 function buildRowBody({ li, fields, target, label, limitInfo, kind, serviceReasons, rerender }) {
-  fields.appendChild(buildSavedIntentionField({ target, label, limitInfo, kind, rerender }));
+  const closed = !kind.isApp && neverOpens(limitInfo);
+  if (closed) {
+    const note = document.createElement('p');
+    note.className = 'row-never-opens';
+    note.textContent = 'Never opens';
+    fields.appendChild(note);
+  } else {
+    fields.appendChild(buildSavedIntentionField({ target, label, limitInfo, kind, rerender }));
+  }
 
   const more = document.createElement('details');
   more.className = 'row-more';
@@ -1943,7 +2032,10 @@ function buildRowBody({ li, fields, target, label, limitInfo, kind, serviceReaso
   if (!kind.isApp && hideUiSupportedFor(target)) {
     more.appendChild(buildRowHideUiField(target, label, limitInfo, rerender));
   }
-  more.appendChild(buildRowLongerAllowanceField(target, label, limitInfo, kind, rerender));
+  // Drawn by the content script, and Android's browsers have none of ours.
+  if (!kind.isApp && !HAS_APP_BLOCKING) more.appendChild(buildRowGrayscaleField(target, label, limitInfo, rerender));
+  if (!kind.isApp) more.appendChild(buildRowNoPassesField(target, label, limitInfo, rerender));
+  if (!closed) more.appendChild(buildRowLongerAllowanceField(target, label, limitInfo, kind, rerender));
   more.appendChild(buildRowScheduleField(target, label, limitInfo, kind, rerender));
   // Which accounts on it are never blocked — the same kind of decision, so it
   // sits directly under the parts.
@@ -1970,7 +2062,7 @@ function describeIntention({ mode, dailyMinutes, opens, minutesEach }) {
 // One-tap tightening button shown in the row head (and Today card) so cutting
 // down an allowance takes a single tap while raising it stays behind the gate.
 function buildQuickLessButton({ target, label, limitInfo, kind, rerender }) {
-  const step = typeof tightenStepFor === 'function' ? tightenStepFor(limitInfo) : null;
+  const step = !neverOpens(limitInfo) && typeof tightenStepFor === 'function' ? tightenStepFor(limitInfo) : null;
   if (!step) return null;
   const btn = document.createElement('button');
   btn.type = 'button';
