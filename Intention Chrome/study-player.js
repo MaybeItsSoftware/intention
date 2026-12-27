@@ -987,6 +987,7 @@ function initStudyPlayer() {
       return;
     }
 
+    currentEval = null;
     resetGatePanels();
     playbackMode = 'gate';
     playerShell.hidden = true;
@@ -1001,10 +1002,19 @@ function initStudyPlayer() {
       resp = null;
     }
 
-    if (!resp || resp.ok === false) {
+    if (resp && resp.ok === false && resp.reason === 'not_video') {
       showStatusScreen(
         'Not a YouTube video link',
         'Share an individual YouTube video link (like youtube.com/watch?v=... or youtu.be/...) to watch it here without recommendations.'
+      );
+      return;
+    }
+
+    if (!resp || resp.ok !== true) {
+      showStatusScreen(
+        "Couldn't check this link",
+        "Intention couldn't finish checking this link right now. Please try again in a moment.",
+        [{ label: 'Try again', primary: true, onClick: () => evaluateAndRender('gate') }]
       );
       return;
     }
