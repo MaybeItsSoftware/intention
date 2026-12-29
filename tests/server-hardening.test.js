@@ -744,7 +744,7 @@ describe('GET /v1/admin/stats', () => {
   it('answers the generic envelope', async () => {
     const res = await get(admin);
     expect(res.status).toBe(200);
-    expect(Object.keys(res.body).sort()).toEqual(['alerts', 'app', 'generatedAt', 'metrics', 'status', 'version']);
+    expect(Object.keys(res.body).sort()).toEqual(['alerts', 'app', 'generatedAt', 'metrics', 'series', 'status', 'version']);
     expect(res.body.app).toBe('intention');
     expect(typeof res.body.version).toBe('string');
     expect(new Date(res.body.generatedAt).toISOString()).toBe(res.body.generatedAt);
@@ -753,6 +753,9 @@ describe('GET /v1/admin/stats', () => {
       expect(Object.keys(m).sort()).toEqual(['key', 'label', 'unit', 'value', 'window']);
       expect(typeof m.value).toBe('number');
     }
+    expect(res.body.series).toEqual([
+      { key: 'payout_gbp_by_month', label: 'Income after store fees', unit: 'GBP', points: [] }
+    ]);
     for (const a of res.body.alerts) expect(['info', 'warning', 'danger']).toContain(a.level);
   });
 
@@ -866,6 +869,140 @@ describe('GET /v1/admin/stats', () => {
     expect(res.body.alerts[0].level).toBe('danger');
     expect(byKey(res.body).accounts_total).toBeUndefined();
     expect(byKey(res.body).chat_requests_24h).toBeDefined();
+    expect(res.body.series).toEqual([]);
+  });
+
+  it('buckets monthly payout after store fees across contiguous UTC months', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-02-15T12:00:00Z'));
+    const d = deps();
+
+    // Paid £5 Apple sale at the very end of Nov 2025 UTC -> £4.25 after 15% fee.
+    markCredited('apple', 'txn-nov', {
+      creditId: 'txn-nov',
+      productId: 'intention5pound',
+      creditedAt: Date.parse('2025-11-30T23:59:59.999Z'),
+      refunded: false
+    }, d.store);
+    // Paid £2 Google sale at the very start of Dec 2025 UTC, stored under both order id and purchase token (deduped) -> £1.70.
+    const decRec = {
+      creditId: 'GPA.1000-2000-3000-40001',
+      productId: 'intention2pound',
+      creditedAt: Date.parse('2025-12-01T00:00:00.000Z'),
+      refunded: false
+    };
+    markCredited('google', 'GPA.1000-2000-3000-40001', decRec, d.store);
+    markCredited('google', 'ptoken-dec', decRec, d.store);
+    // Second paid £1 Apple sale in Dec 2025 -> +£0.85 (Dec total £2.55).
+    markCredited('apple', 'txn-dec', {
+      creditId: 'txn-dec',
+      productId: 'intention1pound',
+      creditedAt: Date.parse('2025-12-20T10:00:00Z'),
+      refunded: false
+    }, d.store);
+    // Jan 2026 and Feb 2026 (current month) have no paid sales -> 0 each.
+
+    // Excluded records: refunded, promo (explicit + legacy Google non-GPA), sandbox, unknown SKU, missing creditedAt.
+    markCredited('apple', 'txn-refunded', {
+      creditId: 'txn-refunded',
+      productId: 'intention5pound',
+      creditedAt: Date.parse('2025-10-10T00:00:00Z'),
+      refunded: true,
+      refundedAt: Date.parse('2025-10-11T00:00:00Z')
+    }, d.store);
+    markCredited('google', 'GPA.refunded-at-only', {
+      creditId: 'GPA.refunded-at-only',
+      productId: 'intention5pound',
+      creditedAt: Date.parse('2026-01-05T00:00:00Z'),
+      refundedAt: Date.parse('2026-01-06T00:00:00Z')
+    }, d.store);
+    markCredited('apple', 'txn-promo', {
+      creditId: 'txn-promo',
+      productId: 'intention5pound',
+      creditedAt: Date.parse('2025-09-01T00:00:00Z'),
+      promo: true
+    }, d.store);
+    markCredited('google', 'legacy-promo-token', {
+      creditId: 'legacy-promo-token',
+      productId: 'intention5pound',
+      creditedAt: Date.parse('2026-01-12T00:00:00Z')
+    }, d.store);
+    markCredited('apple', 'txn-sandbox', {
+      creditId: 'txn-sandbox',
+      productId: 'intention5pound',
+      creditedAt: Date.parse('2026-01-15T00:00:00Z'),
+      environment: 'sandbox'
+    }, d.store);
+    markCredited('apple', 'txn-unknown-sku', {
+      creditId: 'txn-unknown-sku',
+      productId: 'not_a_real_sku',
+      creditedAt: Date.parse('2025-08-01T00:00:00Z')
+    }, d.store);
+    markCredited('apple', 'txn-no-timestamp', {
+      creditId: 'txn-no-timestamp',
+      productId: 'intention5pound',
+      refunded: false
+    }, d.store);
+
+    const res = await get(admin, d);
+    expect(res.status).toBe(200);
+    expect(res.body.series).toEqual([
+      {
+        key: 'payout_gbp_by_month',
+        label: 'Income after store fees',
+        unit: 'GBP',
+        points: [
+          { month: '2025-11', value: 4.25 },
+          { month: '2025-12', value: 2.55 },
+          { month: '2026-01', value: 0 },
+          { month: '2026-02', value: 0 }
+        ]
+      }
+    ]);
+    // Totals still include the undated paid sale (+4.25) while the monthly series omits it.
+    expect(byKey(res.body).payout_gbp_total.value).toBe(11.05);
+  });
+
+  it('returns a single point when the only sales are in the current UTC month and respects custom commissions', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-11-18T09:00:00Z'));
+    override(config.storeCommission, { apple: 0.3, google: 0.15 });
+    const d = deps();
+
+    markCredited('apple', 'txn-1', {
+      creditId: 'txn-1',
+      productId: 'intention5pound',
+      creditedAt: Date.parse('2026-11-02T08:00:00Z'),
+      refunded: false
+    }, d.store);
+    markCredited('google', 'GPA.1', {
+      creditId: 'GPA.1',
+      productId: 'intention1pound',
+      creditedAt: Date.parse('2026-11-10T18:00:00Z'),
+      refunded: false
+    }, d.store);
+
+    const res = await get(admin, d);
+    // £5 * 0.70 + £1 * 0.85 = £3.50 + £0.85 = £4.35
+    expect(res.body.series).toEqual([
+      {
+        key: 'payout_gbp_by_month',
+        label: 'Income after store fees',
+        unit: 'GBP',
+        points: [{ month: '2026-11', value: 4.35 }]
+      }
+    ]);
+  });
+
+  it('returns an empty points array when the only records lack creditedAt or are excluded', async () => {
+    const d = deps();
+    markCredited('apple', 'txn-no-ts', { creditId: 'txn-no-ts', productId: 'intention5pound' }, d.store);
+    markCredited('apple', 'txn-sbx', { creditId: 'txn-sbx', productId: 'intention5pound', creditedAt: Date.now(), environment: 'sandbox' }, d.store);
+
+    const res = await get(admin, d);
+    expect(res.body.series).toEqual([
+      { key: 'payout_gbp_by_month', label: 'Income after store fees', unit: 'GBP', points: [] }
+    ]);
   });
 
   it('is rate limited per IP at 120 an hour', async () => {
