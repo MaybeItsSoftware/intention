@@ -105,6 +105,9 @@ export async function handleRequest({ method, path, headers = {}, body = null, q
   if (method === 'GET' && path === '/health') {
     return healthEndpoint(backing, limiter, ip);
   }
+  if (method === 'GET' && path === '/health/ai') {
+    return aiHealthEndpoint(deps, limiter, ip);
+  }
   if (method === 'GET' && path === '/v1/admin/stats') {
     const statsLimit = IP_LIMITS[path];
     if (!limiter.check(`ip:${path}`, ip || 'unknown', statsLimit.limit, statsLimit.windowMs)) {
@@ -209,6 +212,87 @@ function probeStore(backing) {
     console.error('[intention] health probe failed', e);
     return false;
   }
+}
+
+// Deep AI readiness probe: a real, tiny tool-less call through the same
+// callCoachLLM path /v1/chat uses (configured provider, model and credentials).
+// Unauthenticated, so it is rate-limited by IP like /health, coalesced across
+// concurrent callers, and cached (5m on success, 1m on failure). The 6s cap
+// sits inside the caller's 8s timeout so a hung upstream returns a clean 503.
+const AI_HEALTH_OK_TTL_MS = 5 * MINUTE;
+const AI_HEALTH_FAIL_TTL_MS = MINUTE;
+const AI_HEALTH_TIMEOUT_MS = 6_000;
+const AI_HEALTH_MAX_TOKENS = 16;
+
+let aiHealthCache = null; // { ok: boolean, expiresAt: number }
+let aiHealthInFlight = null; // Promise<boolean>
+
+export function resetAiHealthCache() {
+  aiHealthCache = null;
+  aiHealthInFlight = null;
+}
+
+function aiHealthResponse(ok) {
+  return ok
+    ? json(200, { ok: true })
+    : json(503, { ok: false, code: 'llm_unavailable' });
+}
+
+function raceWithTimeout(promise, timeoutMs) {
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => {
+      reject(new Error(`AI health probe timed out after ${timeoutMs}ms`));
+    }, timeoutMs);
+    Promise.resolve(promise).then(
+      (value) => { clearTimeout(timer); resolve(value); },
+      (err) => { clearTimeout(timer); reject(err); }
+    );
+  });
+}
+
+async function probeAi(llm) {
+  try {
+    await raceWithTimeout(
+      llm(
+        { system: [], messages: [{ role: 'user', content: 'Reply with ok.' }], tools: [] },
+        { maxTokens: AI_HEALTH_MAX_TOKENS, timeoutMs: AI_HEALTH_TIMEOUT_MS }
+      ),
+      AI_HEALTH_TIMEOUT_MS
+    );
+    return true;
+  } catch (e) {
+    console.error('[intention] AI health probe failed', e);
+    return false;
+  }
+}
+
+async function aiHealthEndpoint(deps, limiter, ip) {
+  if (!limiter.check('ip:/health/ai', ip || 'unknown', HEALTH_LIMIT.limit, HEALTH_LIMIT.windowMs)) {
+    return rateLimited();
+  }
+  const now = deps.now || (() => Date.now());
+  if (aiHealthCache && now() < aiHealthCache.expiresAt) {
+    return aiHealthResponse(aiHealthCache.ok);
+  }
+  if (!aiHealthInFlight) {
+    const llm = deps.callCoachLLM || callCoachLLM;
+    const probe = (async () => {
+      try {
+        const ok = await probeAi(llm);
+        if (aiHealthInFlight === probe) {
+          aiHealthCache = {
+            ok,
+            expiresAt: now() + (ok ? AI_HEALTH_OK_TTL_MS : AI_HEALTH_FAIL_TTL_MS)
+          };
+        }
+        return ok;
+      } finally {
+        if (aiHealthInFlight === probe) aiHealthInFlight = null;
+      }
+    })();
+    aiHealthInFlight = probe;
+  }
+  return aiHealthResponse(await aiHealthInFlight);
 }
 
 // ---- Entitlement ----------------------------------------------------------
