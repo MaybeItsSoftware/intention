@@ -57,6 +57,7 @@ key can't fill a gap.
 | Route | Auth | Purpose |
 |-------|------|---------|
 | `GET /health` | — | Liveness |
+| `GET /health/ai` | — | AI readiness probe: tiny tool-less call through the configured LLM (6s timeout) → 200 `{ ok: true }` or 503 `llm_unavailable` |
 | `POST /v1/entitlement/verify` | — | `{ platform, receipt, accountToken? }` → credits the top-up (once), returns entitlement + token |
 | `POST /v1/entitlement/refresh` | — | `{ token }` → re-checked token, live balance (never re-grants) |
 | `POST /v1/entitlement/recover` | — | `{ platform, accountToken }` → entitlement + token for a balance that already exists, or 404 `no_balance_for_account` |
@@ -68,6 +69,10 @@ key can't fill a gap.
 | `POST /v1/admin/revoke` | Bearer `INTENTION_ADMIN_SECRET` | `{ subject }` or `{ platform, accountToken }` → revokes every token the subject holds (balance untouched). 404 unless the secret is set and ≥ 32 chars |
 | `POST /v1/admin/move-balance` | Bearer `INTENTION_ADMIN_SECRET` | `{ from, to }` (subjects, or `fromPlatform`/`fromAccountToken` and `toPlatform`/`toAccountToken`), optional `{ platform, purchaseTokens }` → moves a whole balance to a reinstalled device and re-points the named purchase records |
 | `GET /v1/admin/stats` | Bearer `INTENTION_ADMIN_SECRET` | Aggregate counts for the operator dashboard — see [Operator stats](#operator-stats). 120/hour/IP |
+
+`/health/ai` is unauthenticated, so its result is cached (5 minutes on success,
+1 minute on failure), concurrent probes share one in-flight call, and callers
+are rate-limited by IP like `/health`.
 
 A refund clawback (either webhook) also revokes the refunded subject's
 tokens, so nothing minted on the refunded money keeps working; the client

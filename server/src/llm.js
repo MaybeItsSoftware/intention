@@ -32,9 +32,9 @@ export function resetOpenAiWifCache() {
   wifTokenInFlight = null;
 }
 
-function fetchUpstream(url, options) {
+function fetchUpstream(url, options, timeoutMs = UPSTREAM_TIMEOUT_MS) {
   return fetchWithTimeout(url, options, {
-    timeoutMs: UPSTREAM_TIMEOUT_MS,
+    timeoutMs: timeoutMs || UPSTREAM_TIMEOUT_MS,
     onTimeout: () => new UpstreamError('Upstream LLM call timed out', 504)
   });
 }
@@ -161,7 +161,7 @@ async function callAnthropic({ system, messages, tools }, options) {
       'anthropic-version': '2023-06-01'
     },
     body: JSON.stringify(body)
-  });
+  }, options.timeoutMs);
   if (!res.ok) {
     throw new UpstreamError(`Anthropic ${res.status}`, res.status === 429 ? 429 : 502);
   }
@@ -231,7 +231,7 @@ async function callOpenAI({ system, messages, tools }, options) {
       authorization: `Bearer ${bearer}`
     },
     body: JSON.stringify(body)
-  });
+  }, options.timeoutMs);
 
   let bearer = useWif
     ? await getOpenAiWifToken(wif, { now: options.now })
