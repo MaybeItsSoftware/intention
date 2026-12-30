@@ -105,6 +105,31 @@ textarea { resize: vertical; }
    dark; change them together. */
 .account-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 #account-who { margin: 0 0 12px; overflow-wrap: anywhere; }
+#account-title:focus { outline: none; }
+#account-card { scroll-margin-top: 16px; }
+
+/* 48px to tap, drawn as a bare icon whose edge lines up with the cards. */
+.account-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 48px;
+  height: 48px;
+  margin: -8px -11px -8px 0;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-control);
+  background: transparent;
+  color: var(--ink);
+  cursor: pointer;
+}
+.account-btn[hidden] { display: none; }
+.account-btn svg { width: 26px; height: 26px; }
+/* No room on a phone for the date, the credit and this on the title's line. */
+@media (max-width: 480px) {
+  .section-date:has(+ .credit-chip:not([hidden])) { display: none; }
+}
+.account-btn:hover { background: var(--primary-fill-soft); color: var(--primary-text); }
 
 select {
   appearance: none;

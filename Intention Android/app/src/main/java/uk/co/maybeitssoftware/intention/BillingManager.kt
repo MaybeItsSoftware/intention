@@ -78,8 +78,10 @@ object BillingManager : PurchasesUpdatedListener {
     // to a new one), which is the gap Auto Backup leaves: Auto Backup only
     // runs about once a day and restores only at install, so a same-day
     // reinstall — every Play internal-testing reinstall, for a start — minted
-    // a fresh id and orphaned the paid balance. Renaming this string orphans
-    // every balance it was protecting.
+    // a fresh id and orphaned the paid balance. Both appear to depend on the
+    // phone's backup being on: a phone with it off came back from a reinstall
+    // with a new id (December 2026). There billing.js can only offer a support
+    // code. Renaming this string orphans every balance it was protecting.
     private const val BLOCKSTORE_ACCOUNT_KEY = "uk.co.maybeitssoftware.intention.billing_account_id"
     private const val BLOCKSTORE_TIMEOUT_SECONDS = 5L
     @Volatile private var blockStoreSynced = false

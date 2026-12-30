@@ -217,6 +217,35 @@ async function storeAccountRestored() {
   return result && typeof result.restored === 'boolean' ? result.restored : undefined;
 }
 
+// What a user can read out to support so a balance stranded by a reinstall can
+// be moved to this device (the server's /v1/admin/move-balance). It is the
+// server's own name for this device's balance: subjectFor in
+// server/src/tokens.js, pinned to it by tests/billing.test.js. Never the
+// account id itself, which on its own is enough to spend the balance.
+// '' when there is no id, or no crypto to hash it with.
+async function storeSupportCode() {
+  try {
+    const token = await storeAccountToken();
+    if (!token) return '';
+    const platform = IS_ANDROID_STORE ? 'google' : 'apple';
+    const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(`${platform}:${token}`));
+    return [...new Uint8Array(digest)].map(b => b.toString(16).padStart(2, '0')).join('').slice(0, 32);
+  } catch (e) {
+    return '';
+  }
+}
+
+// The answer when no balance is attached to this device's id. It used to stop
+// at "No credit is attached to this device", which left someone who had
+// reinstalled with their phone's backup off (so with a new id) no way forward,
+// and someone who had just signed in expecting the account to bring it back.
+async function noCreditFoundMessage() {
+  const code = await storeSupportCode();
+  const help = 'If you bought credit before reinstalling, email privacy@maybeitssoftware.co.uk with your store receipt'
+    + (code ? ` and this code: ${code}` : '') + '.';
+  return `No credit found for this device. Credit isn't part of your account, so signing in doesn't bring it back. ${help}`;
+}
+
 function storeEntitlementStatus() {
   return sendBilling('status', undefined, { timeoutMs: BRIDGE_QUERY_TIMEOUT_MS });
 }
@@ -730,7 +759,7 @@ async function renderPaywall(container, opts = {}) {
     // build cannot tell" and says nothing at all.
     if (!active && accountRestored === false) {
       container.appendChild(el('p', 'int-pw-note',
-        "This looks like a fresh install, so credit you bought before isn't attached to this device yet."));
+        "This looks like a fresh install, so credit you bought before isn't attached to this device."));
     }
 
     container.appendChild(noticeEl);

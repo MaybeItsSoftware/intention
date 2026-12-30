@@ -285,18 +285,20 @@ async function refreshAccessUI(containerId, { compact = false, errorCode = null 
       const recovered = await recoverStrandedCredit(fresh?.entitlement || null,
         { force: true, route: fresh?.route || null });
       if (!entitlementIsActive(recovered)) {
-        try {
-          const result = await restorePurchases();
-          if (result && result.receipt) {
-            await verifyAndStore(result.platform || storePlatform(), result.receipt);
-          }
-        } catch (_) {}
+        // A purchase the store still holds. If the backend can't confirm it,
+        // verifyAndStore keeps the receipt and throws the "went through, not
+        // confirmed yet" message, and that has to reach the user: swallowing
+        // it told someone who had just paid that they had no credit.
+        const result = await restorePurchases();
+        if (result && result.receipt) {
+          await verifyAndStore(result.platform || storePlatform(), result.receipt);
+        }
         const afterRestore = await getAccessState();
         if (entitlementIsActive(afterRestore?.entitlement)) {
           await onAccessChanged(await rerender());
           return null;
         }
-        return 'No credit is attached to this device.';
+        return noCreditFoundMessage();
       }
       await onAccessChanged(await rerender());
       return null;

@@ -256,6 +256,9 @@
               <button type="button" id="credit-chip" class="credit-chip" hidden>
                 <span class="credit-chip-value" id="credit-chip-value"></span>
               </button>
+              <button type="button" id="account-btn" class="account-btn" aria-label="Make an account or sign in" hidden>
+                <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="10" cy="10" r="7.5"/><circle cx="10" cy="8.2" r="2.6"/><path d="M5 15.4c.9-2 2.8-3.1 5-3.1s4.1 1.1 5 3.1" stroke-linecap="round"/></svg>
+              </button>
             </div>
           </div>
 
@@ -662,9 +665,9 @@
             </section>
 
             <section class="card" id="account-card" data-section="settings" hidden>
-              <h2>Account</h2>
+              <h2 id="account-title" tabindex="-1">Account</h2>
               <div id="account-out">
-                <p class="subtitle">Keeps your blocked list and rules the same on your devices.</p>
+                <p class="subtitle">Make an account to keep the same blocked list and rules on every device. It’s optional.</p>
                 <div class="account-actions">
                   <button type="button" id="account-apple-btn" class="secondary" hidden>Continue with Apple</button>
                   <button type="button" id="account-google-btn" class="secondary" hidden>Continue with Google</button>
