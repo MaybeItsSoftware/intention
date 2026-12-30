@@ -1290,3 +1290,18 @@ describe('backend calls are bounded', () => {
     }
   });
 });
+
+describe('normal mode sends nothing to Intention backend', () => {
+  it('refreshEntitlement and attemptSilentRecovery make zero network calls when route is disabled', async () => {
+    let calls = 0;
+    const fetch = async () => { calls++; return { ok: true, json: async () => ({}) }; };
+    const { ctx } = loadBilling({ window: bridge(), userAgent: ANDROID_UA, fetch });
+    const ent = { active: true, token: 'tok', receipt: 'r', balanceCredits: 500, source: 'google', pendingVerification: true };
+
+    const refreshed = await ctx.refreshEntitlement(ent, 'https://api.test', { route: 'disabled' });
+    expect(refreshed).toEqual(ent);
+    const recovered = await ctx.attemptSilentRecovery('https://api.test', { route: 'disabled', userAsked: true });
+    expect(recovered).toBeNull();
+    expect(calls).toBe(0);
+  });
+});

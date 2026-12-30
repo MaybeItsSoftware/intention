@@ -1,0 +1,19 @@
+{
+  "firestore": { "rules": "firestore.rules" },
+  "hosting": {
+    "public": "hosting/public",
+    "headers": [
+      {
+        "source": "**",
+        "headers": [
+          { "key": "Cache-Control", "value": "no-store" },
+          { "key": "Referrer-Policy", "value": "no-referrer" }
+        ]
+      }
+    ]
+  },
+  "emulators": {
+    "firestore": { "port": 8089 },
+    "ui": { "enabled": false }
+  }
+}

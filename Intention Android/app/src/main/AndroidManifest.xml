@@ -119,6 +119,20 @@
             </intent-filter>
         </receiver>
 
+        <!-- Sign in with Apple comes back from the browser here. -->
+        <activity
+            android:name=".AuthRedirectActivity"
+            android:exported="true"
+            android:noHistory="true"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar">
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="intention" android:host="auth" />
+            </intent-filter>
+        </activity>
+
         <service
             android:name=".IntentionAccessibilityService"
             android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE"

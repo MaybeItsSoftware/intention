@@ -52,6 +52,7 @@ let checkinAnswered = false;
 let lastPassReason = '';
 // The pinned pass they wandered off, if that is why this gate is up.
 let driftedScope = null;
+let aiMode = true;
 // On iOS the coach grants a pass across all shielded apps (the Screen Time
 // selection is opaque), so there is no per-app label — use a generic name.
 const displayName = isApp ? (appLabel || 'a blocked app') : domain;
@@ -279,6 +280,8 @@ async function init() {
   try {
     const resp = await sendChatMessage({ action: 'getBlockInfo', domain, isApp });
     intention = resp?.intention || null;
+    if (resp && resp.aiMode === false) aiMode = false;
+    else if (resp && resp.aiMode === true) aiMode = true;
     if (resp?.lastPass?.reason) lastPassReason = resp.lastPass.reason;
     if (resp?.focusBlocked && resp?.focusSession) {
       focusBlocked = true;
@@ -299,7 +302,7 @@ async function init() {
   // intention with nothing left in it — which offers the coach, and the coach
   // path already knows how to report an unreachable background.
   renderIntentionUI(intention || { opens: 0, minutesEach: 10, opensUsed: 0 });
-  maybeAutoJudgeYouTube();
+  if (aiMode) maybeAutoJudgeYouTube();
 }
 
 function renderFocusBlockedPage(focusSession) {
@@ -547,15 +550,16 @@ function renderIntentionUI(intention) {
   const longerAvailable = !!(intention.longerAllowance && intention.longerAllowance.available);
   if (left > 0 || longerAvailable) {
     countEl.textContent = left <= 0 && longerAvailable
-      ? `Longer allowance available \u00b7 up to ${intention.longerAllowance.minutes} min`
+      ? `Longer allowance, up to ${intention.longerAllowance.minutes} min`
       : isDailyTime
-        ? `${left} of ${intention.dailyMinutes} minutes left today`
+        ? `${left} of ${intention.dailyMinutes} min left today`
         : mode === 'checkin'
-          ? `${left} of ${opens} ${opens === 1 ? 'open' : 'opens'} left today \u00b7 ${minutesEach} min`
-          : `Open ${used + 1} of ${opens} today \u00b7 ${minutesEach} min`;
+          ? `${left} of ${opens} ${opens === 1 ? 'open' : 'opens'} left today, ${minutesEach} min`
+          : `Open ${used + 1} of ${opens} today, ${minutesEach} min`;
     ledeEl.textContent = mode === 'checkin'
-      ? isDailyTime ? "Done, or use some of today's remaining time?" : 'Done, or another open?'
-      : ownLine || 'You set this intention yourself. Is this one of those times?';
+      ? isDailyTime ? "Done, or use more of today's time?" : 'Done, or another open?'
+      : ownLine || '';
+    ledeEl.hidden = !ledeEl.textContent;
     let take;
     const paintTake = (state) => {
       if (!take || gatePauseLeft(pause) > 0) return;
@@ -593,37 +597,43 @@ function renderIntentionUI(intention) {
   // The bottom bar's Leave is the only thing to do here.
   if (intention.noPasses) {
     countEl.textContent = 'Never opens';
-    ledeEl.textContent = ownLine || 'You set this site to stay closed.';
+    ledeEl.textContent = ownLine || '';
+    ledeEl.hidden = !ledeEl.textContent;
     return;
   }
 
   countEl.textContent = isDailyTime
     ? intention.visitMinutesMax === 0 && intention.minutesLeft > 0
-      ? 'No time left for a visit today'
-      : `All ${intention.dailyMinutes} minutes used today`
+      ? 'No time left today'
+      : `All ${intention.dailyMinutes} min used today`
     : opens === 0
-    ? 'Blocked \u00b7 no opens'
+    ? 'Blocked'
     : `All ${opens} ${opens === 1 ? 'open' : 'opens'} used today`;
+
+  if (!aiMode) {
+    ledeEl.textContent = ownLine || (opens === 0 && !isDailyTime ? 'Blocked.' : "Today's allowance is used.");
+    ledeEl.hidden = !ledeEl.textContent;
+    return;
+  }
 
   chrome.runtime.sendMessage({ action: 'getAccess' }, (access) => {
     if (chrome.runtime.lastError) access = null;
+    if (access && access.route === 'disabled') {
+      ledeEl.textContent = ownLine || (opens === 0 && !isDailyTime ? 'Blocked.' : "Today's allowance is used.");
+      ledeEl.hidden = !ledeEl.textContent;
+      return;
+    }
     if (access && access.route === 'locked') {
-      ledeEl.textContent = isDailyTime
-        ? "Today's time is used. More time means talking to the coach, which needs coaching credit."
-        : opens === 0
-        ? 'You chose not to open this at all. Getting past that means talking to the coach, which needs coaching credit.'
-        : "That was today's intention. More time today means talking to the coach, which needs coaching credit.";
+      ledeEl.textContent = 'More time needs coaching credit.';
+      ledeEl.hidden = false;
       button('Top up', 'int-solid-btn', () => {
         panel.hidden = true;
         showPaywall();
       });
       return;
     }
-    ledeEl.textContent = ownLine ? ownLine : isDailyTime
-      ? "Today's time is used. If something genuinely needs more, you can make your case to the coach."
-      : opens === 0
-      ? 'You chose not to open this at all. If something genuinely needs it, you can make your case to the coach.'
-      : "That was today's intention. If something genuinely needs more, you can make your case to the coach.";
+    ledeEl.textContent = ownLine || '';
+    ledeEl.hidden = !ledeEl.textContent;
     const ask = button('Ask the coach', 'int-solid-btn', () => {
       panel.hidden = true;
       heading.textContent = mode === 'checkin' ? "Time's up." : 'Why are you here?';

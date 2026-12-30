@@ -1,5 +1,5 @@
 try {
-  importScripts('parts.js', 'sites.js', 'providers.js', 'prompts.js', 'tracking.js', 'page_context.js', 'rules.js');
+  importScripts('parts.js', 'sites.js', 'providers.js', 'prompts.js', 'tracking.js', 'page_context.js', 'rules.js', 'sync-merge.js', 'account.js');
 } catch (e) {
   // Firefox loads these via manifest scripts array; globals already present.
 }
@@ -1259,6 +1259,8 @@ syncConfigFromNative();
 // Likewise: hands the apps this browser's recent website time, so their
 // dashboards are current as soon as Safari wakes the extension.
 pushActivityToNative();
+// Nothing to do when signed out.
+accountStart().catch(e => console.warn(INT_LOG, 'account:', e));
 
 chrome.action.onClicked.addListener(async () => {
   const optionsUrl = chrome.runtime.getURL('options.html');
@@ -1272,6 +1274,10 @@ chrome.tabs.onRemoved.addListener(async (tabId) => {
 });
 
 chrome.alarms.onAlarm.addListener(async (alarm) => {
+  if (alarm.name === ACCOUNT_ALARM) {
+    await syncAccountNow();
+    return;
+  }
   if (alarm.name === 'focus-phase') {
     await reconcileFocusSession(Date.now());
     return;
@@ -1946,6 +1952,14 @@ async function handleMessage(message, sender) {
       if (senderTrust(sender) === 'content') return { error: 'Not allowed from a web page' };
       return linkInstalledApps(message.apps);
     }
+    case 'accountState':
+    case 'accountSendLink':
+    case 'accountSignIn':
+    case 'accountSync':
+    case 'accountSignOut':
+    case 'accountDelete':
+      if (senderTrust(sender) === 'content') return { error: 'Not allowed from a web page' };
+      return accountMessage(message);
     case 'cancelPendingChange': {
       if (senderTrust(sender) === 'content') return { error: 'Not allowed from a web page' };
       return cancelPendingChange({ changeType: message.changeType, domain: message.domain });
@@ -1975,8 +1989,8 @@ async function handleMessage(message, sender) {
       // The pass this tab (or native target) last held here, live or just
       // ended: what the check-in quotes back as "You came to…". Only the
       // user's own words — a coach pass's reason is the coach's summary.
-      const { activeSessions = {}, focusSession = null, blockedDomains = [], blockedApps = [] } =
-        await getStorage(['activeSessions', 'focusSession', 'blockedDomains', 'blockedApps']);
+      const { activeSessions = {}, focusSession = null, blockedDomains = [], blockedApps = [], aiMode } =
+        await getStorage(['activeSessions', 'focusSession', 'blockedDomains', 'blockedApps', 'aiMode']);
       const now = Date.now();
       const focusLive = getFocusState(focusSession, now);
       const focusBlocked = !!(focusLive && focusLive.phase === 'work' && (
@@ -1988,7 +2002,9 @@ async function handleMessage(message, sender) {
       const lastPass = held && held.domain === message.domain
         ? { reason: held.source === 'coach' ? '' : String(held.reason || '').slice(0, 500), source: held.source || null }
         : null;
-      const base = lastPass ? { intention, lastPass } : { intention };
+      const base = lastPass
+        ? { intention, lastPass, aiMode: aiMode !== false }
+        : { intention, aiMode: aiMode !== false };
       return focusBlocked ? { ...base, focusBlocked: true, focusSession: focusLive } : base;
     }
     // The redirect that opens the gate carries only the domain, so the deep
@@ -2113,7 +2129,7 @@ function resolveSenderUrl(sender, messageUrl) {
 async function checkPageMatch(host, tabId, pageContext, url) {
   // Throttled no-op outside the Safari Web Extension runtime — see tracking.js.
   await syncConfigFromNative();
-  const stored = await getStorage(['blockedDomains', 'setupComplete', 'activeSessions', 'domainLimits', 'plannedEvents', 'focusSession', 'autoJudgeYouTube']);
+  const stored = await getStorage(['blockedDomains', 'setupComplete', 'activeSessions', 'domainLimits', 'plannedEvents', 'focusSession', 'autoJudgeYouTube', 'aiMode']);
   const { blockedDomains = [], setupComplete = false, activeSessions = {} } = stored;
   const now = Date.now();
   const focusLive = getFocusState(stored.focusSession, now);
@@ -2257,8 +2273,9 @@ async function checkPageMatch(host, tabId, pageContext, url) {
     hideUi,
     grayscale: isGrayscaleOn(partEntry, now),
     setupComplete: !!setupComplete,
+    aiMode: stored.aiMode !== false,
     accessRoute: access.route,
-    autoJudgeYouTube: stored.autoJudgeYouTube === true,
+    autoJudgeYouTube: stored.aiMode !== false && stored.autoJudgeYouTube === true,
     session,
     intention
   };
@@ -2295,10 +2312,13 @@ async function getLimitsForDomain(domain) {
 // BYOK wins when present because it is an explicit, deliberate override; it is
 // never what a fresh install lands on.
 async function resolveAIRoute() {
-  const { provider, apiKey, model, entitlement, backendUrl } = await getStorage([
-    'provider', 'apiKey', 'model', 'entitlement', 'backendUrl'
+  const { aiMode, provider, apiKey, model, entitlement, backendUrl } = await getStorage([
+    'aiMode', 'provider', 'apiKey', 'model', 'entitlement', 'backendUrl'
   ]);
 
+  if (!isAiMode({ aiMode })) {
+    return { route: 'disabled' };
+  }
   if (!IS_APPLE_BUILD && provider && provider !== HOSTED_PROVIDER && apiKey) {
     return { route: 'byok', provider, apiKey, model: model || '' };
   }
@@ -2348,6 +2368,9 @@ async function reportCoachMessage(text, note) {
   }
 
   const route = await resolveAIRoute();
+  if (route.route === 'disabled') {
+    return { ok: false, error: 'AI coach is off in normal mode.' };
+  }
   try {
     await postCoachReport({
       backendUrl,
@@ -2459,6 +2482,7 @@ async function getAccess(sender) {
   const balanceCredits = Number(entitlement?.balanceCredits || 0);
   return {
     route: resolved.route,
+    aiMode: resolved.route !== 'disabled',
     // The stored entitlement carries `token` — a bearer credential that can
     // SPEND the balance, not merely read it. Extension pages need the whole
     // object (options-access.js reconciles against the receipt and the token);
@@ -2626,7 +2650,7 @@ function sanitizeServiceReasons(raw) {
 async function getFullConfig() {
   await applyDuePendingChanges();
   await reconcileFocusSession(Date.now());
-  const keys = ['provider', 'apiKey', 'model', 'fastModel', 'userContext', 'contextProjects', 'contextReasons', 'studyProfile', 'plannedEvents', 'autoJudgeYouTube', 'studyPassCapMinutes', 'studyPlayerEnabled', 'coachInstructions', 'coachPersonality', 'blockedDomains', 'domainLimits', 'blockedApps', 'appLimits', 'appLabels', 'serviceReasons', 'setupComplete', 'entitlement', 'backendUrl', 'leaveDelayMinutes', 'reasonFreeMinutes', 'gatePauseSeconds', 'gateLine', 'setupCompletedAt', 'pendingChanges', 'screenTimeClearPending', 'promptNewApps', 'coachReadsScreen', 'focusSession', 'focusHistory', 'focusPresets'];
+  const keys = ['aiMode', 'provider', 'apiKey', 'model', 'fastModel', 'userContext', 'contextProjects', 'contextReasons', 'studyProfile', 'plannedEvents', 'autoJudgeYouTube', 'studyPassCapMinutes', 'studyPlayerEnabled', 'coachInstructions', 'coachPersonality', 'blockedDomains', 'domainLimits', 'blockedApps', 'appLimits', 'appLabels', 'serviceReasons', 'setupComplete', 'entitlement', 'backendUrl', 'leaveDelayMinutes', 'reasonFreeMinutes', 'gatePauseSeconds', 'gateLine', 'setupCompletedAt', 'pendingChanges', 'screenTimeClearPending', 'promptNewApps', 'coachReadsScreen', 'focusSession', 'focusHistory', 'focusPresets'];
   const stored = await getStorage(keys);
   const access = await resolveAIRoute();
   const now = Date.now();
@@ -2634,6 +2658,7 @@ async function getFullConfig() {
   const focusHistory = sanitizeFocusHistory(stored.focusHistory);
   return {
     setupComplete: !!stored.setupComplete,
+    aiMode: isAiMode(stored),
     accessRoute: access.route,
     entitlement: stored.entitlement || null,
     backendUrl: stored.backendUrl || '',
@@ -2695,10 +2720,10 @@ function sanitizeLimitsPartRules(limits) {
   const out = {};
   for (const [target, entry] of Object.entries(limits)) {
     if (!entry || typeof entry !== 'object') { out[target] = entry; continue; }
-    const withAccounts = sanitizeLimitsNoPasses(sanitizeLimitsGrayscale(sanitizeLimitsHideUi(
+    const withAccounts = sanitizeLimitsTabCover(sanitizeLimitsNoPasses(sanitizeLimitsGrayscale(sanitizeLimitsHideUi(
       sanitizeLimitsSchedule(sanitizeLimitsLongerAllowance(sanitizeLimitsRedditAllow(sanitizeLimitsAllowedAccounts(entry)))),
       target
-    )));
+    ))), target);
     if (!('scope' in withAccounts) && !('parts' in withAccounts)) { out[target] = withAccounts; continue; }
     const clean = sanitizePartRule(withAccounts);
     const next = { ...withAccounts };
@@ -2798,6 +2823,14 @@ function sanitizeLimitsGrayscale(entry) {
   return next;
 }
 
+function sanitizeLimitsTabCover(entry, target) {
+  if (!('hideTab' in entry)) return entry;
+  if (hasTabCover(entry, target)) return entry;
+  const next = { ...entry };
+  delete next.hideTab;
+  return next;
+}
+
 // The DIRECTION half of the same choke point.
 //
 // A part rule is the one field on a row whose direction is not implied by the
@@ -2865,8 +2898,20 @@ async function limitsForWrite(key, limits) {
   const storedAll = await getStorage([key, listKey]);
   const stored = storedAll[key];
   const existingTargets = new Set(Array.isArray(storedAll[listKey]) ? storedAll[listKey] : []);
-  return holdNoPassesDirection(holdGrayscaleDirection(holdHideUiDirection(holdRedditAllowDirection(holdAllowedAccountsDirection(
-    holdIntentionDirection(holdPartRuleDirection(cleaned, stored), stored, existingTargets), stored), stored), stored), stored), stored);
+  return holdTabCoverDirection(holdNoPassesDirection(holdGrayscaleDirection(holdHideUiDirection(holdRedditAllowDirection(holdAllowedAccountsDirection(
+    holdIntentionDirection(holdPartRuleDirection(cleaned, stored), stored, existingTargets), stored), stored), stored), stored), stored), stored);
+}
+
+// Turning off a tab cover waits until tomorrow or coach approval ('loosen_app_tab_cover').
+function holdTabCoverDirection(next, stored) {
+  if (!next || typeof next !== 'object') return next;
+  const out = { ...next };
+  for (const [target, prior] of Object.entries(stored && typeof stored === 'object' ? stored : {})) {
+    if (!hasTabCover(prior, target)) continue;
+    if (!out[target] || typeof out[target] !== 'object') out[target] = prior;
+    else if (!hasTabCover(out[target], target)) out[target] = { ...out[target], hideTab: true };
+  }
+  return out;
 }
 
 // Letting a site that never opens have passes again is 'allow_passes'. A map
@@ -3641,6 +3686,9 @@ async function saveSetup(config) {
   // user ticks it, and only an explicit `true` turns it on. On a re-run it may
   // only be switched off here; switching it back on is a loosening and goes
   // through Settings like every other one.
+  if (given('aiMode')) {
+    write.aiMode = config.aiMode !== false;
+  }
   if (given('autoJudgeYouTube')) {
     const wantsAuto = config.autoJudgeYouTube === true;
     write.autoJudgeYouTube = alreadyComplete ? (storedAuto === true && wantsAuto) : wantsAuto;
@@ -3671,6 +3719,13 @@ async function saveSetup(config) {
 
 async function saveSettings(partial) {
   let newlyBlocked = [];
+  // The account and what was last synced are written by account.js alone.
+  if (partial && ['account', 'accountSync', 'accountEmail'].some(k => k in partial)) {
+    partial = { ...partial };
+    delete partial.account;
+    delete partial.accountSync;
+    delete partial.accountEmail;
+  }
   // Written only by this function (see the studyProfile hold below); a caller
   // must not be able to clear it and reopen first-time study-profile setup.
   if (partial && 'studyProfileSeeded' in partial) {
@@ -3767,6 +3822,9 @@ async function saveSettings(partial) {
         ? holdPlannedEventsDirection(partial.plannedEvents, storedEvents)
         : sanitizePlannedEvents(partial.plannedEvents)
     };
+  }
+  if (partial && 'aiMode' in partial) {
+    partial = { ...partial, aiMode: partial.aiMode !== false };
   }
   if (partial && 'autoJudgeYouTube' in partial) {
     const { setupComplete: isSetup = false, autoJudgeYouTube: currentAuto } = await getStorage(['setupComplete', 'autoJudgeYouTube']);
@@ -3886,6 +3944,8 @@ function sanitizeImportedLimitsEntry(raw, isApp, target) {
     const grayscale = grayscaleOf(raw);
     if (grayscale) entry.grayscale = grayscale;
     if (neverOpens(raw)) entry.noPasses = true;
+  } else if (hasTabCover(raw, target)) {
+    entry.hideTab = true;
   }
   return entry;
 }
@@ -3954,6 +4014,7 @@ async function importBlocklist(config) {
     }
     if ('studyProfile' in config) write.studyProfile = sanitizeStudyProfile(config.studyProfile);
     if ('plannedEvents' in config) write.plannedEvents = sanitizePlannedEvents(config.plannedEvents);
+    if ('aiMode' in config) write.aiMode = config.aiMode !== false;
     if ('autoJudgeYouTube' in config) write.autoJudgeYouTube = config.autoJudgeYouTube === true;
     if ('studyPassCapMinutes' in config) write.studyPassCapMinutes = normalizeStudyPassCap(config.studyPassCapMinutes);
     if ('studyPlayerEnabled' in config) write.studyPlayerEnabled = config.studyPlayerEnabled !== false;
@@ -4084,6 +4145,9 @@ async function importBlocklist(config) {
       if (!isApp && isGrayscaleLoosening(grayscaleOf(prior), grayscaleOf(candidate))) {
         deferred.push({ changeType: 'loosen_grayscale', domain: target, newValue: grayscaleOf(candidate) });
       }
+      if (isApp && hasTabCover(prior, target) && !hasTabCover(candidate, target)) {
+        deferred.push({ changeType: 'loosen_app_tab_cover', domain: target, newValue: false });
+      }
     }
     return nextMap;
   };
@@ -4148,6 +4212,9 @@ async function importBlocklist(config) {
     // Only removals and cold-state future events (>= 3h from now) apply;
     // backdated declaredAt in an imported file can never mint an instant unlock.
     patch.plannedEvents = holdPlannedEventsDirection(config.plannedEvents, stored.plannedEvents, Date.now());
+  }
+  if ('aiMode' in config) {
+    patch.aiMode = config.aiMode !== false;
   }
   if ('autoJudgeYouTube' in config) {
     const curAuto = stored.autoJudgeYouTube === true;
@@ -4436,7 +4503,7 @@ function canonicalYouTubeWatchUrl(rawUrl) {
 // Verified Playlists -> existing live pass -> Gate (auto-judge / intention / coach).
 async function evaluateStudyPlayerLink({ tabId, url }) {
   const stored = await getStorage([
-    'blockedDomains', 'blockedApps', 'setupComplete', 'activeSessions',
+    'aiMode', 'blockedDomains', 'blockedApps', 'setupComplete', 'activeSessions',
     'domainLimits', 'appLimits', 'plannedEvents', 'focusSession',
     'autoJudgeYouTube', 'studyPassCapMinutes', 'studyPlayerEnabled'
   ]);
@@ -4620,7 +4687,8 @@ async function evaluateStudyPlayerLink({ tabId, url }) {
     ok: true,
     decision: 'gate',
     targetDomain,
-    autoJudgeYouTube: stored.autoJudgeYouTube === true,
+    aiMode: stored.aiMode !== false,
+    autoJudgeYouTube: stored.aiMode !== false && stored.autoJudgeYouTube === true,
     studyPassCapMinutes: normalizeStudyPassCap(stored.studyPassCapMinutes),
     accessRoute: access.route,
     intention,
@@ -4681,9 +4749,12 @@ async function judgeYouTubeVideo({ tabId, domain, url, pageContext, manual = fal
   }
   const offerDomain = domain || YOUTUBE_DOMAIN;
   const stored = await getStorage([
-    'autoJudgeYouTube', 'studyProfile', 'studyPassCapMinutes', 'contextProjects',
+    'aiMode', 'autoJudgeYouTube', 'studyProfile', 'studyPassCapMinutes', 'contextProjects',
     'userContext', 'fastModel', 'focusSession', 'domainLimits'
   ]);
+  if (stored.aiMode === false) {
+    return { status: 'disabled', reason: 'normal_mode' };
+  }
   const autoEnabled = stored.autoJudgeYouTube === true;
   if (!manual && !autoEnabled) {
     return { status: 'disabled' };
@@ -5057,6 +5128,9 @@ async function handleChat({ tabId, mode, domain, isApp, appLabel, userMessage, c
   // share one answer.
   const siteReason = serviceReasons[serviceKeyFor(domain)] || null;
   const access = await resolveAIRoute();
+  if (access.route === 'disabled') {
+    return { error: 'AI coach is off in normal mode.', aiDisabled: true };
+  }
   if (access.route === 'locked') {
     return { error: 'You need coaching credit to talk to your coach.', locked: true };
   }
@@ -6021,6 +6095,10 @@ async function applySettingChange({ domain, changeType, newValue }) {
     return { changeType, domain, domainLimits: limits, allowedPlaylists: merged };
   }
 
+  // A loosening asked for on another device, come due (account.js). Refused if
+  // this device's rule has moved since it was queued.
+  if (changeType === 'sync_loosen') return accountApplyPending(newValue);
+
   if (changeType === 'loosen_study_profile') {
     const clean = sanitizeStudyProfile(newValue);
     await setStorage({ studyProfile: clean });
@@ -6056,6 +6134,16 @@ async function applySettingChange({ domain, changeType, newValue }) {
     limits[domain] = entry;
     await setStorage({ domainLimits: limits });
     return { changeType, domain, domainLimits: limits, hideUi: nextHide };
+  }
+
+  if (changeType === 'loosen_app_tab_cover') {
+    if (!domain || !tabCoverForApp(domain)) return null;
+    if (!hasTabCover(appLimits[domain], domain)) return null;
+    const entry = { ...appLimits[domain] };
+    delete entry.hideTab;
+    const limits = { ...appLimits, [domain]: entry };
+    await setStorage({ appLimits: limits });
+    return { changeType, domain, appLimits: limits, hideTab: false };
   }
 
   if (changeType === 'allow_passes') {
@@ -6511,7 +6599,7 @@ const DEFERRED_CHANGE_TYPES = [
   'loosen_longer_allowance', 'loosen_app_longer_allowance',
   'loosen_schedule', 'loosen_app_schedule',
   'narrow_block_scope', 'narrow_app_block_scope', 'allow_accounts', 'allow_channel_ids', 'allow_playlists',
-  'allow_reddit', 'loosen_hide_ui', 'loosen_grayscale', 'allow_passes', 'disable_all', 'decrease_leave_delay',
+  'allow_reddit', 'loosen_hide_ui', 'loosen_app_tab_cover', 'loosen_grayscale', 'allow_passes', 'disable_all', 'decrease_leave_delay',
   'increase_reason_free_minutes', 'shorten_gate_pause', 'loosen_study_profile', 'enable_auto_judge_youtube', 'enable_study_player', 'increase_study_pass_cap'
 ];
 
@@ -6617,9 +6705,10 @@ async function dropSupersededRaises(partial) {
   const sitesSchedule = changedBy('domainLimits', scheduleChanged);
   const appsSchedule = changedBy('appLimits', scheduleChanged);
   const sitesHideUi = changedBy('domainLimits', hideUiChanged);
+  const appsTabCover = changedBy('appLimits', (a, b) => !hasTabCover(a) && hasTabCover(b));
   const sitesNoPasses = changedBy('domainLimits', (a, b) => !neverOpens(a) && neverOpens(b));
   const sitesGrayscale = changedBy('domainLimits', (a, b) => grayscaleOf(a) !== grayscaleOf(b));
-  if (!sitesBase.size && !appsBase.size && !sitesLonger.size && !appsLonger.size && !sitesSchedule.size && !appsSchedule.size && !sitesHideUi.size && !sitesGrayscale.size && !sitesNoPasses.size) return;
+  if (!sitesBase.size && !appsBase.size && !sitesLonger.size && !appsLonger.size && !sitesSchedule.size && !appsSchedule.size && !sitesHideUi.size && !appsTabCover.size && !sitesGrayscale.size && !sitesNoPasses.size) return;
   await mutateStorage('pendingChanges', (current) => (Array.isArray(current) ? current : []).filter(p => !(
     p && ((p.changeType === 'increase_limit' && sitesBase.has(p.domain)) ||
           (p.changeType === 'increase_app_limit' && appsBase.has(p.domain)) ||
@@ -6628,6 +6717,7 @@ async function dropSupersededRaises(partial) {
           (p.changeType === 'loosen_schedule' && sitesSchedule.has(p.domain)) ||
           (p.changeType === 'loosen_app_schedule' && appsSchedule.has(p.domain)) ||
           (p.changeType === 'loosen_hide_ui' && sitesHideUi.has(p.domain)) ||
+          (p.changeType === 'loosen_app_tab_cover' && appsTabCover.has(p.domain)) ||
           (p.changeType === 'loosen_grayscale' && sitesGrayscale.has(p.domain)) ||
           (p.changeType === 'allow_passes' && sitesNoPasses.has(p.domain)))
   )), []);

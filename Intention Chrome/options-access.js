@@ -72,6 +72,7 @@ async function verifyAndStore(platform, receipt) {
 // question at the bottom of this — see RECOVERY_ROUTES in billing.js for why
 // that is a different question from which build this is.
 async function reconcileEntitlement(entitlement, route) {
+  if (route === 'disabled') return entitlement || null;
   // Nothing to re-check against — no token, no receipt, quite possibly no
   // entitlement at all. This used to return immediately, and it is exactly the
   // shape a reinstall leaves behind: the balance is still on the server, the
@@ -105,6 +106,7 @@ const RECOVERY_RECHECK_MS = 24 * 60 * 60 * 1000;
 // make the button a decoration. It is also the one caller that is allowed to
 // hear about a failure, because it is the one somebody is watching.
 async function recoverStrandedCredit(entitlement, { force = false, route = null } = {}) {
+  if (route === 'disabled') return entitlement || null;
   // A browser build has no bridge, therefore no account id, therefore nothing
   // to ask with — and attemptSilentRecovery would correctly make no request.
   // The guard is here as well so that a fresh Chrome install does not get an
@@ -199,6 +201,11 @@ async function refreshAccessUI(containerId, { compact = false, errorCode = null 
   const container = document.getElementById(containerId);
   if (!container) return null;
   const access = await getAccessState();
+  if (access?.route === 'disabled') {
+    container.innerHTML = '';
+    refreshCoachAccessStatus(access, errorCode);
+    return access;
+  }
   const entitlement = access?.entitlement || null;
   refreshCoachAccessStatus(access, errorCode);
   const keyConfig = BYOK_IS_OFFERED && !compact ? await getConfig() : null;
@@ -368,6 +375,8 @@ function wireAccessRefreshOnReturn(containerId) {
   if (accessRefreshOnReturnWired) return;
   accessRefreshOnReturnWired = true;
   window.addEventListener('intention-app-active', async (event) => {
+    const currentAccess = await getAccessState();
+    if (currentAccess?.route === 'disabled') return;
     // Android hands over a purchase it credited in the background (a redeemed
     // code). Verifying it here is idempotent server-side and is what gives
     // this device the token and balance — without it the credit sat on the
@@ -471,6 +480,7 @@ function refreshCoachAccessStatus(access, errorCode = null) {
 // opens instead of a conversation that would only fail at the LLM call.
 async function requireAccess() {
   const access = await getAccessState();
+  if (access?.route === 'disabled') return false;
   if (access?.route === 'locked') {
     await openPaywallModal();
     return false;

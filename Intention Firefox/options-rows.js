@@ -231,8 +231,8 @@ function buildIntentionField(entry, ariaName, onChange, savedEntry = null) {
       label: `Daily minutes for ${ariaName}`, unit: 'min / day',
       onChange: minutes => onChange({ intentionMode: 'dailyTime', dailyTimeMinutes: minutes }) });
     controls.appendChild(buildRowField(microLabel('Total minutes per day'), daily));
-    note.textContent = current.dailyMinutes === 0 ? 'Blocked outright.'
-      : 'Choose how many of your remaining minutes to use on each visit. A reason is required.';
+    note.textContent = current.dailyMinutes === 0 ? 'Blocked outright.' : '';
+    note.hidden = !note.textContent;
     field.setIntention = next => daily.setValue(resolveIntention(next).dailyMinutes);
     draftNote();
     return field;
@@ -252,8 +252,8 @@ function buildIntentionField(entry, ariaName, onChange, savedEntry = null) {
     opens.setValue(current.opens);
     minutes.setValue(current.minutesEach);
     minutesField.hidden = current.opens === 0;
-    note.textContent = current.opens === 0 ? 'Blocked outright. Set visits to 1 or more to allow visits.'
-      : `Up to ${current.opens * current.minutesEach} minutes per day. A reason is required for each visit.`;
+    note.textContent = current.opens === 0 ? 'Blocked outright.'
+      : `${current.opens * current.minutesEach} minutes per day.`;
   };
   field.setIntention = next => { Object.assign(current, resolveIntention(next)); paint(); };
   paint();
@@ -1923,6 +1923,61 @@ function buildRowHideUiField(target, label, limitInfo, rerender) {
   return field;
 }
 
+// Android-only per-app tab cover: covers the Shorts or Reels tab button with
+// an opaque accessibility overlay regardless of passes or blocking hours.
+// Never offered on iOS or the web (requires the Android bridge).
+function tabCoverAvailableFor(target) {
+  const host = typeof window === 'undefined' ? {} : window;
+  return !!host.intentionApps && !!tabCoverForApp(target);
+}
+
+function buildRowTabCoverField(target, label, limitInfo, rerender) {
+  const cover = tabCoverForApp(target);
+  const on = hasTabCover(limitInfo, target);
+  const wrap = document.createElement('div');
+  wrap.className = 'row-field row-tab-cover';
+
+  const checkLabel = document.createElement('label');
+  checkLabel.className = 'row-checkbox';
+  const input = document.createElement('input');
+  input.type = 'checkbox';
+  input.checked = on;
+  input.addEventListener('change', async () => {
+    if (!on) {
+      const { appLimits = {} } = await getConfig();
+      const before = appLimits[target] || limitInfo || {};
+      await sendBg({
+        action: 'saveSettings',
+        config: { appLimits: { ...appLimits, [target]: { ...before, hideTab: true } } }
+      });
+      await rerender();
+      return;
+    }
+    input.checked = true;
+    requestLoosening({
+      isApp: true,
+      appLabel: label,
+      changeType: 'loosen_app_tab_cover',
+      domain: target,
+      currentValue: cover.tabName,
+      newValue: false,
+      title: `Show the ${cover.tabName} in ${label}?`,
+      subtitle: `The ${cover.tabName} stays covered even during passes and outside blocking hours.`,
+      onApproved: rerender
+    });
+  });
+  const text = document.createElement('span');
+  text.textContent = cover.label;
+  checkLabel.append(input, text);
+
+  const helper = document.createElement('p');
+  helper.className = 'row-parts-helper';
+  helper.textContent = `Covers the ${cover.tabName} button in ${label}, even during passes and outside blocking hours.`;
+
+  wrap.append(checkLabel, helper);
+  return wrap;
+}
+
 // The switch for a site that never opens (neverOpens in rules.js).
 function buildRowNoPassesField(target, label, limitInfo, rerender) {
   const on = neverOpens(limitInfo);
@@ -1952,7 +2007,7 @@ function buildRowNoPassesField(target, label, limitInfo, rerender) {
     });
   });
   const text = document.createElement('span');
-  text.textContent = 'Never open, not even through the coach';
+  text.textContent = 'Never open';
   wrap.append(input, text);
   return wrap;
 }
@@ -1962,22 +2017,11 @@ function buildRowNoPassesField(target, label, limitInfo, rerender) {
 function buildRowGrayscaleField(target, label, limitInfo, rerender) {
   const current = grayscaleOf(limitInfo);
   const hasHours = !!sanitizeSchedule(limitInfo && limitInfo.schedule);
-  const select = document.createElement('select');
-  select.className = 'row-grayscale-select';
-  select.setAttribute('aria-label', `Black and white on ${label}`);
   const choices = hasHours
     ? [['', 'Off'], ['hours', 'During blocking hours'], ['always', 'All the time']]
     : [['', 'Off'], ['always', 'On']];
   const shown = hasHours ? (current || '') : (current ? 'always' : '');
-  for (const [value, text] of choices) {
-    const option = document.createElement('option');
-    option.value = value;
-    option.textContent = text;
-    option.selected = value === shown;
-    select.appendChild(option);
-  }
-  select.value = shown;
-  select.addEventListener('change', async () => {
+  const onChange = async () => {
     const next = select.value || null;
     const { domainLimits = {} } = await getConfig();
     const before = domainLimits[target] || limitInfo || {};
@@ -1998,7 +2042,15 @@ function buildRowGrayscaleField(target, label, limitInfo, rerender) {
       subtitle: `From ${describeGrayscale(grayscaleOf(before))} to ${describeGrayscale(next)}.`,
       onApproved: rerender
     });
+  };
+  const select = createCustomSelect(null, {
+    options: choices,
+    value: shown,
+    ariaLabel: `Black and white on ${label}`,
+    onChange
   });
+  select.className = 'custom-select row-grayscale-select';
+  select.addEventListener('change', onChange);
   const field = buildRowField(microLabel('Black and white'), select);
   field.className += ' row-grayscale';
   return field;
@@ -2021,13 +2073,18 @@ function buildRowBody({ li, fields, target, label, limitInfo, kind, serviceReaso
   summary.className = 'micro-label';
   const hasAccounts = !kind.isApp && accountsSupportedFor(target);
   const hasReddit = !kind.isApp && redditSupportedFor(target);
-  summary.textContent = kind.isApp ? 'App rules and reasons'
-    : hasReddit ? 'Reddit rules and reasons' : 'Website rules and reasons';
+  const showReasons = typeof currentAiMode === 'undefined' || currentAiMode !== false;
+  summary.textContent = showReasons
+    ? (kind.isApp ? 'App rules and reasons' : hasReddit ? 'Reddit rules and reasons' : 'Website rules and reasons')
+    : (kind.isApp ? 'App rules' : hasReddit ? 'Reddit rules' : 'Website rules');
   more.appendChild(summary);
   // Which parts of the target are blocked. A part rule decides whether the
   // block applies at all, so it binds whatever the intention says.
   if (kind.hasParts) {
     more.appendChild(buildRowPartsField(target, label, limitInfo, kind, rerender));
+  }
+  if (kind.isApp && tabCoverAvailableFor(target)) {
+    more.appendChild(buildRowTabCoverField(target, label, limitInfo, rerender));
   }
   if (!kind.isApp && hideUiSupportedFor(target)) {
     more.appendChild(buildRowHideUiField(target, label, limitInfo, rerender));
@@ -2048,7 +2105,9 @@ function buildRowBody({ li, fields, target, label, limitInfo, kind, serviceReaso
   if (hasReddit) {
     more.appendChild(buildRowRedditAllowField(target, label, limitInfo, rerender));
   }
-  more.appendChild(buildRowReasonFields(target, label, kind, serviceReasons, allBlockedTargets()));
+  if (showReasons) {
+    more.appendChild(buildRowReasonFields(target, label, kind, serviceReasons, allBlockedTargets()));
+  }
   li.appendChild(more);
 }
 
@@ -2057,33 +2116,6 @@ function describeIntention({ mode, dailyMinutes, opens, minutesEach }) {
   if (mode === 'dailyTime') return `${dailyMinutes} min a day, chosen per visit`;
   if (opens === 0) return 'blocked outright';
   return `${opens} ${opens === 1 ? 'open' : 'opens'} a day, ${minutesEach} min each`;
-}
-
-// One-tap tightening button shown in the row head (and Today card) so cutting
-// down an allowance takes a single tap while raising it stays behind the gate.
-function buildQuickLessButton({ target, label, limitInfo, kind, rerender }) {
-  const step = !neverOpens(limitInfo) && typeof tightenStepFor === 'function' ? tightenStepFor(limitInfo) : null;
-  if (!step) return null;
-  const btn = document.createElement('button');
-  btn.type = 'button';
-  btn.className = 'quick-less-btn';
-  btn.textContent = step.label;
-  btn.setAttribute('aria-label', `Less time on ${label}: ${step.label}`);
-  btn.addEventListener('click', async () => {
-    btn.disabled = true;
-    const state = await getConfig();
-    const currentLimits = state[kind.persistKey] || {};
-    const before = currentLimits[target] || limitInfo;
-    const freshStep = tightenStepFor(before);
-    if (!freshStep || isLoosening(before, freshStep.next)) {
-      btn.disabled = false;
-      return;
-    }
-    currentLimits[target] = { ...(currentLimits[target] || {}), ...freshStep.next };
-    await sendBg({ action: 'saveSettings', config: { [kind.persistKey]: currentLimits } });
-    await rerender();
-  });
-  return btn;
 }
 
 function renderDomains(domains, limits = {}, serviceReasons = {}) {
@@ -2107,7 +2139,7 @@ function renderDomains(domains, limits = {}, serviceReasons = {}) {
   const activeQuery = filterInput && !filterInput.hidden ? filterInput.value.trim().toLowerCase() : '';
   list.innerHTML = '';
   if (!domains.length) {
-    renderEmptyList(list, 'No websites blocked yet. Tap "+ Add website" and it suggests a few.');
+    renderEmptyList(list, 'No websites blocked yet.');
     return;
   }
   const rerender = async () => {
@@ -2121,7 +2153,6 @@ function renderDomains(domains, limits = {}, serviceReasons = {}) {
     const { li, fields } = buildBlockedRow({
       target: d,
       label: d,
-      headExtra: buildQuickLessButton({ target: d, label: d, limitInfo, kind: ROW_KINDS.domain, rerender }),
       onRemove: () => removeDomain(d)
     });
     li.dataset.target = d;

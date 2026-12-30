@@ -8,6 +8,7 @@
     "start": "node server/src/index.js",
     "test": "vitest run",
     "test:evals": "node tests/evals/run-evals.mjs",
+    "test:rules": "firebase emulators:exec --only firestore --project demo-intention \"node tests/rules/firestore-rules.mjs\"",
     "test:coverage": "vitest run --coverage",
     "test:watch": "vitest",
     "lint": "eslint .",

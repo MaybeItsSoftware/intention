@@ -33,6 +33,9 @@ let setupServiceAnswers = {};
 // Whether they said yes to telling the coach what each service is for. null
 // until they answer: the per-service pages only exist once it is true.
 let setupWantsReasons = null;
+// Chosen mode during setup: true for AI mode, false for normal mode, null
+// until picked on setup-step-mode.
+let setupAiMode = null;
 // The automatic YouTube check opt-in on the access page. null until the user
 // touches the box: the box then shows the stored choice (unticked for anyone
 // who never chose), and Finish sends whatever the box shows.
@@ -93,6 +96,7 @@ function showSetupView(mode = 'full') {
   setupStepOrder = computeStepOrder();
 
   renderWelcomeStep();
+  wireModeStep();
   if (HAS_SAFARI_EXTENSION) wireSafariStep();
   if (IS_MAC_APP) renderMacWelcomeStep();
   renderSetupDomains();
@@ -107,7 +111,7 @@ function showSetupView(mode = 'full') {
   // API key there and nothing else.
   if (BYOK_IS_PRIMARY) {
     document.getElementById('setup-access-how').textContent =
-      'The coach runs on your own AI provider key. Nothing to set up now, only if you ever need it.';
+      'Runs on your own API key. Set it up any time in Settings.';
   }
 
   const backBtn = document.getElementById('setup-back-btn');
@@ -125,6 +129,7 @@ function showSetupView(mode = 'full') {
     const el = document.getElementById(section);
     // Filled before it is shown, so a page never paints with the previous
     // target's words in it.
+    if (section === 'setup-step-mode') renderModeStep();
     if (section === 'setup-step-intention') renderIntentionStep(targetOf(pageId));
     if (section === 'setup-step-purpose') renderPurposeStep(targetOf(pageId));
     if (section === 'setup-step-time') renderTimeStep();
@@ -240,23 +245,48 @@ function computeStepOrder() {
   if (setupMode === 'mac-tour') {
     return ['setup-step-mac-welcome', 'setup-step-safari', 'setup-step-mac-login'];
   }
-  const order = ['setup-step-welcome'];
+  const order = ['setup-step-welcome', 'setup-step-mode'];
   if (HAS_SAFARI_EXTENSION) order.push('setup-step-safari');
   if (HAS_APP_BLOCKING || HAS_IOS_APP_BLOCKING) order.push('setup-step-apps');
   order.push('setup-step-sites');
   if (setupHasSomethingBlocked()) order.push('setup-step-time');
   for (const target of intentionTargets()) order.push(`setup-step-intention:${target}`);
-  const groups = currentServiceGroups();
-  if (groups.length) {
-    order.push('setup-step-reasons');
-    if (setupWantsReasons === true) {
-      for (const group of groups) order.push(`setup-step-purpose:${group.key}`);
+  if (setupAiMode !== false) {
+    const groups = currentServiceGroups();
+    if (groups.length) {
+      order.push('setup-step-reasons');
+      if (setupWantsReasons === true) {
+        for (const group of groups) order.push(`setup-step-purpose:${group.key}`);
+      }
     }
+    order.push('setup-step-access');
   }
-  order.push('setup-step-access');
   if (IS_MAC_APP) order.push('setup-step-mac-login');
   order.push('setup-step-done');
   return order;
+}
+
+function wireModeStep() {
+  for (const [id, value] of [['setup-mode-normal-btn', false], ['setup-mode-ai-btn', true]]) {
+    const btn = document.getElementById(id);
+    if (!btn) continue;
+    btn.onclick = () => {
+      setupAiMode = value;
+      renderModeStep();
+      refreshSetupNav();
+      saveSetupDraft();
+    };
+  }
+}
+
+function renderModeStep() {
+  for (const [id, value] of [['setup-mode-normal-btn', false], ['setup-mode-ai-btn', true]]) {
+    const btn = document.getElementById(id);
+    if (!btn) continue;
+    const selected = setupAiMode === value;
+    btn.classList.toggle('selected', selected);
+    btn.setAttribute('aria-checked', String(selected));
+  }
 }
 
 // The page about what happens past an intention. Someone who said yes to
@@ -273,10 +303,10 @@ function renderAccessStep() {
   // container's className wholesale.
   offerEl.hidden = !offer;
   if (!offer) {
-    if (!BYOK_IS_PRIMARY) how.textContent = 'The coach uses coaching credit. Nothing to buy now, only if you ever need it.';
+    if (!BYOK_IS_PRIMARY) how.textContent = 'Uses coaching credit. Nothing to buy now.';
     return;
   }
-  how.textContent = 'The coach runs on coaching credit. Add some now so it\'s ready when you need it, or later from Settings.';
+  how.textContent = 'Add coaching credit now, or later in Settings.';
   refreshAccessUI('setup-access-paywall', { compact: true }).catch(() => {});
 }
 
@@ -316,13 +346,14 @@ function setupProgressLabel(pageId) {
   };
   switch (section) {
     case 'setup-step-welcome': return 'Intention';
+    case 'setup-step-mode': return 'Mode';
     case 'setup-step-safari': return 'Safari';
     case 'setup-step-apps':
     case 'setup-step-sites': return 'Pick';
     case 'setup-step-time': return 'Time';
-    case 'setup-step-intention': return `Intentions · ${runOf('setup-step-intention')}`;
+    case 'setup-step-intention': return `Intentions ${runOf('setup-step-intention')}`;
     case 'setup-step-reasons': return 'Purpose';
-    case 'setup-step-purpose': return `Purpose · ${runOf('setup-step-purpose')}`;
+    case 'setup-step-purpose': return `Purpose ${runOf('setup-step-purpose')}`;
     case 'setup-step-access': return 'More time';
     case 'setup-step-mac-welcome': return 'Intention for Mac';
     case 'setup-step-mac-login': return 'This Mac';
@@ -362,9 +393,11 @@ function refreshSetupNav() {
   saveBtn.disabled = setupMode === 'full' && !ok;
   saveBtn.textContent = setupMode === 'mac-tour' ? 'Open Intention' : 'Start';
   nextBtn.textContent = section === 'setup-step-welcome' ? 'Begin' : 'Continue';
-  // Leaving the last pick page with nothing picked would walk into a run of
-  // pages about nothing. Every other page can always be left.
-  nextBtn.disabled = (section === 'setup-step-sites' && !ok) || (iosPrompt && setupIOSAuthPending);
+  // Leaving the mode page without picking a mode, or the last pick page with
+  // nothing picked, is blocked. Every other page can always be left.
+  nextBtn.disabled = (section === 'setup-step-mode' && setupAiMode === null) ||
+    (section === 'setup-step-sites' && !ok) ||
+    (iosPrompt && setupIOSAuthPending);
 
   const label = document.getElementById('setup-progress-label');
   const fill = document.getElementById('setup-progress-fill');
@@ -432,6 +465,7 @@ function saveSetupDraft() {
     appLabels: setupAppLabels,
     serviceAnswers: setupServiceAnswers,
     wantsReasons: setupWantsReasons,
+    aiMode: setupAiMode,
     autoJudgeYouTube: setupAutoJudgeYouTube,
     timePerDay: setupTimePerDay
   };
@@ -473,6 +507,7 @@ async function restoreSetupDraft() {
   // which is the exact situation the draft exists for.
   setupServiceAnswers = draft.serviceAnswers || migrateLegacyServiceReasons(draft.serviceReasons);
   if (typeof draft.wantsReasons === 'boolean') setupWantsReasons = draft.wantsReasons;
+  if (typeof draft.aiMode === 'boolean') setupAiMode = draft.aiMode;
   if (typeof draft.autoJudgeYouTube === 'boolean') setupAutoJudgeYouTube = draft.autoJudgeYouTube;
   if (SETUP_TIME_CHOICES.includes(draft.timePerDay)) setupTimePerDay = draft.timePerDay;
 
@@ -584,11 +619,11 @@ function setupLimitsFor(target) {
 const NUMBER_WORDS = ['no', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten'];
 
 function intentionSumLine({ mode, dailyMinutes, opens, minutesEach }) {
-  if (mode === 'dailyTime') return dailyMinutes === 0 ? 'Blocked outright.' : `Up to ${dailyMinutes} minutes a day. Choose how much of the remaining time to spend on each visit. A reason is required.`;
-  if (opens === 0) return "Blocked outright. If something ever needs it, that's a conversation with the coach.";
+  if (mode === 'dailyTime') return dailyMinutes === 0 ? 'Blocked outright.' : `${dailyMinutes} min a day.`;
+  if (opens === 0) return 'Blocked outright.';
   const total = opens * minutesEach;
   const visits = opens === 1 ? 'one visit' : `${NUMBER_WORDS[opens] || opens} visits`;
-  return `Up to ${total} minutes a day, in ${visits}. Give a reason when you use one.`;
+  return `${total} min a day, in ${visits}.`;
 }
 
 function wireIntentionStep() {
@@ -1060,7 +1095,7 @@ function renderDoneStep() {
   list.hidden = list.children.length === 0;
 
   document.getElementById('setup-done-note').textContent =
-    'Every day you keep all of these adds to your streak. One slip a week is forgiven. Less time takes effect straight away; more waits until tomorrow.';
+    'Less time takes effect now. More waits until tomorrow.';
   // The last page is where a gap in what was just set up is worth saying: a
   // private window is not gated unless the browser is told to run Intention
   // there. Browser builds only; see renderIncognitoNote in options.js.
@@ -1075,8 +1110,7 @@ function renderWelcomeStep() {
   const blocksApps = HAS_APP_BLOCKING || HAS_IOS_APP_BLOCKING;
   const items = [
     blocksApps ? 'Pick the apps and sites that pull you in.' : 'Pick the sites that pull you in.',
-    'Give each one some minutes a day. Spending them is one tap.',
-    'Past that, the coach decides.'
+    'Set a daily limit for each one.'
   ];
   const list = document.getElementById('setup-welcome-checklist');
   list.textContent = '';
@@ -1239,12 +1273,15 @@ async function finishSetup() {
       // Only services still on the list, and only where something was written.
       // A blank answer and no answer mean the same thing to the coach, so
       // storing the difference would buy a falsy check and nothing else.
-      serviceReasons: collectServiceReasons(),
+      serviceReasons: setupAiMode === false ? {} : collectServiceReasons(),
+      aiMode: setupAiMode !== false,
       // Opt-in: an untouched box keeps whatever was stored (off for anyone who
       // never chose); background.js only ever turns it on for an explicit true.
-      autoJudgeYouTube: setupAutoJudgeYouTube === null
-        ? existing?.autoJudgeYouTube === true
-        : setupAutoJudgeYouTube === true
+      autoJudgeYouTube: setupAiMode === false
+        ? false
+        : (setupAutoJudgeYouTube === null
+          ? existing?.autoJudgeYouTube === true
+          : setupAutoJudgeYouTube === true)
     }
   });
 

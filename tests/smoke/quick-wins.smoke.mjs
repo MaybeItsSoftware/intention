@@ -166,11 +166,13 @@ async function main() {
     await shot(settings, 'settings-usage-csv', settings.locator('#usage-log-card'));
 
     await settings.evaluate(() => setSettingsSection('intentions'));
-    await settings.selectOption('#gate-pause-select', '10');
+    await settings.locator('#gate-pause-select .custom-select-trigger').click();
+    await settings.locator('#gate-pause-select .custom-select-option[data-value="10"]').click();
     await settings.fill('#gate-line-input', 'Is this what you sat down to do?');
     await settings.locator('#gate-line-input').blur();
     await settings.locator('#domain-list details.row-more > summary').first().click();
-    await settings.selectOption('.row-grayscale-select', 'always');
+    await settings.locator('.row-grayscale-select .custom-select-trigger').click();
+    await settings.locator('.row-grayscale-select .custom-select-option[data-value="always"]').click();
     const saved = await until(() => settings.evaluate(async () => {
       const s = await chrome.storage.local.get(['gatePauseSeconds', 'gateLine', 'domainLimits']);
       return s.gatePauseSeconds === 10 && s.gateLine === 'Is this what you sat down to do?' && s.domainLimits.localhost.grayscale === 'always';

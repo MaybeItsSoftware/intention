@@ -20,7 +20,7 @@ android {
         applicationId = "uk.co.maybeitssoftware.intention"
         minSdk = 26
         targetSdk = 36
-        versionCode = 91
+        versionCode = 92
         versionName = "1.12.0"
         // Tramline release builds pass -PversionCode=/-PversionName=; local
         // builds and scripts/bump-version.sh keep using the literals above.
@@ -48,6 +48,16 @@ android {
     }
 
     buildTypes {
+        debug {
+            // Side-by-side test build installable beside the Play release app:
+            // ./gradlew assembleDebug -PhiderTest
+            val hiderTest = project.hasProperty("hiderTest") &&
+                project.property("hiderTest")?.toString()?.lowercase() != "false"
+            if (hiderTest) {
+                applicationIdSuffix = ".hidertest"
+                resValue("string", "app_name", "Intention Test")
+            }
+        }
         release {
             isMinifyEnabled = true
             signingConfig = signingConfigs.getByName("release")
@@ -93,6 +103,12 @@ dependencies {
     // reinstall, which Auto Backup does not do for a same-day reinstall
     // (BillingManager.restoreAccountIdFromBlockStore).
     implementation("com.google.android.gms:play-services-auth-blockstore:16.4.0")
+
+    // Sign in with Google (AuthManager.kt): the system's Credential Manager,
+    // because Google does not allow sign-in inside a WebView.
+    implementation("androidx.credentials:credentials:1.3.0")
+    implementation("androidx.credentials:credentials-play-services-auth:1.3.0")
+    implementation("com.google.android.libraries.identity.googleid:googleid:1.1.1")
 
     // Local JVM tests for the pure halves of the blocking decisions — the
     // ones a wrong answer in silently unblocks something. org.json is the real

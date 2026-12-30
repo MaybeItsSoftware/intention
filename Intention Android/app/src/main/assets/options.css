@@ -103,6 +103,9 @@ textarea { resize: vertical; }
    file. A CSS mask would flip with currentColor, but masking a <select> clips
    its text along with the arrow. The two values are --text-muted, light then
    dark; change them together. */
+.account-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+#account-who { margin: 0 0 12px; overflow-wrap: anywhere; }
+
 select {
   appearance: none;
   -webkit-appearance: none;
@@ -482,14 +485,27 @@ ul#app-list li.list-empty, ul#setup-apps-list li.list-empty {
   .stepper-btn { min-width: 44px; }
   .intention-stepper .stepper-input { font-size: 16px; }
 }
-/* A segmented pair: two halves of one control, side by side at every width.
-   Short labels ("Minutes a day") are what let it fit a 320px phone. */
-.intention-modes { display: grid; grid-template-columns: 1fr 1fr; }
-.intention-modes .chip { text-align: center; }
+/* A segmented pair: connected bordered bar on --well, active segment on --raised. */
+.intention-modes {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 2px;
+  padding: 2px;
+  border: 1px solid var(--border-input);
+  border-radius: var(--radius-control);
+  background: var(--well);
+}
+.intention-modes .chip {
+  text-align: center;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--ink);
+  font-weight: 400;
+}
 .intention-minutes.intention-modes .chip.selected {
-  border-color: var(--primary);
-  background: var(--primary-fill);
-  color: var(--primary-text);
+  border-color: var(--border-input);
+  background: var(--raised);
+  color: var(--ink);
   font-weight: 700;
 }
 
@@ -1173,12 +1189,9 @@ html:has(#setup-view:not([hidden])) .container {
 }
 
 .setup-progress-label {
-  font-size: 10px;
-  font-weight: 700;
-  text-transform: uppercase;
-  letter-spacing: 0.15em;
+  font-size: 12px;
+  font-weight: 600;
   color: var(--text-muted);
-  font-family: 'Geist Mono', ui-monospace, 'SFMono-Regular', Menlo, monospace;
   min-height: 1.4em;
 }
 
@@ -1271,35 +1284,21 @@ html:has(#setup-view:not([hidden])) .container {
 
 .setup-welcome .setup-question { font-size: 36px; }
 
-/* A numbered agenda on hairlines: the order is the point. */
 .setup-agenda {
   list-style: none;
-  counter-reset: agenda;
   margin: 8px 0 0;
   padding: 0;
   border-top: 1px solid var(--border);
 }
 
 .setup-agenda li {
-  counter-increment: agenda;
   display: flex;
-  gap: 16px;
+  gap: 12px;
   padding: 14px 0;
   border-bottom: 1px solid var(--border);
   font-size: 16px;
   line-height: 1.45;
   color: var(--ink);
-}
-
-.setup-agenda li::before {
-  content: counter(agenda, decimal-leading-zero);
-  flex: 0 0 auto;
-  padding-top: 3px;
-  font-size: 11px;
-  font-weight: 700;
-  letter-spacing: 0.1em;
-  color: var(--text-muted);
-  font-family: 'Geist Mono', ui-monospace, 'SFMono-Regular', Menlo, monospace;
 }
 
 /* The mark of the thing a per-target page is about, above its question. */
@@ -1406,20 +1405,40 @@ html:has(#setup-view:not([hidden])) .container {
 }
 
 #setup-step-intention .setup-mark { margin-bottom: 12px; }
-#setup-intention-mode { grid-template-columns: repeat(2, 1fr); margin: 0 0 4px; }
-#setup-time-choices { grid-template-columns: repeat(auto-fit, minmax(88px, 1fr)); margin-top: 24px; }
+#setup-intention-mode {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 2px;
+  margin: 0 0 12px;
+  padding: 2px;
+  border: 1px solid var(--border-input);
+  border-radius: var(--radius-control);
+  background: var(--well);
+}
+#setup-time-choices {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 2px;
+  margin-top: 24px;
+  padding: 2px;
+  border: 1px solid var(--border-input);
+  border-radius: var(--radius-control);
+  background: var(--well);
+}
 .setup-year { margin-top: 32px; }
 .setup-year .setup-counter-unit { margin-left: 8px; }
 .setup-mode-chip {
   min-height: 44px;
-  border: 1px solid var(--border-input);
+  border: 1px solid transparent;
   border-radius: var(--radius-control);
-  background: var(--raised);
+  background: transparent;
   color: var(--ink);
   font: inherit;
+  font-size: 14px;
   cursor: pointer;
 }
-.setup-mode-chip.selected { border-color: var(--primary); background: var(--primary-fill); color: var(--primary-text); font-weight: 700; }
+.setup-mode-chip:hover { color: var(--ink); }
+.setup-mode-chip.selected { border-color: var(--border-input); background: var(--raised); color: var(--ink); font-weight: 700; }
 #setup-intention-daily-wrap { margin: 0 0 16px; }
 #setup-intention-daily-wrap .setup-sub, #setup-intention-minutes-wrap .setup-sub { text-align: center; }
 #setup-intention-daily, #setup-intention-minutes { display: flex; justify-content: center; margin-bottom: 14px; }
@@ -1431,21 +1450,22 @@ html:has(#setup-view:not([hidden])) .container {
   color: var(--ink);
 }
 
-/* A quiet text action: underlined ink, never azure body copy. */
 .setup-link {
   align-self: flex-start;
   margin-top: 18px;
-  padding: 10px 0;
-  border: none;
-  background: none;
+  min-height: 44px;
+  padding: 9px 14px;
+  border: 1px solid var(--border-input);
+  border-radius: var(--radius-control);
+  background: var(--raised);
   color: var(--ink);
   font-family: inherit;
   font-size: 14px;
-  text-decoration: underline;
-  text-underline-offset: 3px;
+  text-decoration: none;
   cursor: pointer;
 }
 
+.setup-link:hover { background: var(--hover); }
 .setup-link[hidden] { display: none; }
 
 .setup-choice {
@@ -1635,14 +1655,13 @@ ul.setup-picked:empty { display: none; }
 
 /* ---- Per-service answers (the purpose pages) ---- */
 
-/* The signature micro-label: hierarchy from surface and position, not from
-   font size. Section eyebrows, column headers and chip captions all use it. */
+/* Sentence-case field labels: quiet hierarchy without all-caps eyebrow noise. */
 .micro-label {
   margin: 2px 0 0;
-  font-size: 10px;
-  font-weight: 700;
-  text-transform: uppercase;
-  letter-spacing: 0.15em;
+  font-size: 12px;
+  font-weight: 600;
+  text-transform: none;
+  letter-spacing: normal;
   color: var(--text-muted);
 }
 
@@ -1676,39 +1695,37 @@ ul.setup-picked:empty { display: none; }
   margin-bottom: 4px;
 }
 
-/* Same line treatment as .model-pills: a wrapping row of chips, not a grid. */
 .answer-chips {
   display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-  margin: 2px 0 8px;
+  flex-direction: column;
+  gap: 6px;
+  margin: 4px 0 10px;
 }
 
-/* The optional refinement's reveal. Quiet on purpose — the chips are the
-   answer, and this is the exception for the person who has something specific
-   to say. */
 .setup-service-note-toggle {
   align-self: flex-start;
-  padding: 4px 0;
-  background: none;
-  border: none;
-  color: var(--primary-text);
+  min-height: 44px;
+  padding: 8px 14px;
+  background: var(--raised);
+  border: 1px solid var(--border-input);
+  border-radius: var(--radius-control);
+  color: var(--ink);
   font-size: 13px;
   font-weight: 600;
+  text-decoration: none;
 }
+
+.setup-service-note-toggle:hover { background: var(--hover); }
 
 .setup-service-note {
   width: 100%;
   margin-bottom: 4px;
 }
 
-/* What the coach will do with the taps, updated as they happen. A well rather
-   than a card, with the accent only on the leading edge: it is a consequence
-   of what is directly above it, not a second thing to read. */
 .setup-reason-more { margin-top: 18px; }
 .setup-reason-more[hidden] { display: none; }
 .setup-reason-more-toggle { display: block; margin-top: 10px; }
-.setup-service .setup-service-note-toggle { display: block; color: var(--ink); text-decoration: underline; text-underline-offset: 3px; }
+.setup-service .setup-service-note-toggle { display: inline-flex; align-items: center; color: var(--ink); text-decoration: none; }
 
 .setup-service-preview {
   margin: 20px 0 0;
@@ -1794,25 +1811,30 @@ ul.setup-picked:empty { display: none; }
   display: flex;
   align-items: center;
   justify-content: center;
-  background: var(--primary-fill);
-  color: var(--ink);
-  font-size: 13px;
+  background: transparent;
+  color: var(--text-muted);
+  font-size: 14px;
   line-height: 1;
 }
 
 .recommend-more {
-  display: block;
-  margin: 0 0 14px;
-  padding: 0;
-  background: none;
-  border: none;
-  color: var(--text-muted);
+  display: inline-flex;
+  align-items: center;
+  margin: 4px 0 14px;
+  min-height: 44px;
+  padding: 8px 14px;
+  background: var(--raised);
+  border: 1px solid var(--border-input);
+  border-radius: var(--radius-control);
+  color: var(--ink);
   font-family: inherit;
   font-size: 13px;
+  text-decoration: none;
   cursor: pointer;
 }
 
 .recommend-more:hover {
+  background: var(--hover);
   color: var(--ink);
 }
 
@@ -1824,13 +1846,14 @@ ul.setup-picked:empty { display: none; }
 }
 
 .pill {
-  padding: 7px 14px;
+  padding: 10px 14px;
   border-radius: var(--radius-control);
-  font-size: 13px;
+  font-size: 14px;
   font-weight: 400;
-  background: var(--well);
+  background: var(--raised);
   border: 1px solid var(--border-input);
   color: var(--ink);
+  text-align: left;
 }
 
 .pill:hover {
@@ -1838,9 +1861,10 @@ ul.setup-picked:empty { display: none; }
 }
 
 .pill.selected {
-  background: var(--primary-fill);
-  border-color: var(--primary-line);
+  background: var(--primary-fill-soft);
+  border-color: var(--primary);
   color: var(--ink);
+  font-weight: 700;
 }
 
 /* The bottom of the column, not a sticky bar over a scrolling page: nothing
@@ -1895,17 +1919,19 @@ ul.setup-picked:empty { display: none; }
    on. No shadow, no fill: it is a piece of the page's furniture, not a
    notification. */
 .credit-chip {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-end;
-  gap: 1px;
-  padding: 7px 12px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 36px;
+  padding: 6px 12px;
   border: 1px solid var(--border);
   border-radius: var(--radius-control);
   background: var(--raised);
   color: var(--ink);
   cursor: pointer;
-  text-align: right;
+  font-size: 13px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
 }
 
 .credit-chip:hover {
@@ -1913,72 +1939,35 @@ ul.setup-picked:empty { display: none; }
   background: var(--primary-fill-soft);
 }
 
-.credit-chip .credit-chip-label {
-  margin: 0;
-}
-
 .credit-chip-value {
-  font-size: 17px;
-  font-weight: 700;
-  line-height: 1.1;
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.2;
   font-variant-numeric: tabular-nums;
 }
 
-/* Running low reads as caution, not failure — the same tinted fill + border +
-   text of one hue every other status in the app uses. Zero never gets here:
-   that is locked, and the AI access card is already saying so. */
 .credit-chip-low {
   border-color: var(--warning-line);
   background: var(--warning-fill);
-}
-
-.credit-chip-low .credit-chip-value,
-.credit-chip-low .credit-chip-label {
   color: var(--warning-text);
 }
 
-/* The painted chip stays the size it looks, and grows a touch target under it
-   rather than inflating. */
-@media (pointer: coarse) {
-  .credit-chip {
-    position: relative;
-    min-height: 44px;
-    justify-content: center;
-  }
+.credit-chip-low .credit-chip-value {
+  color: var(--warning-text);
 }
-
-.settings-header h1 {
-  margin: 0 0 6px;
-  font-size: 26px;
-  font-weight: 400;
-  letter-spacing: -0.01em;
-  color: var(--ink);
-}
-
-.settings-header .muted {
-  margin: 0;
-  font-size: 14px;
-}
-
-#settings-view {
-  max-width: 1000px;
-  margin: 0 auto;
-}
-
-/* ---- The settings shell ---------------------------------------------------
-   One set of elements, two arrangements. Narrow (a phone, a small window): the
-   header, then the tab strip, then the section — as it has always been. Wide
-   (the Mac app, a desktop browser tab): a sidebar holding the name, the credit
-   chip, a vertical nav and the Safari status, beside the section. */
-.settings-side-note { display: none; }
 
 .section-head {
   display: flex;
   flex-wrap: wrap;
-  align-items: baseline;
+  align-items: center;
   justify-content: space-between;
-  gap: 4px 16px;
-  margin: 22px 0 14px;
+  gap: 8px 16px;
+  margin: 4px 0 16px;
+}
+.section-head-meta {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
 }
 .section-head h2 {
   margin: 0;
@@ -1988,7 +1977,7 @@ ul.setup-picked:empty { display: none; }
   color: var(--ink);
 }
 .section-date {
-  font-size: 12px;
+  font-size: 13px;
   color: var(--text-muted);
   font-variant-numeric: tabular-nums;
 }
@@ -2109,22 +2098,24 @@ ul.setup-picked:empty { display: none; }
 .card .card-head h2 { margin: 0; }
 .card-head .micro-label { margin: 0; }
 
-/* Status as a tag: tinted fill, hairline and text of one hue. */
+/* Status as plain text, never a pill or badge box. */
 .status-tag {
   display: inline-flex;
   align-items: center;
-  padding: 1px 9px;
-  border: 1px solid;
+  padding: 0;
+  border: 0;
   border-radius: var(--radius-control);
-  font-size: 11px;
-  line-height: 1.6;
+  background: transparent;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.4;
   white-space: nowrap;
 }
 .status-tag:empty { display: none; }
-.status-tag.ok { color: var(--success-text); background: var(--success-fill); border-color: var(--success-line); }
-.status-tag.warn { color: var(--warning-text); background: var(--warning-fill); border-color: var(--warning-line); }
-.status-tag.bad { color: var(--danger-text); background: var(--danger-fill); border-color: var(--danger-line); }
-.status-tag.info { color: var(--primary-text); background: var(--primary-fill); border-color: var(--primary-line); }
+.status-tag.ok { color: var(--success-text); }
+.status-tag.warn { color: var(--warning-text); }
+.status-tag.bad { color: var(--danger-text); }
+.status-tag.info { color: var(--primary-text); }
 
 .streak-card { display: grid; gap: 14px; align-content: start; }
 .streak-card[hidden] { display: none; }
@@ -2151,10 +2142,8 @@ ul.setup-picked:empty { display: none; }
   display: grid;
   justify-items: center;
   gap: 5px;
-  font-size: 10px;
-  font-weight: 700;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
+  font-size: 11px;
+  font-weight: 600;
   color: var(--text-muted);
 }
 .streak-days .day-mark {
@@ -2348,16 +2337,17 @@ ul.setup-picked:empty { display: none; }
   .history-date { grid-column: 1 / -1; line-height: 1.4; }
 }
 button.history-more {
-  margin-top: 8px;
-  padding: 4px 0;
-  border: 0;
-  background: none;
-  color: var(--primary-text);
-  font-weight: 400;
-  text-decoration: underline;
-  text-underline-offset: 3px;
+  margin-top: 10px;
+  min-height: 44px;
+  padding: 8px 14px;
+  border: 1px solid var(--border-input);
+  border-radius: var(--radius-control);
+  background: var(--raised);
+  color: var(--ink);
+  font-weight: 600;
+  text-decoration: none;
 }
-button.history-more:hover { background: none; color: var(--ink); }
+button.history-more:hover { background: var(--hover); color: var(--ink); }
 .usage-csv-btn { display: block; margin-top: 12px; }
 .usage-csv-btn[hidden] { display: none; }
 
@@ -2880,28 +2870,6 @@ button.history-more:hover { background: none; color: var(--ink); }
   color: var(--text-muted);
 }
 
-/* One-tap cut-down and step-down nudges (#13) */
-.quick-less-btn {
-  padding: 4px 10px;
-  font-size: 12px;
-  font-weight: 700;
-  border-radius: 999px;
-  border: 1px solid var(--success-line);
-  background: var(--success-fill);
-  color: var(--success-text);
-  cursor: pointer;
-  white-space: nowrap;
-}
-
-.quick-less-btn:hover:not(:disabled) {
-  filter: brightness(0.96);
-}
-
-.quick-less-btn:disabled {
-  opacity: 0.55;
-  cursor: default;
-}
-
 .stepdown-nudges {
   display: flex;
   flex-direction: column;
@@ -2919,7 +2887,7 @@ button.history-more:hover { background: none; color: var(--ink); }
   gap: 8px 12px;
   padding: 10px 12px;
   border: 1px solid var(--border);
-  border-radius: 10px;
+  border-radius: var(--radius-control);
   background: var(--alt);
 }
 
@@ -2932,21 +2900,16 @@ button.history-more:hover { background: none; color: var(--ink); }
 
 .stepdown-nudge-actions {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 8px;
 }
 
+.stepdown-apply-btn,
 .stepdown-dismiss-btn {
-  border: none;
-  background: transparent;
-  color: var(--text-muted);
-  font-size: 12px;
-  cursor: pointer;
-  padding: 4px 6px;
-}
-
-.stepdown-dismiss-btn:hover {
-  color: var(--ink);
+  min-height: 36px;
+  padding: 6px 12px;
+  font-size: 13px;
 }
 
 /* Longer periodic allowances & per-rule schedules (#17, #18) */
@@ -2985,6 +2948,7 @@ button.history-more:hover { background: none; color: var(--ink); }
 
 .row-never-opens { margin: 0; color: var(--text-muted); }
 .row-grayscale { padding: 12px 14px; border-top: 1px solid var(--border-muted); align-items: flex-start; }
+.row-tab-cover { padding: 12px 14px; border-top: 1px solid var(--border-muted); gap: 6px; }
 .row-checkbox.row-no-passes { display: flex; margin: 0; padding: 12px 14px; border-top: 1px solid var(--border-muted); }
 
 .row-checkbox {
@@ -3054,8 +3018,7 @@ button.history-more:hover { background: none; color: var(--ink); }
     right: 0;
     bottom: 0;
     z-index: 40;
-    display: grid;
-    grid-template-columns: repeat(4, minmax(0, 1fr));
+    display: flex;
     gap: 2px;
     margin: 0;
     padding: 6px 8px calc(6px + env(safe-area-inset-bottom));
@@ -3064,18 +3027,24 @@ button.history-more:hover { background: none; color: var(--ink); }
   }
 
   .section-tabs.settings-tabs .tab-btn {
+    flex: 1;
+    min-width: 0;
     flex-direction: column;
     gap: 3px;
     padding: 6px 4px;
     border: 1px solid transparent;
-    border-radius: 8px;
+    border-radius: var(--radius-control);
     background: transparent;
     color: var(--text-muted);
-    font-size: 10.5px;
+    font-size: 11px;
     font-weight: 600;
     text-transform: none;
     letter-spacing: 0;
     text-indent: 0;
+  }
+
+  .section-tabs.settings-tabs .tab-btn[hidden] {
+    display: none;
   }
 
   .section-tabs.settings-tabs .tab-btn.selected {
@@ -3398,25 +3367,254 @@ button.history-more:hover { background: none; color: var(--ink); }
   margin-left: auto;
 }
 
-.focus-presets {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-  margin-bottom: 12px;
+/* ---- Mode choice (setup wizard & Settings) ------------------------------- */
+.mode-choice-group {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 10px;
+  margin-top: 10px;
 }
 
+.mode-choice-option {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+  width: 100%;
+  min-height: 56px;
+  padding: 14px 16px;
+  border: 1px solid var(--border-input);
+  border-radius: var(--radius-control);
+  background: var(--raised);
+  color: var(--ink);
+  text-align: left;
+  font: inherit;
+  cursor: pointer;
+}
+
+.mode-choice-option:hover {
+  background: var(--hover);
+}
+
+.mode-choice-option.selected {
+  border-color: var(--primary);
+  background: var(--primary-fill-soft);
+}
+
+.mode-choice-title {
+  font-size: 15px;
+  font-weight: 700;
+  color: var(--ink);
+}
+
+.mode-choice-option.selected .mode-choice-title {
+  color: var(--primary-text);
+}
+
+.mode-choice-desc {
+  font-size: 13px;
+  line-height: 1.4;
+  color: var(--text-muted);
+}
+
+/* ---- Segmented control (replaces blue chip clusters) --------------------- */
+.segmented-control {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 2px;
+  padding: 2px;
+  border: 1px solid var(--border-input);
+  border-radius: var(--radius-control);
+  background: var(--well);
+}
+
+.segmented-control .seg-btn {
+  min-height: 40px;
+  min-width: 0;
+  padding: 6px 10px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-control);
+  background: transparent;
+  color: var(--ink);
+  font-size: 13px;
+  font-weight: 400;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.segmented-control .seg-btn:hover {
+  color: var(--ink);
+}
+
+.segmented-control .seg-btn.selected {
+  border-color: var(--border-input);
+  background: var(--raised);
+  color: var(--ink);
+  font-weight: 700;
+}
+
+/* ---- Custom dropdown (replaces browser-default <select>) ----------------- */
+.custom-select {
+  position: relative;
+  display: block;
+  width: 100%;
+  min-width: 140px;
+}
+
+.custom-select-trigger {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  width: 100%;
+  min-height: 44px;
+  padding: 8px 12px;
+  border: 1px solid var(--border-input);
+  border-radius: var(--radius-control);
+  background: var(--raised);
+  color: var(--ink);
+  font: inherit;
+  font-size: 14px;
+  font-weight: 400;
+  text-align: left;
+  cursor: pointer;
+}
+
+.custom-select-trigger:hover {
+  background: var(--hover);
+}
+
+.custom-select-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.custom-select-caret {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  color: var(--text-muted);
+}
+
+.custom-select-caret svg {
+  width: 16px;
+  height: 16px;
+}
+
+.custom-select-backdrop {
+  display: none;
+}
+
+.custom-select-menu {
+  position: absolute;
+  top: calc(100% + 4px);
+  left: 0;
+  right: 0;
+  z-index: 60;
+  display: flex;
+  flex-direction: column;
+  max-height: 280px;
+  overflow-y: auto;
+  padding: 4px;
+  border: 1px solid var(--border-input);
+  border-radius: var(--radius-card);
+  background: var(--raised);
+}
+
+.custom-select-menu[hidden],
+.custom-select-backdrop[hidden] {
+  display: none;
+}
+
+.custom-select-option {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  min-height: 44px;
+  padding: 8px 12px;
+  border: 0;
+  border-radius: var(--radius-control);
+  background: transparent;
+  color: var(--ink);
+  font: inherit;
+  font-size: 14px;
+  font-weight: 400;
+  text-align: left;
+  cursor: pointer;
+}
+
+.custom-select-option:hover,
+.custom-select-option:focus-visible {
+  background: var(--hover);
+}
+
+.custom-select-option.selected {
+  background: var(--primary-fill-soft);
+  color: var(--primary-text);
+  font-weight: 700;
+}
+
+@media (max-width: 600px) {
+  .custom-select.open .custom-select-backdrop {
+    display: block;
+    position: fixed;
+    inset: 0;
+    z-index: 90;
+    background: var(--scrim);
+  }
+
+  .custom-select.open .custom-select-menu {
+    position: fixed;
+    left: 0;
+    right: 0;
+    top: auto;
+    bottom: 0;
+    z-index: 100;
+    max-height: 60vh;
+    padding: 12px 12px calc(16px + env(safe-area-inset-bottom));
+    border-radius: var(--radius-card) var(--radius-card) 0 0;
+    border-left: 0;
+    border-right: 0;
+    border-bottom: 0;
+  }
+
+  .custom-select.open .custom-select-option {
+    min-height: 48px;
+    font-size: 15px;
+  }
+}
+
+/* ---- Focus mode ---------------------------------------------------------- */
 .focus-form {
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 12px;
 }
 
-.focus-kind-row,
-.focus-mode-row,
+.focus-controls-row {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 10px;
+  align-items: end;
+}
+
+.focus-control-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.focus-control-field > .micro-label {
+  margin: 0;
+}
+
 .focus-running-actions {
   display: flex;
   flex-wrap: wrap;
-  gap: 6px;
+  gap: 8px;
   align-items: center;
 }
 
@@ -3437,16 +3635,17 @@ button.history-more:hover { background: none; color: var(--ink); }
   display: flex;
   flex-direction: column;
   gap: 4px;
-  min-width: 96px;
+  min-width: 78px;
+  flex: 1 1 78px;
+}
+
+.focus-field-label > .micro-label {
+  margin: 0;
 }
 
 .focus-field-label input[type="number"] {
-  width: 96px;
-}
-
-.focus-allowlist-hint {
-  margin: 4px 0 0;
-  font-size: 12.5px;
+  width: 100%;
+  min-height: 44px;
 }
 
 .focus-start-row {
@@ -3457,15 +3656,18 @@ button.history-more:hover { background: none; color: var(--ink); }
 }
 
 .focus-start-row input {
-  flex: 1 1 200px;
+  flex: 1 1 180px;
+  min-height: 44px;
+}
+
+.focus-start-row button {
+  min-height: 44px;
 }
 
 .focus-phase-line {
   margin: 0 0 4px;
-  font-size: 11px;
-  font-weight: 700;
-  letter-spacing: 0.12em;
-  text-transform: uppercase;
+  font-size: 13px;
+  font-weight: 600;
   color: var(--text-muted);
 }
 

@@ -264,7 +264,7 @@ function renderUsageHistory(el, history) {
 
   if (drawStrip) {
     const label = device ? 'Screen time' : 'Time on passes';
-    make('p', 'int-usage-label', `${label} · last 7 days`);
+    make('p', 'int-usage-label', `${label}, last 7 days`);
     make('p', 'int-usage-summary', summariseUsage(days));
 
     const bars = make('div', 'int-usage-bars');

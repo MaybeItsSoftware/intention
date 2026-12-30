@@ -267,6 +267,7 @@ const GATE_OPENER_FALLBACKS = {
   narrow_app_block_scope: (d) => `You want to leave part of ${d} open: blocked everywhere except the bits you name. Which part, and what is it you need there?`,
   allow_accounts: (d) => `You want an account on ${d} to always stay open. Whose is it, and what do you go there for?`,
   loosen_hide_ui: (d) => `You want to stop hiding distractions on ${d}. Why bring those back today?`,
+  loosen_app_tab_cover: (d) => `You hid the tab button in ${d} to stay out of it. Why show it again today?`,
   allow_passes: (d) => `You decided ${d} should never open. What has changed?`,
   loosen_grayscale: (d) => `You want the colour back on ${d}. What do you need it for?`,
   disable_all: () => `You want to turn off all blocking. That's a big move. Talk to me about what's going on.`,

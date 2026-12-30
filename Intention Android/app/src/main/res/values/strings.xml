@@ -14,7 +14,7 @@
          that answers. Nothing here automates other apps: the service reads, it
          never taps or types for you. See A11yConsent.kt, ScreenReader.kt,
          AppParts.kt, and IntentionAccessibilityService.kt. -->
-    <string name="accessibility_service_description">Reads which app is open and, in supported browsers, the address bar, to block what you choose. If you block only part of an app, it reads the items on that app\'s screen to tell which part is open. It reads Android Settings to notice Intention\'s own page, so your coach can talk with you before you switch it off, and it notices newly installed apps. If you turn on \"Let the coach read what\'s on screen\", it also reads visible text (which can include messages) when the coach opens, and that text is sent to the AI service that answers you. It never taps or types for you. This is not an accessibility tool.</string>
+    <string name="accessibility_service_description">Reads which app is open and, in supported browsers, the address bar, to block what you choose. If you block only part of an app, it reads the items on that app\'s screen to tell which part is open. If you turn on \"Hide Shorts tab\" or \"Hide Reels tab\", it reads items on that app\'s screen and draws a cover over the tab. It reads Android Settings to notice Intention\'s own page, so your coach can talk with you before you switch it off, and it notices newly installed apps. If you turn on \"Let the coach read what\'s on screen\", it also reads visible text (which can include messages) when the coach opens, and that text is sent to the AI service that answers you. It never taps or types for you. This is not an accessibility tool.</string>
 
     <!-- The in-app warning shown when in-app section detection keeps failing.
          The view IDs it relies on are internal to the apps themselves, so an
@@ -56,6 +56,7 @@
     <string name="a11y_disclosure_reads_app">The name of the app on screen, to check whether you blocked it.</string>
     <string name="a11y_disclosure_reads_browser">The address in your browser\'s address bar, in supported browsers, to check whether you blocked the website.</string>
     <string name="a11y_disclosure_reads_parts">If you block only part of an app, such as Reels: the names and IDs of items on that app\'s screen, to tell which part is open.</string>
+    <string name="a11y_disclosure_reads_tab_covers">If you turn on \"Hide Shorts tab\" or \"Hide Reels tab\": items on that app\'s screen, to draw a cover over the tab.</string>
     <string name="a11y_disclosure_reads_settings">In Android Settings: the text on screen, to tell whether it is Intention\'s own page, so your coach can talk with you before you switch Intention off. It never stops you.</string>
     <string name="a11y_disclosure_reads_installs">Which apps are installed and when you add new ones, to offer to block them. This list stays on your phone.</string>
     <string name="a11y_disclosure_saved_heading">What is saved on this phone</string>

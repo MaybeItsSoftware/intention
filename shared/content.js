@@ -233,12 +233,9 @@ const OVERLAY_CSS = `/* The gate and status badge's own tokens, declared on thei
 
 #intention-root .int-count {
   margin: 0 0 12px;
-  font-size: 10px;
-  font-weight: 700;
-  letter-spacing: 0.15em;
-  text-transform: uppercase;
+  font-size: 13px;
+  font-weight: 600;
   color: var(--text-muted);
-  font-family: 'Geist Mono', ui-monospace, 'SFMono-Regular', Menlo, monospace;
 }
 
 #intention-root .int-dots {
@@ -432,11 +429,8 @@ const OVERLAY_CSS = `/* The gate and status badge's own tokens, declared on thei
 #intention-root .int-same-again:hover { background: var(--hover); }
 #intention-root .int-same-again-label,
 #intention-root .int-checkin-label {
-  font-family: 'Geist Mono', ui-monospace, 'SFMono-Regular', Menlo, monospace;
-  font-size: 10px;
-  font-weight: 700;
-  letter-spacing: 0.15em;
-  text-transform: uppercase;
+  font-size: 12px;
+  font-weight: 600;
   color: var(--text-muted);
 }
 #intention-root .int-same-again-reason { overflow-wrap: anywhere; }
@@ -495,12 +489,10 @@ const OVERLAY_CSS = `/* The gate and status badge's own tokens, declared on thei
   padding: 0;
 }
 
-#intention-root button.int-secondary:hover { color: var(--text-muted); text-decoration: underline; }
+#intention-root button.int-secondary:hover { color: var(--text-muted); }
 
-/* Usage history under the gate's actions: a micro-label, one line of fact,
-   and a flat seven-day strip standing on a hairline. Today is the one bar in
-   the accent; every other day is dim ink. No radius, no fill behind the
-   bars -- it should read like a printed timetable, not a chart widget. */
+/* Usage history under the gate's actions: one line of fact and a flat
+   seven-day strip standing on a hairline. */
 #intention-root .int-usage {
   margin-top: 28px;
   padding-top: 18px;
@@ -509,12 +501,9 @@ const OVERLAY_CSS = `/* The gate and status badge's own tokens, declared on thei
 
 #intention-root .int-usage-label {
   margin: 0 0 6px;
-  font-size: 10px;
-  font-weight: 700;
-  letter-spacing: 0.15em;
-  text-transform: uppercase;
+  font-size: 12px;
+  font-weight: 600;
   color: var(--text-muted);
-  font-family: 'Geist Mono', ui-monospace, 'SFMono-Regular', Menlo, monospace;
 }
 
 #intention-root .int-usage-summary {
@@ -556,32 +545,29 @@ const OVERLAY_CSS = `/* The gate and status badge's own tokens, declared on thei
 #intention-root .int-usage-today .int-usage-bar { background: var(--primary); }
 
 #intention-root .int-usage-dow {
-  font-size: 10px;
-  font-weight: 700;
-  letter-spacing: 0.1em;
-  text-transform: uppercase;
+  font-size: 11px;
+  font-weight: 600;
   text-align: center;
   white-space: nowrap;
   color: var(--text-muted);
-  font-family: 'Geist Mono', ui-monospace, 'SFMono-Regular', Menlo, monospace;
 }
 
 #intention-root .int-usage-today .int-usage-dow { color: var(--ink); }
 
 #intention-root .int-usage-grant {
-  margin-top: 6px;
+  margin-top: 12px;
   min-height: 44px;
-  border: none;
+  border: 1px solid var(--border-input);
+  border-radius: var(--radius-control);
   background: transparent;
-  padding: 0;
-  font-size: 13px;
-  color: var(--text-muted);
-  text-decoration: underline;
+  padding: 10px 16px;
+  font-size: 14px;
+  color: var(--ink);
   cursor: pointer;
   font-family: inherit;
 }
 
-#intention-root .int-usage-grant:hover { color: var(--ink); }
+#intention-root .int-usage-grant:hover { background: var(--hover); color: var(--ink); }
 
 #intention-root .int-stats-row {
   display: flex;
@@ -852,10 +838,8 @@ const OVERLAY_CSS = `/* The gate and status badge's own tokens, declared on thei
 
 #intention-root .int-judge-eyebrow {
   margin: 0 0 6px;
-  font-size: 10px;
-  font-weight: 700;
-  letter-spacing: 0.14em;
-  text-transform: uppercase;
+  font-size: 12px;
+  font-weight: 600;
   color: var(--text-muted);
 }
 
@@ -902,10 +886,8 @@ const OVERLAY_CSS = `/* The gate and status badge's own tokens, declared on thei
 
 #intention-root .int-focus-eyebrow {
   margin: 0 0 6px;
-  font-size: 10px;
-  font-weight: 700;
-  letter-spacing: 0.14em;
-  text-transform: uppercase;
+  font-size: 12px;
+  font-weight: 600;
   color: var(--text-muted);
 }
 
@@ -1006,6 +988,7 @@ let matchedIntention = null;
 // is a coach behind it. Null means "not asked yet", which is treated as "there
 // may well be one" — the offer is withdrawn only on a route we know is locked.
 let matchedAccessRoute = null;
+let matchedAiMode = true;
 let matchedAutoJudgeYouTube = true;
 let plannedEventEndTimer = null;
 let scheduleStartTimer = null;
@@ -1568,7 +1551,8 @@ function applyCheckResult(response) {
   matchedDomain = response.matchedDomain;
   matchedIntention = response.intention || null;
   matchedAccessRoute = response.accessRoute || null;
-  matchedAutoJudgeYouTube = response.autoJudgeYouTube === true;
+  matchedAiMode = response.aiMode !== false;
+  matchedAutoJudgeYouTube = matchedAiMode && response.autoJudgeYouTube === true;
   matchedTrustedAllowed = false;
   // Set before any of the branches below render: the gate's subtitle reads it.
   matchedPartId = response.partId || null;
@@ -2558,7 +2542,7 @@ function renderScopeDriftUI(session) {
   // Nothing lied to them about money; the button just spent something it
   // could not deliver on. A null route means we have not asked, which is not
   // the same as knowing, so the offer stands there.
-  if (matchedAccessRoute !== "locked") actions.appendChild(askBtn);
+  if (matchedAccessRoute !== "locked" && matchedAccessRoute !== "disabled" && matchedAiMode) actions.appendChild(askBtn);
   actions.appendChild(doneBtn);
 
   const note = document.createElement("p");
@@ -2911,15 +2895,16 @@ function renderIntentionGateUI({ mode, domain }) {
     const longerAvailable = !!(intention.longerAllowance && intention.longerAllowance.available);
     if (left > 0 || longerAvailable) {
       countEl.textContent = left <= 0 && longerAvailable
-        ? `Longer allowance available \u00b7 up to ${intention.longerAllowance.minutes} min`
+        ? `Longer allowance, up to ${intention.longerAllowance.minutes} min`
         : isDailyTime
-          ? `${left} of ${intention.dailyMinutes} minutes left today`
+          ? `${left} of ${intention.dailyMinutes} min left today`
           : mode === "checkin"
-            ? `${left} of ${opens} ${opens === 1 ? "open" : "opens"} left today · ${minutesEach} min`
-            : `Open ${used + 1} of ${opens} today · ${minutesEach} min`;
+            ? `${left} of ${opens} ${opens === 1 ? "open" : "opens"} left today, ${minutesEach} min`
+            : `Open ${used + 1} of ${opens} today, ${minutesEach} min`;
       ledeEl.textContent = mode === "checkin"
-        ? isDailyTime ? "Done, or use some of today's remaining time?" : "Done, or another open?"
-        : ownLine || "You set this intention yourself. Is this one of those times?";
+        ? isDailyTime ? "Done, or use more of today's time?" : "Done, or another open?"
+        : ownLine || "";
+      ledeEl.hidden = !ledeEl.textContent;
       let take;
       const paintTake = (state) => {
         if (!take || gatePauseLeft(pause) > 0) return;
@@ -2968,41 +2953,43 @@ function renderIntentionGateUI({ mode, domain }) {
 
     if (intention.noPasses) {
       countEl.textContent = "Never opens";
-      ledeEl.textContent = ownLine || "You set this site to stay closed.";
+      ledeEl.textContent = ownLine || "";
+      ledeEl.hidden = !ledeEl.textContent;
       button("Close", "int-solid-btn", leave);
       return;
     }
 
     countEl.textContent = isDailyTime
       ? intention.visitMinutesMax === 0 && intention.minutesLeft > 0
-        ? "No time left for a visit today"
-        : `All ${intention.dailyMinutes} minutes used today`
+        ? "No time left today"
+        : `All ${intention.dailyMinutes} min used today`
       : opens === 0
-      ? "Blocked · no opens"
+      ? "Blocked"
       : `All ${opens} ${opens === 1 ? "open" : "opens"} used today`;
 
+    if (!matchedAiMode || matchedAccessRoute === "disabled") {
+      ledeEl.textContent = ownLine || (opens === 0 && !isDailyTime ? "Blocked." : "Today's allowance is used.");
+      ledeEl.hidden = !ledeEl.textContent;
+      button(mode === "checkin" ? "I'm done" : "Close", "int-solid-btn", leave);
+      return;
+    }
+
     if (matchedAccessRoute === "locked") {
-      ledeEl.textContent = isDailyTime
-        ? "Today's time is used. More time means talking to the coach, which needs coaching credit or your own API key."
-        : opens === 0
-        ? "You chose not to open this at all. Getting past that means talking to the coach, which needs coaching credit or your own API key."
-        : "That was today's intention. More time today means talking to the coach, which needs coaching credit or your own API key.";
+      ledeEl.textContent = "More time needs coaching credit or an API key.";
+      ledeEl.hidden = false;
       button("Top up", "int-solid-btn", () => {
         chrome.runtime.sendMessage({ action: "openOptions", section: "unlock" });
       });
     } else {
-      ledeEl.textContent = ownLine ? ownLine : isDailyTime
-        ? "Today's time is used. If something genuinely needs more, you can make your case to the coach."
-        : opens === 0
-        ? "You chose not to open this at all. If something genuinely needs it, you can make your case to the coach."
-        : "That was today's intention. If something genuinely needs more, you can make your case to the coach.";
+      ledeEl.textContent = ownLine || "";
+      ledeEl.hidden = !ledeEl.textContent;
       const ask = button("Ask the coach", "int-solid-btn", () => renderChatUI({ mode, domain }));
       holdForGatePause(ask, pause, () => {
         ask.disabled = false;
         ask.textContent = "Ask the coach";
       });
     }
-    button(mode === "checkin" ? "I'm done after all" : "Close", "int-secondary", leave);
+    button(mode === "checkin" ? "I'm done" : "Close", "int-outline-btn", leave);
   };
 
   paint(matchedIntention || { opens: 0, minutesEach: 10, opensUsed: 0 });
@@ -3014,6 +3001,8 @@ function renderIntentionGateUI({ mode, domain }) {
       if (chrome.runtime.lastError || !resp || !resp.intention) return;
       if (!document.body.contains(root)) return;
       matchedIntention = resp.intention;
+      if (resp.aiMode === false) matchedAiMode = false;
+      else if (resp.aiMode === true) matchedAiMode = true;
       if (resp.lastPass && resp.lastPass.reason) lastPassReason = resp.lastPass.reason;
       paint(resp.intention);
     });
@@ -3024,6 +3013,7 @@ function renderIntentionGateUI({ mode, domain }) {
   // to today's gate whenever offline, locked, disabled, or not a video.
   if (
     mode === "gate" &&
+    matchedAiMode &&
     matchedAutoJudgeYouTube &&
     typeof renderVideoJudgeCard === "function" &&
     typeof hostOnDomain === "function" &&

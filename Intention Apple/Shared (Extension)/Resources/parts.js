@@ -613,6 +613,21 @@ function sanitizePartRule(raw) {
   }
 }
 
+// A rule that blocks at least everything either of two rules blocks, for
+// merging two devices' copies (sync-merge.js). null is the whole target.
+// 'only' blocks the listed parts, so both lists; 'except' blocks everything
+// else, so only what both leave open. One of each has no safe combination
+// short of the whole target.
+function strictestPartRule(a, b) {
+  const x = sanitizePartRule(a);
+  const y = sanitizePartRule(b);
+  if (x.scope === 'all' || x.scope !== y.scope) return null;
+  const parts = x.scope === 'only'
+    ? [...new Set([...x.parts, ...y.parts])]
+    : x.parts.filter(part => y.parts.includes(part));
+  return parts.length ? { scope: x.scope, parts } : null;
+}
+
 // THE matcher: should the coach appear on this URL, given this target's rule?
 //
 // Returns { gated, partId, scope }. `gated` is the answer; `partId` is the

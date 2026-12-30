@@ -161,6 +161,7 @@ class AccessibilityDisclosureActivity : AppCompatActivity() {
         scrollContent.addView(makeBullet(R.string.a11y_disclosure_reads_app))
         scrollContent.addView(makeBullet(R.string.a11y_disclosure_reads_browser))
         scrollContent.addView(makeBullet(R.string.a11y_disclosure_reads_parts))
+        scrollContent.addView(makeBullet(R.string.a11y_disclosure_reads_tab_covers))
         scrollContent.addView(makeBullet(R.string.a11y_disclosure_reads_settings))
         scrollContent.addView(makeBullet(R.string.a11y_disclosure_reads_installs))
 

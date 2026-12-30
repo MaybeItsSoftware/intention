@@ -1415,8 +1415,8 @@ describe('the black and white control', () => {
   const HOURS = { days: [1], startMinutes: 540, endMinutes: 1020 };
 
   it('is on or off without a schedule, and offers the hours with one', () => {
-    expect(build({ maxGrants: 2 }).children.map(o => o.textContent)).toEqual(['Off', 'On']);
-    expect(build({ maxGrants: 2, schedule: HOURS }).children.map(o => o.value)).toEqual(['', 'hours', 'always']);
+    expect(build({ maxGrants: 2 }).options.map(o => o.textContent)).toEqual(['Off', 'On']);
+    expect(build({ maxGrants: 2, schedule: HOURS }).options.map(o => o.value)).toEqual(['', 'hours', 'always']);
     // Set for the hours, then the hours were taken away: it is simply on.
     expect(build({ maxGrants: 2, grayscale: 'hours' }).value).toBe('always');
   });
@@ -1453,5 +1453,97 @@ describe('the never-open switch', () => {
     expect(saved).toHaveLength(1);
     expect(gates[0]).toMatchObject({ changeType: 'allow_passes', domain: 'x.com', newValue: null });
     expect(on.checked).toBe(true);
+  });
+});
+
+describe('Android per-app tab covers', () => {
+  const buildBody = (target, label, entry, kind) => {
+    const li = makeElement('li');
+    const fields = makeElement('div');
+    ctx.buildRowBody({
+      li, fields, target, label, limitInfo: entry, kind, serviceReasons: {}, rerender: async () => {}
+    });
+    return li;
+  };
+  const allText = (node) => {
+    if (!node) return '';
+    return [node.textContent || '', ...(node.children || []).map(allText)].join(' ');
+  };
+
+  it('offers Hide Shorts tab and Hide Reels tab only on Android, never on iOS or the web', () => {
+    // Web: no native bridge
+    ctx.window.intentionApps = undefined;
+    ctx.window.intentionScreenTime = undefined;
+    expect(ctx.tabCoverAvailableFor('com.google.android.youtube')).toBe(false);
+    expect(ctx.tabCoverAvailableFor('com.instagram.android')).toBe(false);
+    expect(find(buildBody('youtube.com', 'YouTube', { maxGrants: 2 }, ctx.ROW_KINDS.domain), 'row-tab-cover')).toBeUndefined();
+
+    // iOS: Screen Time bridge, no Android bridge
+    ctx.window.intentionScreenTime = {};
+    expect(ctx.tabCoverAvailableFor('com.google.android.youtube')).toBe(false);
+    expect(find(buildBody('com.google.android.youtube', 'YouTube', { maxGrants: 2 }, ctx.ROW_KINDS.app), 'row-tab-cover')).toBeUndefined();
+
+    // Android: offered for YouTube and Instagram, not for other apps or websites
+    ctx.window.intentionApps = {};
+    expect(ctx.tabCoverAvailableFor('com.google.android.youtube')).toBe(true);
+    expect(ctx.tabCoverAvailableFor('com.instagram.android')).toBe(true);
+    expect(ctx.tabCoverAvailableFor('com.reddit.frontpage')).toBe(false);
+    expect(find(buildBody('com.reddit.frontpage', 'Reddit', { maxGrants: 2 }, ctx.ROW_KINDS.app), 'row-tab-cover')).toBeUndefined();
+    expect(find(buildBody('youtube.com', 'YouTube', { maxGrants: 2 }, ctx.ROW_KINDS.domain), 'row-tab-cover')).toBeUndefined();
+
+    const ytField = find(buildBody('com.google.android.youtube', 'YouTube', { maxGrants: 2 }, ctx.ROW_KINDS.app), 'row-tab-cover');
+    expect(ytField).toBeDefined();
+    expect(allText(ytField)).toContain('Hide Shorts tab');
+
+    const igField = find(buildBody('com.instagram.android', 'Instagram', { maxGrants: 2 }, ctx.ROW_KINDS.app), 'row-tab-cover');
+    expect(igField).toBeDefined();
+    expect(allText(igField)).toContain('Hide Reels tab');
+  });
+
+  it('turns on at once (off by default) and asks before turning off', async () => {
+    ctx.window.intentionApps = {};
+    config.blockedApps = ['com.google.android.youtube'];
+    config.appLimits = { 'com.google.android.youtube': { maxGrants: 2 } };
+
+    const offField = ctx.buildRowTabCoverField('com.google.android.youtube', 'YouTube', config.appLimits['com.google.android.youtube'], async () => {});
+    const offInput = offField.children[0].children[0];
+    expect(offInput.checked).toBe(false);
+    offInput.checked = true;
+    await fire(offInput, 'change');
+    expect(gates).toEqual([]);
+    expect(saved[0].appLimits['com.google.android.youtube']).toEqual({ maxGrants: 2, hideTab: true });
+
+    config.appLimits['com.google.android.youtube'] = { maxGrants: 2, hideTab: true };
+    const onField = ctx.buildRowTabCoverField('com.google.android.youtube', 'YouTube', config.appLimits['com.google.android.youtube'], async () => {});
+    const onInput = onField.children[0].children[0];
+    expect(onInput.checked).toBe(true);
+    onInput.checked = false;
+    await fire(onInput, 'change');
+    expect(saved).toHaveLength(1);
+    expect(gates[0]).toMatchObject({
+      isApp: true,
+      changeType: 'loosen_app_tab_cover',
+      domain: 'com.google.android.youtube',
+      newValue: false
+    });
+    expect(onInput.checked).toBe(true);
+
+    expect(ctx.describePendingChange({
+      changeType: 'loosen_app_tab_cover',
+      domain: 'com.google.android.youtube',
+      newValue: false
+    }, { 'com.google.android.youtube': 'YouTube' })).toBe('YouTube: show Shorts tab');
+  });
+
+  it('matches the package set in TabCovers.kt', () => {
+    const src = readFileSync(
+      new URL('../Intention Android/app/src/main/java/uk/co/maybeitssoftware/intention/TabCovers.kt', import.meta.url),
+      'utf8'
+    );
+    const ytMatch = src.match(/YOUTUBE_PACKAGE\s*=\s*"([^"]+)"/);
+    const igMatch = src.match(/INSTAGRAM_PACKAGE\s*=\s*"([^"]+)"/);
+    expect([ytMatch && ytMatch[1], igMatch && igMatch[1]].sort()).toEqual(
+      Object.keys(ctx.APP_TAB_COVERS).sort()
+    );
   });
 });
