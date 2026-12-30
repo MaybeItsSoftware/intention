@@ -83,7 +83,11 @@ async function reconcileEntitlement(entitlement, route) {
     return recoverStrandedCredit(entitlement, { route });
   }
   const stale = entitlement.pendingVerification || !entitlement.token;
-  if (!stale) return entitlement;
+  if (!stale) {
+    const link = await linkDeviceRecovery(entitlement, await currentBackendUrl(), { route });
+    if (link) await patchEntitlement(link);
+    return entitlement;
+  }
   const backendUrl = await currentBackendUrl();
   const refreshed = await refreshEntitlement(entitlement, backendUrl, { route });
   if (refreshed && entitlementSignature(refreshed) !== entitlementSignature(entitlement)) {

@@ -199,6 +199,8 @@ class WebAppInterface(
             JSONObject()
                 .put("token", token)
                 .put("restored", BillingManager.accountTokenRestored())
+                // Absent when null. See DeviceRecoveryId.
+                .put("recovery", BillingManager.recoveryToken())
         )
     }
 

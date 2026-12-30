@@ -9,6 +9,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.provider.Settings
 import android.util.Log
 import com.android.billingclient.api.BillingClient
 import com.android.billingclient.api.BillingClientStateListener
@@ -78,10 +79,10 @@ object BillingManager : PurchasesUpdatedListener {
     // to a new one), which is the gap Auto Backup leaves: Auto Backup only
     // runs about once a day and restores only at install, so a same-day
     // reinstall — every Play internal-testing reinstall, for a start — minted
-    // a fresh id and orphaned the paid balance. Both appear to depend on the
-    // phone's backup being on: a phone with it off came back from a reinstall
-    // with a new id (December 2026). There billing.js can only offer a support
-    // code. Renaming this string orphans every balance it was protecting.
+    // a fresh id and orphaned the paid balance. Both need the
+    // phone's backup to be on: a phone with it off came back from a reinstall
+    // with a new id (December 2026). DeviceRecoveryId covers that case.
+    // Renaming this string orphans every balance it was protecting.
     private const val BLOCKSTORE_ACCOUNT_KEY = "uk.co.maybeitssoftware.intention.billing_account_id"
     private const val BLOCKSTORE_TIMEOUT_SECONDS = 5L
     @Volatile private var blockStoreSynced = false
@@ -473,6 +474,17 @@ object BillingManager : PurchasesUpdatedListener {
         return stableAccountId(context)
     }
 
+    /**
+     * This device's re-derivable id (DeviceRecoveryId), or null. The same as
+     * accountToken() on an install that minted its id this way; different on
+     * one that still has a random id, or one restored from a backup or Block
+     * Store. The web layer sends both, which is what links them.
+     */
+    fun recoveryToken(): String? = appContext?.let { deviceRecoveryId(it) }
+
+    private fun deviceRecoveryId(context: Context): String? =
+        DeviceRecoveryId.from(Settings.Secure.getString(context.contentResolver, Settings.Secure.ANDROID_ID))
+
     /** Local view of billing state; the backend balance stays the authority. */
     fun status(callback: (JSONObject) -> Unit) {
         callback(JSONObject().put("available", true).put("entitled", false))
@@ -521,6 +533,9 @@ object BillingManager : PurchasesUpdatedListener {
                     // for a bought one Play's own value wins and this is
                     // ignored.
                     .put("accountToken", accountToken())
+                    // Links this purchase's balance to the id a reinstall can
+                    // work out again. put() drops the key when it is null.
+                    .put("recoveryToken", recoveryToken())
                     .put(
                         "receipt",
                         JSONObject()
@@ -608,7 +623,9 @@ object BillingManager : PurchasesUpdatedListener {
                 settledAccountId = lookup.id
                 return lookup.id
             }
-            val newId = UUID.randomUUID().toString()
+            // Derived, so that a reinstall with backup off mints the same one.
+            // Random only where the device has no usable ANDROID_ID.
+            val newId = deviceRecoveryId(context) ?: UUID.randomUUID().toString()
             val now = System.currentTimeMillis()
             // Stamped only when the id is minted, never on a read, and never
             // back-filled onto an id that predates this field. Back-filling

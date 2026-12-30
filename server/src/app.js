@@ -8,7 +8,8 @@ import {
   adjustBalance, getBalanceMicros, markCredited,
   getCreditRecord, refundTopUp, hasBalanceRecord,
   getTokenVersion, bumpTokenVersion, getSandboxCreditMicros, addSandboxCreditMicros,
-  getSandboxDailyMicros, addSandboxDailyMicros, inBatch, forgetSubject, StoreError, store
+  getSandboxDailyMicros, addSandboxDailyMicros, inBatch, forgetSubject,
+  linkRecovery, recoverySubjects, StoreError, store
 } from './store.js';
 import { reports as defaultReports } from './reports.js';
 import { callCoachLLM, UpstreamError } from './llm.js';
@@ -363,7 +364,10 @@ async function verifyEndpoint(body, headers, deps, backing) {
   // buyer's own appAccountToken, so possessing it already resolves to their
   // subject on the line above.
   const subject = await creditTopUp(platform, attested, result, backing, deps);
-  return json(200, entitlementResponse(subject, platform, result.productId, backing, { src: 'store' }));
+  return json(200, {
+    ...entitlementResponse(subject, platform, result.productId, backing, { src: 'store' }),
+    ...recoveryLink(body, platform, subject, backing)
+  });
 }
 
 // A bearer on /v1/entitlement/verify is optional and advisory, so every way of
@@ -400,8 +404,41 @@ function refreshEndpoint(body, backing) {
   const claims = assertTokenCurrent(verifyToken(body?.token, config.tokenSecret), backing);
   // src rides along unchanged: a refresh proves the token is still live, not
   // that the session behind it got any stronger.
-  return json(200, entitlementResponse(claims.sub, claims.platform, claims.productId, backing,
-    { src: claims.src, priorClaims: claims }));
+  return json(200, {
+    ...entitlementResponse(claims.sub, claims.platform, claims.productId, backing,
+      { src: claims.src, priorClaims: claims }),
+    ...recoveryLink(body, claims.platform, claims.sub, backing)
+  });
+}
+
+// Links the id this device can work out again after a reinstall
+// (`recoveryToken`) to the balance the caller has just proved is theirs, with
+// a signed token on refresh or a store receipt on verify. That order is the
+// security of it: naming someone else's device can only point that device at
+// the caller's own balance, never the caller at theirs. /recover, which has no
+// proof, never links.
+//
+// `recoveryLinked` is only sent when asked, and an older client ignores it.
+function recoveryLink(body, platform, subject, backing) {
+  const recoveryToken = assertedAccountToken(body?.recoveryToken);
+  if (!recoveryToken) return {};
+  const hash = subjectFor(platform, recoveryToken);
+  // The derived id already is the account id: found without a link.
+  return { recoveryLinked: hash === subject || linkRecovery(hash, subject, backing) };
+}
+
+// Every balance the ids in a recover or delete request lead to: each id's own,
+// and any linked to it. Nothing here writes.
+function recoverableSubjects(platform, body, asserted, backing) {
+  const ids = [asserted, assertedAccountToken(body?.recoveryToken)].filter(Boolean);
+  const subjects = new Set();
+  for (const id of ids.flatMap(accountTokenCandidates)) {
+    const own = subjectFor(platform, id);
+    for (const subject of [own, ...recoverySubjects(own, backing)]) {
+      if (hasBalanceRecord(subject, backing)) subjects.add(subject);
+    }
+  }
+  return [...subjects];
 }
 
 // Credits a top-up exactly once per store purchase (keyed by the
@@ -736,12 +773,13 @@ function recoverEndpoint(body, backing, limiter, ip) {
     return json(400, { error: 'accountToken is required', code: 'bad_request' });
   }
 
-  for (const candidate of accountTokenCandidates(asserted)) {
-    const subject = subjectFor(platform, candidate);
-    if (hasBalanceRecord(subject, backing)) {
-      logEvent('entitlement_recover', { subject, platform });
-      return json(200, entitlementResponse(subject, platform, '', backing, { src: 'account' }));
-    }
+  const found = recoverableSubjects(platform, body, asserted, backing);
+  if (found.length) {
+    // The one with money on it: a spent balance must not hide a live one.
+    const subject = found.reduce((best, s) =>
+      (getBalanceMicros(s, backing) > getBalanceMicros(best, backing) ? s : best));
+    logEvent('entitlement_recover', { subject, platform });
+    return json(200, entitlementResponse(subject, platform, '', backing, { src: 'account' }));
   }
 
   // The subject, not the UUID: the UUID alone is what recovery accepts.
@@ -778,9 +816,7 @@ function deleteEndpoint(body, backing, limiter, ip, reportStore) {
   let deleted = false;
   let purchases = 0;
   let reportsRemoved = 0;
-  for (const candidate of accountTokenCandidates(asserted)) {
-    const subject = subjectFor(platform, candidate);
-    if (!hasBalanceRecord(subject, backing)) continue;
+  for (const subject of recoverableSubjects(platform, body, asserted, backing)) {
     const result = forgetSubject(subject, backing);
     deleted = true;
     purchases += result.purchases;

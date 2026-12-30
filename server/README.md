@@ -58,10 +58,10 @@ key can't fill a gap.
 |-------|------|---------|
 | `GET /health` | — | Liveness |
 | `GET /health/ai` | — | AI readiness probe: tiny tool-less call through the configured LLM (6s timeout) → 200 `{ ok: true }` or 503 `llm_unavailable` |
-| `POST /v1/entitlement/verify` | — | `{ platform, receipt, accountToken? }` → credits the top-up (once), returns entitlement + token |
-| `POST /v1/entitlement/refresh` | — | `{ token }` → re-checked token, live balance (never re-grants) |
-| `POST /v1/entitlement/recover` | — | `{ platform, accountToken }` → entitlement + token for a balance that already exists, or 404 `no_balance_for_account` |
-| `POST /v1/entitlement/delete` | — | `{ platform, accountToken }` → the in-app "Delete my coaching data". Deletes the balance and sandbox ledger, strips the subject and purchase token from its purchase records (the order-id keys stay, so a receipt can't be credited twice), drops its coach reports, and revokes its tokens. `{ deleted: false }` when nothing is on file, which counts toward recover's miss lockout |
+| `POST /v1/entitlement/verify` | — | `{ platform, receipt, accountToken?, recoveryToken? }` → credits the top-up (once), returns entitlement + token |
+| `POST /v1/entitlement/refresh` | — | `{ token, recoveryToken? }` → re-checked token, live balance (never re-grants) |
+| `POST /v1/entitlement/recover` | — | `{ platform, accountToken, recoveryToken? }` → entitlement + token for a balance that already exists, or 404 `no_balance_for_account` |
+| `POST /v1/entitlement/delete` | — | `{ platform, accountToken, recoveryToken? }` → the in-app "Delete my coaching data". Deletes the balance and sandbox ledger, strips the subject and purchase token from its purchase records (the order-id keys stay, so a receipt can't be credited twice), drops its coach reports, and revokes its tokens. `{ deleted: false }` when nothing is on file, which counts toward recover's miss lockout |
 | `POST /v1/chat` | Bearer | `{ system, messages, tools }` → `{ text, toolCalls, balanceMicros, balanceGbp }` |
 | `POST /v1/webhooks/apple` | Apple JWS | App Store Server Notifications V2 (refund/revocation clawback) |
 | `POST /v1/webhooks/google` | Token / PubSub | Google Play RTDN (refund/cancellation clawback) |
@@ -93,7 +93,7 @@ query stops returning it, and Apple's `currentEntitlements` excludes
 consumables by design — so once a device is reinstalled or replaced there is
 no receipt left for `/v1/entitlement/verify` to check, and no live token for
 `/v1/entitlement/refresh` to renew. Without a way back in, paid credit is
-orphaned. One route exists for that, and it covers a reinstall on the same
+orphaned. These routes exist for that, and they cover a reinstall on the same
 device, not a lost one:
 
 - **The account id survived.** Apple keeps it in the Keychain
@@ -107,6 +107,16 @@ device, not a lost one:
   in front of it, and the endpoint **writes nothing on either the hit or the
   miss path** — a miss that created a zero balance would make every later
   guess of that UUID succeed.
+
+- **Android with backup off.** Nothing the app stores survives, so the app
+  derives the same id again: a hash of `ANDROID_ID` (`DeviceRecoveryId.kt`),
+  which survives an uninstall but not a factory reset or a change of signing
+  key. New installs use it as their account id. An install that already had a
+  random id sends the derived one as `recoveryToken` on `/verify` and
+  `/refresh`, and the server keeps a `recovery:` link from its hash to that
+  balance. Links are only made there, where a receipt or signed token has
+  proved the balance is the caller's, so nobody can point their own device at
+  someone else's credit. `/recover` follows links but never makes one.
 
 If nothing survived — a new device, or a wiped one without its backup — the
 credit is gone. There is no account, email or code behind a balance.
