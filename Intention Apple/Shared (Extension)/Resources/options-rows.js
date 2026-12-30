@@ -1923,6 +1923,61 @@ function buildRowHideUiField(target, label, limitInfo, rerender) {
   return field;
 }
 
+// Android-only per-app tab cover: covers the Shorts or Reels tab button with
+// an opaque accessibility overlay regardless of passes or blocking hours.
+// Never offered on iOS or the web (requires the Android bridge).
+function tabCoverAvailableFor(target) {
+  const host = typeof window === 'undefined' ? {} : window;
+  return !!host.intentionApps && !!tabCoverForApp(target);
+}
+
+function buildRowTabCoverField(target, label, limitInfo, rerender) {
+  const cover = tabCoverForApp(target);
+  const on = hasTabCover(limitInfo, target);
+  const wrap = document.createElement('div');
+  wrap.className = 'row-field row-tab-cover';
+
+  const checkLabel = document.createElement('label');
+  checkLabel.className = 'row-checkbox';
+  const input = document.createElement('input');
+  input.type = 'checkbox';
+  input.checked = on;
+  input.addEventListener('change', async () => {
+    if (!on) {
+      const { appLimits = {} } = await getConfig();
+      const before = appLimits[target] || limitInfo || {};
+      await sendBg({
+        action: 'saveSettings',
+        config: { appLimits: { ...appLimits, [target]: { ...before, hideTab: true } } }
+      });
+      await rerender();
+      return;
+    }
+    input.checked = true;
+    requestLoosening({
+      isApp: true,
+      appLabel: label,
+      changeType: 'loosen_app_tab_cover',
+      domain: target,
+      currentValue: cover.tabName,
+      newValue: false,
+      title: `Show the ${cover.tabName} in ${label}?`,
+      subtitle: `The ${cover.tabName} stays covered even during passes and outside blocking hours.`,
+      onApproved: rerender
+    });
+  });
+  const text = document.createElement('span');
+  text.textContent = cover.label;
+  checkLabel.append(input, text);
+
+  const helper = document.createElement('p');
+  helper.className = 'row-parts-helper';
+  helper.textContent = `Covers the ${cover.tabName} button in ${label}, even during passes and outside blocking hours.`;
+
+  wrap.append(checkLabel, helper);
+  return wrap;
+}
+
 // The switch for a site that never opens (neverOpens in rules.js).
 function buildRowNoPassesField(target, label, limitInfo, rerender) {
   const on = neverOpens(limitInfo);
@@ -2028,6 +2083,9 @@ function buildRowBody({ li, fields, target, label, limitInfo, kind, serviceReaso
   // block applies at all, so it binds whatever the intention says.
   if (kind.hasParts) {
     more.appendChild(buildRowPartsField(target, label, limitInfo, kind, rerender));
+  }
+  if (kind.isApp && tabCoverAvailableFor(target)) {
+    more.appendChild(buildRowTabCoverField(target, label, limitInfo, rerender));
   }
   if (!kind.isApp && hideUiSupportedFor(target)) {
     more.appendChild(buildRowHideUiField(target, label, limitInfo, rerender));

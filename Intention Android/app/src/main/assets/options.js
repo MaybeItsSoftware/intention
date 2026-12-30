@@ -1624,6 +1624,10 @@ function describePendingChange(p, labels) {
     case 'allow_passes': return `${name} can be opened again`;
     case 'loosen_grayscale': return `${name}: ${describeGrayscale(p.newValue)}`;
     case 'loosen_hide_ui': return `${name}: ${describeHideUiForHuman(p.newValue, name, p.domain)}`;
+    case 'loosen_app_tab_cover': {
+      const cover = tabCoverForApp(p.domain);
+      return `${name}: show ${cover ? cover.tabName : 'hidden tab'}`;
+    }
     case 'disable_all': return 'Clear all blocking rules';
     case 'decrease_leave_delay': return `Cool-off: ${formatLeaveDelay(p.newValue) || 'none'}`;
     case 'shorten_gate_pause': return normalizeGatePause(p.newValue)
@@ -2277,6 +2281,7 @@ function renderApps(apps, limits = {}, labels = {}, serviceReasons = {}) {
   const rerender = async () => {
     const state = await getConfig();
     renderApps(state.blockedApps || [], state.appLimits || {}, state.appLabels || {}, state.serviceReasons || {});
+    renderPendingChanges(state);
   };
   for (const pkg of apps) {
     const name = labels[pkg] || pkg;

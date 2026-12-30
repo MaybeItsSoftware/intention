@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.BroadcastReceiver
 import android.content.Intent
 import android.content.IntentFilter
+import android.content.res.Configuration
 import android.media.AudioManager
 import android.os.PowerManager
 import android.os.Handler
@@ -203,6 +204,7 @@ class IntentionAccessibilityService : AccessibilityService() {
                 lastActivePackage = null
                 ForegroundPass.sync(applicationContext, null)
                 SessionOverlay.hide(applicationContext)
+                tabCoverOverlay.hide()
                 cancelExpiryRecheck()
             } else if (intent.action == Intent.ACTION_SCREEN_ON) {
                 recheckForeground()
@@ -304,6 +306,7 @@ class IntentionAccessibilityService : AccessibilityService() {
     private var lastCaughtSignature: String? = null
     private var lastCaughtAt = 0L
     private var caughtSinceRecorded = 0
+    private val tabCoverOverlay by lazy { TabCoverOverlay(this) }
 
     override fun onCreate() {
         super.onCreate()
@@ -357,6 +360,7 @@ class IntentionAccessibilityService : AccessibilityService() {
             SessionOverlay.sync(applicationContext, target)
             sweepInstalledApps()
         }
+        tabCoverOverlay.start()
         returnToSetupIfAsked()
     }
 
@@ -431,6 +435,7 @@ class IntentionAccessibilityService : AccessibilityService() {
         // are covered — onUnbind runs when accessibility is switched off,
         // onDestroy when the process is going.
         SessionOverlay.hide(applicationContext)
+        tabCoverOverlay.destroy()
         super.onDestroy()
     }
 
@@ -440,7 +445,13 @@ class IntentionAccessibilityService : AccessibilityService() {
         unregisterReceivers()
         ForegroundPass.sync(applicationContext, null)
         SessionOverlay.hide(applicationContext)
+        tabCoverOverlay.destroy()
         return super.onUnbind(intent)
+    }
+
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        tabCoverOverlay.onConfigurationChanged()
     }
 
     private fun unregisterReceivers() {
@@ -491,7 +502,20 @@ class IntentionAccessibilityService : AccessibilityService() {
     }
 
     private fun handleAccessibilityEvent(event: AccessibilityEvent) {
-        if (!A11yConsent.serviceAllowed(this)) return
+        if (!A11yConsent.serviceAllowed(this)) {
+            tabCoverOverlay.hide()
+            return
+        }
+        // Tab covers listen to window-stack changes (keyboard, shade, rotation)
+        // as well as window-state and content changes, and apply regardless of
+        // passes, blocking hours, or the quiet-app fast path below.
+        try {
+            tabCoverOverlay.onAccessibilityEvent(event)
+        } catch (e: Exception) {
+            Log.e(TAG, "Error updating tab cover; carrying on", e)
+            recordCaught("updating tab cover", e)
+        }
+
         val eventType = event.eventType
         if (eventType != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED &&
             eventType != AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED
@@ -653,6 +677,7 @@ class IntentionAccessibilityService : AccessibilityService() {
     override fun onInterrupt() {
         Log.d(TAG, "Accessibility Service Interrupted")
         ServiceHealth.recordEvent(this, "service interrupted")
+        tabCoverOverlay.hide()
     }
 
     // adb shell dumpsys activity service uk.co.maybeitssoftware.intention/.IntentionAccessibilityService
@@ -665,6 +690,7 @@ class IntentionAccessibilityService : AccessibilityService() {
         writer.println("Last seen hosts: $lastSeenHost")
         writer.println("Hosts awaiting a fresh check: $hostRecheck")
         writer.println("Expiry recheck armed for: $expiryArmedFor")
+        writer.println("Tab cover: ${tabCoverOverlay.dumpSummary()}")
         writer.flush()
     }
 
@@ -866,7 +892,11 @@ class IntentionAccessibilityService : AccessibilityService() {
     // the next app switch or navigation.
     fun recheckForeground() {
         cancelExpiryRecheck()
-        if (!A11yConsent.serviceAllowed(this)) return
+        if (!A11yConsent.serviceAllowed(this)) {
+            tabCoverOverlay.hide()
+            return
+        }
+        tabCoverOverlay.recheck()
         // Whatever the last event concluded is stale now; the next one looks.
         lastActivePackage = null
         val root = rootInActiveWindow

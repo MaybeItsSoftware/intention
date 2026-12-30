@@ -7806,3 +7806,40 @@ it("counts the running pass in an opens site's minutes today", async () => {
     activeSessions: { 'tab:1:x.com': { domain: 'x.com', startTime: Date.now() - 4 * 60000, intervalMinutes: 10 } } } });
   expect(await ctx.getIntention('x.com')).toMatchObject({ minutesUsed: 10, opensLeft: 1 });
 });
+
+describe('Android tab covers in storage and direction guard', () => {
+  const YT = 'com.google.android.youtube';
+  const seed = (extra = {}) => ({
+    ...CONFIGURED,
+    setupComplete: true,
+    blockedApps: [YT],
+    appLimits: { [YT]: { maxGrants: 2, passMinutes: 10 } },
+    ...extra
+  });
+
+  it('is off by default, strips unsupported packages, saves turning on at once, and holds turning off until approved/tomorrow', async () => {
+    const { ctx, chrome } = loadBackground({ seed: seed() });
+    const isCovered = () => chrome.storage._store.appLimits[YT]?.hideTab === true;
+    expect(isCovered()).toBe(false);
+
+    // Unsupported package has hideTab stripped cleanly.
+    await ctx.saveSettings({ appLimits: { [YT]: { maxGrants: 2, passMinutes: 10, hideTab: true }, 'com.reddit.frontpage': { maxGrants: 2, hideTab: true } } });
+    expect(isCovered()).toBe(true);
+    expect(chrome.storage._store.appLimits['com.reddit.frontpage']).toEqual({ maxGrants: 2 });
+
+    // Turning off via raw saveSettings (or omitting the entry) is held back.
+    await ctx.saveSettings({ appLimits: { [YT]: { maxGrants: 2, passMinutes: 10 } } });
+    expect(isCovered()).toBe(true);
+    await ctx.saveSettings({ appLimits: {} });
+    expect(isCovered()).toBe(true);
+
+    // Restoring a backup without hideTab keeps it on today and queues loosen_app_tab_cover.
+    await ctx.importBlocklist({ blockedDomains: [], blockedApps: [YT], appLimits: { [YT]: { maxGrants: 2, passMinutes: 10 } } });
+    expect(isCovered()).toBe(true);
+    expect(chrome.storage._store.pendingChanges.map(p => p.changeType)).toEqual(['loosen_app_tab_cover']);
+
+    // Once due, applyDuePendingChanges turns it off cleanly (deletes hideTab).
+    await ctx.applyDuePendingChanges(Date.now() + 2 * 86400000);
+    expect(chrome.storage._store.appLimits[YT]).toEqual({ maxGrants: 2, passMinutes: 10 });
+  });
+});

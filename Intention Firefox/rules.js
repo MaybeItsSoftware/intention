@@ -105,6 +105,26 @@ function neverOpens(entry) {
   return !!entry && entry.noPasses === true;
 }
 
+// TAB COVERS (Android only) — opaque accessibility overlay over the Shorts or
+// Reels tab button in the native app, active regardless of passes or blocking
+// hours. Off by default (`hideTab` absent); absent when off so untouched
+// entries stay byte-identical. Matches TabCovers.RULES in Android Kotlin.
+const APP_TAB_COVERS = {
+  'com.google.android.youtube': { label: 'Hide Shorts tab', tabName: 'Shorts tab' },
+  'com.instagram.android': { label: 'Hide Reels tab', tabName: 'Reels tab' }
+};
+
+function tabCoverForApp(target) {
+  if (typeof target !== 'string') return null;
+  return Object.prototype.hasOwnProperty.call(APP_TAB_COVERS, target)
+    ? APP_TAB_COVERS[target]
+    : null;
+}
+
+function hasTabCover(entry, target) {
+  return !!entry && entry.hideTab === true && (!target || !!tabCoverForApp(target));
+}
+
 // The intention a target is actually held to.
 function intentionInForce(entry) {
   return neverOpens(entry)

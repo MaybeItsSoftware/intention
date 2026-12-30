@@ -2985,6 +2985,7 @@ button.history-more:hover { background: none; color: var(--ink); }
 
 .row-never-opens { margin: 0; color: var(--text-muted); }
 .row-grayscale { padding: 12px 14px; border-top: 1px solid var(--border-muted); align-items: flex-start; }
+.row-tab-cover { padding: 12px 14px; border-top: 1px solid var(--border-muted); gap: 6px; }
 .row-checkbox.row-no-passes { display: flex; margin: 0; padding: 12px 14px; border-top: 1px solid var(--border-muted); }
 
 .row-checkbox {

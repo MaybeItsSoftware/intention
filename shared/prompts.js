@@ -1624,6 +1624,11 @@ Judge whether the additions are genuine coursework, work, or real learning goals
     changeDesc = `STOP HIDING DISTRACTIONS on ${domain}. Right now: ${currentValue}. They want: ${newValue}. Those elements (recommendations, feeds, comments, Shorts, autoplay) stay hidden during passes and trusted visits to keep one intentional stop from turning into an endless chain.
 
 Judge what they want back. Bringing back comments to check a specific technical fix is different from restoring algorithmic recommendations or autoplay.`;
+  } else if (changeType === 'loosen_app_tab_cover') {
+    const tab = (typeof currentValue === 'string' && currentValue.trim()) ? currentValue.trim().slice(0, 120) : 'the hidden tab';
+    changeDesc = `STOP HIDING THE ${tab.toUpperCase()} in ${domain}. They chose to cover that tab button even during passes and outside blocking hours so they wouldn't tap into it by habit.
+
+Judge why they want the tab button uncovered today rather than waiting until tomorrow.`;
   } else if (changeType === 'allow_passes') {
     changeDesc = `LET ${domain} BE OPENED AGAIN. They set it to never open: no visits of their own and no time from you. Approving this gives them back the daily allowance they had before.`;
   } else if (changeType === 'loosen_grayscale') {

@@ -48,6 +48,16 @@ android {
     }
 
     buildTypes {
+        debug {
+            // Side-by-side test build installable beside the Play release app:
+            // ./gradlew assembleDebug -PhiderTest
+            val hiderTest = project.hasProperty("hiderTest") &&
+                project.property("hiderTest")?.toString()?.lowercase() != "false"
+            if (hiderTest) {
+                applicationIdSuffix = ".hidertest"
+                resValue("string", "app_name", "Intention Test")
+            }
+        }
         release {
             isMinifyEnabled = true
             signingConfig = signingConfigs.getByName("release")

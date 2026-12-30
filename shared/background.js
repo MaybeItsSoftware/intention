@@ -2695,10 +2695,10 @@ function sanitizeLimitsPartRules(limits) {
   const out = {};
   for (const [target, entry] of Object.entries(limits)) {
     if (!entry || typeof entry !== 'object') { out[target] = entry; continue; }
-    const withAccounts = sanitizeLimitsNoPasses(sanitizeLimitsGrayscale(sanitizeLimitsHideUi(
+    const withAccounts = sanitizeLimitsTabCover(sanitizeLimitsNoPasses(sanitizeLimitsGrayscale(sanitizeLimitsHideUi(
       sanitizeLimitsSchedule(sanitizeLimitsLongerAllowance(sanitizeLimitsRedditAllow(sanitizeLimitsAllowedAccounts(entry)))),
       target
-    )));
+    ))), target);
     if (!('scope' in withAccounts) && !('parts' in withAccounts)) { out[target] = withAccounts; continue; }
     const clean = sanitizePartRule(withAccounts);
     const next = { ...withAccounts };
@@ -2798,6 +2798,14 @@ function sanitizeLimitsGrayscale(entry) {
   return next;
 }
 
+function sanitizeLimitsTabCover(entry, target) {
+  if (!('hideTab' in entry)) return entry;
+  if (hasTabCover(entry, target)) return entry;
+  const next = { ...entry };
+  delete next.hideTab;
+  return next;
+}
+
 // The DIRECTION half of the same choke point.
 //
 // A part rule is the one field on a row whose direction is not implied by the
@@ -2865,8 +2873,20 @@ async function limitsForWrite(key, limits) {
   const storedAll = await getStorage([key, listKey]);
   const stored = storedAll[key];
   const existingTargets = new Set(Array.isArray(storedAll[listKey]) ? storedAll[listKey] : []);
-  return holdNoPassesDirection(holdGrayscaleDirection(holdHideUiDirection(holdRedditAllowDirection(holdAllowedAccountsDirection(
-    holdIntentionDirection(holdPartRuleDirection(cleaned, stored), stored, existingTargets), stored), stored), stored), stored), stored);
+  return holdTabCoverDirection(holdNoPassesDirection(holdGrayscaleDirection(holdHideUiDirection(holdRedditAllowDirection(holdAllowedAccountsDirection(
+    holdIntentionDirection(holdPartRuleDirection(cleaned, stored), stored, existingTargets), stored), stored), stored), stored), stored), stored);
+}
+
+// Turning off a tab cover waits until tomorrow or coach approval ('loosen_app_tab_cover').
+function holdTabCoverDirection(next, stored) {
+  if (!next || typeof next !== 'object') return next;
+  const out = { ...next };
+  for (const [target, prior] of Object.entries(stored && typeof stored === 'object' ? stored : {})) {
+    if (!hasTabCover(prior, target)) continue;
+    if (!out[target] || typeof out[target] !== 'object') out[target] = prior;
+    else if (!hasTabCover(out[target], target)) out[target] = { ...out[target], hideTab: true };
+  }
+  return out;
 }
 
 // Letting a site that never opens have passes again is 'allow_passes'. A map
@@ -3886,6 +3906,8 @@ function sanitizeImportedLimitsEntry(raw, isApp, target) {
     const grayscale = grayscaleOf(raw);
     if (grayscale) entry.grayscale = grayscale;
     if (neverOpens(raw)) entry.noPasses = true;
+  } else if (hasTabCover(raw, target)) {
+    entry.hideTab = true;
   }
   return entry;
 }
@@ -4083,6 +4105,9 @@ async function importBlocklist(config) {
       }
       if (!isApp && isGrayscaleLoosening(grayscaleOf(prior), grayscaleOf(candidate))) {
         deferred.push({ changeType: 'loosen_grayscale', domain: target, newValue: grayscaleOf(candidate) });
+      }
+      if (isApp && hasTabCover(prior, target) && !hasTabCover(candidate, target)) {
+        deferred.push({ changeType: 'loosen_app_tab_cover', domain: target, newValue: false });
       }
     }
     return nextMap;
@@ -6058,6 +6083,16 @@ async function applySettingChange({ domain, changeType, newValue }) {
     return { changeType, domain, domainLimits: limits, hideUi: nextHide };
   }
 
+  if (changeType === 'loosen_app_tab_cover') {
+    if (!domain || !tabCoverForApp(domain)) return null;
+    if (!hasTabCover(appLimits[domain], domain)) return null;
+    const entry = { ...appLimits[domain] };
+    delete entry.hideTab;
+    const limits = { ...appLimits, [domain]: entry };
+    await setStorage({ appLimits: limits });
+    return { changeType, domain, appLimits: limits, hideTab: false };
+  }
+
   if (changeType === 'allow_passes') {
     if (!neverOpens(domainLimits[domain])) return null;
     const entry = { ...domainLimits[domain] };
@@ -6511,7 +6546,7 @@ const DEFERRED_CHANGE_TYPES = [
   'loosen_longer_allowance', 'loosen_app_longer_allowance',
   'loosen_schedule', 'loosen_app_schedule',
   'narrow_block_scope', 'narrow_app_block_scope', 'allow_accounts', 'allow_channel_ids', 'allow_playlists',
-  'allow_reddit', 'loosen_hide_ui', 'loosen_grayscale', 'allow_passes', 'disable_all', 'decrease_leave_delay',
+  'allow_reddit', 'loosen_hide_ui', 'loosen_app_tab_cover', 'loosen_grayscale', 'allow_passes', 'disable_all', 'decrease_leave_delay',
   'increase_reason_free_minutes', 'shorten_gate_pause', 'loosen_study_profile', 'enable_auto_judge_youtube', 'enable_study_player', 'increase_study_pass_cap'
 ];
 
@@ -6617,9 +6652,10 @@ async function dropSupersededRaises(partial) {
   const sitesSchedule = changedBy('domainLimits', scheduleChanged);
   const appsSchedule = changedBy('appLimits', scheduleChanged);
   const sitesHideUi = changedBy('domainLimits', hideUiChanged);
+  const appsTabCover = changedBy('appLimits', (a, b) => !hasTabCover(a) && hasTabCover(b));
   const sitesNoPasses = changedBy('domainLimits', (a, b) => !neverOpens(a) && neverOpens(b));
   const sitesGrayscale = changedBy('domainLimits', (a, b) => grayscaleOf(a) !== grayscaleOf(b));
-  if (!sitesBase.size && !appsBase.size && !sitesLonger.size && !appsLonger.size && !sitesSchedule.size && !appsSchedule.size && !sitesHideUi.size && !sitesGrayscale.size && !sitesNoPasses.size) return;
+  if (!sitesBase.size && !appsBase.size && !sitesLonger.size && !appsLonger.size && !sitesSchedule.size && !appsSchedule.size && !sitesHideUi.size && !appsTabCover.size && !sitesGrayscale.size && !sitesNoPasses.size) return;
   await mutateStorage('pendingChanges', (current) => (Array.isArray(current) ? current : []).filter(p => !(
     p && ((p.changeType === 'increase_limit' && sitesBase.has(p.domain)) ||
           (p.changeType === 'increase_app_limit' && appsBase.has(p.domain)) ||
@@ -6628,6 +6664,7 @@ async function dropSupersededRaises(partial) {
           (p.changeType === 'loosen_schedule' && sitesSchedule.has(p.domain)) ||
           (p.changeType === 'loosen_app_schedule' && appsSchedule.has(p.domain)) ||
           (p.changeType === 'loosen_hide_ui' && sitesHideUi.has(p.domain)) ||
+          (p.changeType === 'loosen_app_tab_cover' && appsTabCover.has(p.domain)) ||
           (p.changeType === 'loosen_grayscale' && sitesGrayscale.has(p.domain)) ||
           (p.changeType === 'allow_passes' && sitesNoPasses.has(p.domain)))
   )), []);
