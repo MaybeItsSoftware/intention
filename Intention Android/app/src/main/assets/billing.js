@@ -329,6 +329,7 @@ const RECOVERY_ROUTES = ['hosted', 'locked'];
 // last resort; the token and receipt paths carry their own proof and are the
 // caller's own business either way.
 async function refreshEntitlement(entitlement, backendUrl, { route = null } = {}) {
+  if (route === 'disabled') return entitlement || null;
   if (!entitlement || (!entitlement.token && !entitlement.receipt)) return entitlement || null;
   try {
     // A receipt still waiting to be confirmed goes to /verify even when a token
@@ -434,6 +435,7 @@ async function deleteCoachingData(backendUrl) {
 //     letting it escape a caller that only asked out of opportunism is how a
 //     whole settings page once died on an offline device.
 async function attemptSilentRecovery(backendUrl, { route = null, userAsked = false } = {}) {
+  if (route === 'disabled') return null;
   if (BILLING_MODE !== 'store') return null;
   if (!userAsked && !RECOVERY_ROUTES.includes(route)) return null;
   const accountToken = await storeAccountToken();
@@ -867,16 +869,107 @@ function buildKeyRoute({ el, busy, setError, onSaveKey, onRemoveKey, onUseOwnKey
     return card;
   }
 
-  const provLabel = el('label', null, 'Provider');
-  provLabel.setAttribute('for', 'int-pw-provider');
-  const provSel = el('select');
+  const provLabel = el('span', 'int-pw-field-label', 'Provider');
+  const providerEntries = Object.entries(PROVIDERS).filter(([, cfg]) => !cfg.hosted);
+  const provSel = el('div', 'custom-select');
   provSel.id = 'int-pw-provider';
-  for (const [key, cfg] of Object.entries(PROVIDERS)) {
-    if (cfg.hosted) continue;
-    const opt = el('option', null, cfg.label);
-    opt.value = key;
-    provSel.appendChild(opt);
+  let currentProvider = providerEntries[0] ? providerEntries[0][0] : '';
+  let provOpen = false;
+  const provTrigger = el('button', 'custom-select-trigger');
+  provTrigger.type = 'button';
+  provTrigger.setAttribute('aria-haspopup', 'listbox');
+  provTrigger.setAttribute('aria-expanded', 'false');
+  provTrigger.setAttribute('aria-label', 'Provider');
+  const provText = el('span', 'custom-select-label', providerEntries[0] ? providerEntries[0][1].label : '');
+  const provCaret = el('span', 'custom-select-caret');
+  provCaret.setAttribute('aria-hidden', 'true');
+  if (typeof document.createElementNS === 'function') {
+    const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    svg.setAttribute('viewBox', '0 0 16 16');
+    svg.setAttribute('fill', 'none');
+    svg.setAttribute('stroke', 'currentColor');
+    svg.setAttribute('stroke-width', '1.8');
+    const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+    path.setAttribute('d', 'M4 6l4 4 4-4');
+    path.setAttribute('stroke-linecap', 'round');
+    path.setAttribute('stroke-linejoin', 'round');
+    svg.appendChild(path);
+    provCaret.appendChild(svg);
   }
+  provTrigger.appendChild(provText);
+  provTrigger.appendChild(provCaret);
+  const provBackdrop = el('div', 'custom-select-backdrop');
+  provBackdrop.hidden = true;
+  const provMenu = el('div', 'custom-select-menu');
+  provMenu.setAttribute('role', 'listbox');
+  provMenu.setAttribute('aria-label', 'Provider');
+  provMenu.hidden = true;
+  const provOptionBtns = [];
+  const syncProvUI = () => {
+    const entry = providerEntries.find(([k]) => k === currentProvider) || providerEntries[0];
+    provText.textContent = entry ? entry[1].label : '';
+    for (const b of provOptionBtns) {
+      const sel = b.value === currentProvider;
+      b.setAttribute('aria-selected', String(sel));
+      if (b.classList) b.classList.toggle('selected', sel);
+    }
+  };
+  const closeProv = (restoreFocus) => {
+    provOpen = false;
+    provMenu.hidden = true;
+    provBackdrop.hidden = true;
+    provTrigger.setAttribute('aria-expanded', 'false');
+    if (provSel.classList) provSel.classList.remove('open');
+    if (restoreFocus && typeof provTrigger.focus === 'function') provTrigger.focus();
+  };
+  const openProv = () => {
+    provOpen = true;
+    provMenu.hidden = false;
+    provBackdrop.hidden = false;
+    provTrigger.setAttribute('aria-expanded', 'true');
+    if (provSel.classList) provSel.classList.add('open');
+  };
+  const provChangeListeners = [];
+  const fireProvChange = () => {
+    for (const fn of provChangeListeners) fn({ target: provSel });
+    if (typeof provSel.dispatchEvent === 'function' && typeof Event === 'function') {
+      provSel.dispatchEvent(new Event('change', { bubbles: true }));
+    }
+  };
+  for (const [key, cfg] of providerEntries) {
+    const opt = el('button', 'custom-select-option', cfg.label);
+    opt.type = 'button';
+    opt.setAttribute('role', 'option');
+    opt.setAttribute('data-value', key);
+    opt.value = key;
+    opt.addEventListener('click', () => {
+      currentProvider = key;
+      syncProvUI();
+      closeProv(true);
+      fireProvChange();
+    });
+    provOptionBtns.push(opt);
+    provMenu.appendChild(opt);
+  }
+  provTrigger.addEventListener('click', () => { if (provOpen) closeProv(false); else openProv(); });
+  provBackdrop.addEventListener('click', () => closeProv(true));
+  provSel.appendChild(provTrigger);
+  provSel.appendChild(provBackdrop);
+  provSel.appendChild(provMenu);
+  Object.defineProperty(provSel, 'value', {
+    configurable: true,
+    get: () => currentProvider,
+    set: (v) => {
+      currentProvider = String(v || '');
+      syncProvUI();
+    }
+  });
+  const origAddListener = provSel.addEventListener.bind(provSel);
+  provSel.addEventListener = (type, fn) => {
+    if (type === 'change') provChangeListeners.push(fn);
+    origAddListener(type, fn);
+  };
+  syncProvUI();
 
   const keyLabel = el('label', null, 'API key');
   keyLabel.setAttribute('for', 'int-pw-key');

@@ -470,9 +470,10 @@ describe('Mac app onboarding', () => {
 
   it('the wizard in the Mac app asks about login just before it finishes', () => {
     const ctx = load({ mac: true });
-    vm.runInContext(`setupBlockedDomains = ['reddit.com']; setupWantsReasons = false;`, ctx);
+    vm.runInContext(`setupBlockedDomains = ['reddit.com']; setupWantsReasons = false; setupAiMode = true;`, ctx);
     const order = vm.runInContext('computeStepOrder()', ctx);
-    expect(order[1]).toBe('setup-step-safari');
+    expect(order[1]).toBe('setup-step-mode');
+    expect(order[2]).toBe('setup-step-safari');
     expect(order.slice(-3)).toEqual(['setup-step-access', 'setup-step-mac-login', 'setup-step-done']);
     expect(order).not.toContain('setup-step-mac-welcome');
   });

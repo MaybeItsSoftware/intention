@@ -40,8 +40,9 @@ try {
   await page.waitForSelector('#settings-view:not([hidden])');
   await page.waitForSelector('#focus-card');
 
-  // Pick Pomodoro 25/5 preset and start focus
-  await page.locator('.focus-preset-chip', { hasText: 'Pomodoro 25/5' }).click();
+  // Pick Pomodoro 25/5 preset via the custom dropdown and start focus
+  await page.locator('#focus-preset-select .custom-select-trigger').click();
+  await page.locator('#focus-preset-select .custom-select-option', { hasText: 'Pomodoro 25/5' }).click();
   await page.locator('#focus-start-btn').click();
   await page.waitForSelector('#focus-running-view:not([hidden])');
   const phaseText = await page.locator('#focus-phase-line').textContent();

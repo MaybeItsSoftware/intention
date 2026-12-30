@@ -1415,8 +1415,8 @@ describe('the black and white control', () => {
   const HOURS = { days: [1], startMinutes: 540, endMinutes: 1020 };
 
   it('is on or off without a schedule, and offers the hours with one', () => {
-    expect(build({ maxGrants: 2 }).children.map(o => o.textContent)).toEqual(['Off', 'On']);
-    expect(build({ maxGrants: 2, schedule: HOURS }).children.map(o => o.value)).toEqual(['', 'hours', 'always']);
+    expect(build({ maxGrants: 2 }).options.map(o => o.textContent)).toEqual(['Off', 'On']);
+    expect(build({ maxGrants: 2, schedule: HOURS }).options.map(o => o.value)).toEqual(['', 'hours', 'always']);
     // Set for the hours, then the hours were taken away: it is simply on.
     expect(build({ maxGrants: 2, grayscale: 'hours' }).value).toBe('always');
   });

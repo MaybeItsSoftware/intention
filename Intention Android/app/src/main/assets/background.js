@@ -1975,8 +1975,8 @@ async function handleMessage(message, sender) {
       // The pass this tab (or native target) last held here, live or just
       // ended: what the check-in quotes back as "You came to…". Only the
       // user's own words — a coach pass's reason is the coach's summary.
-      const { activeSessions = {}, focusSession = null, blockedDomains = [], blockedApps = [] } =
-        await getStorage(['activeSessions', 'focusSession', 'blockedDomains', 'blockedApps']);
+      const { activeSessions = {}, focusSession = null, blockedDomains = [], blockedApps = [], aiMode } =
+        await getStorage(['activeSessions', 'focusSession', 'blockedDomains', 'blockedApps', 'aiMode']);
       const now = Date.now();
       const focusLive = getFocusState(focusSession, now);
       const focusBlocked = !!(focusLive && focusLive.phase === 'work' && (
@@ -1988,7 +1988,9 @@ async function handleMessage(message, sender) {
       const lastPass = held && held.domain === message.domain
         ? { reason: held.source === 'coach' ? '' : String(held.reason || '').slice(0, 500), source: held.source || null }
         : null;
-      const base = lastPass ? { intention, lastPass } : { intention };
+      const base = lastPass
+        ? { intention, lastPass, aiMode: aiMode !== false }
+        : { intention, aiMode: aiMode !== false };
       return focusBlocked ? { ...base, focusBlocked: true, focusSession: focusLive } : base;
     }
     // The redirect that opens the gate carries only the domain, so the deep
@@ -2113,7 +2115,7 @@ function resolveSenderUrl(sender, messageUrl) {
 async function checkPageMatch(host, tabId, pageContext, url) {
   // Throttled no-op outside the Safari Web Extension runtime — see tracking.js.
   await syncConfigFromNative();
-  const stored = await getStorage(['blockedDomains', 'setupComplete', 'activeSessions', 'domainLimits', 'plannedEvents', 'focusSession', 'autoJudgeYouTube']);
+  const stored = await getStorage(['blockedDomains', 'setupComplete', 'activeSessions', 'domainLimits', 'plannedEvents', 'focusSession', 'autoJudgeYouTube', 'aiMode']);
   const { blockedDomains = [], setupComplete = false, activeSessions = {} } = stored;
   const now = Date.now();
   const focusLive = getFocusState(stored.focusSession, now);
@@ -2257,8 +2259,9 @@ async function checkPageMatch(host, tabId, pageContext, url) {
     hideUi,
     grayscale: isGrayscaleOn(partEntry, now),
     setupComplete: !!setupComplete,
+    aiMode: stored.aiMode !== false,
     accessRoute: access.route,
-    autoJudgeYouTube: stored.autoJudgeYouTube === true,
+    autoJudgeYouTube: stored.aiMode !== false && stored.autoJudgeYouTube === true,
     session,
     intention
   };
@@ -2295,10 +2298,13 @@ async function getLimitsForDomain(domain) {
 // BYOK wins when present because it is an explicit, deliberate override; it is
 // never what a fresh install lands on.
 async function resolveAIRoute() {
-  const { provider, apiKey, model, entitlement, backendUrl } = await getStorage([
-    'provider', 'apiKey', 'model', 'entitlement', 'backendUrl'
+  const { aiMode, provider, apiKey, model, entitlement, backendUrl } = await getStorage([
+    'aiMode', 'provider', 'apiKey', 'model', 'entitlement', 'backendUrl'
   ]);
 
+  if (!isAiMode({ aiMode })) {
+    return { route: 'disabled' };
+  }
   if (!IS_APPLE_BUILD && provider && provider !== HOSTED_PROVIDER && apiKey) {
     return { route: 'byok', provider, apiKey, model: model || '' };
   }
@@ -2348,6 +2354,9 @@ async function reportCoachMessage(text, note) {
   }
 
   const route = await resolveAIRoute();
+  if (route.route === 'disabled') {
+    return { ok: false, error: 'AI coach is off in normal mode.' };
+  }
   try {
     await postCoachReport({
       backendUrl,
@@ -2459,6 +2468,7 @@ async function getAccess(sender) {
   const balanceCredits = Number(entitlement?.balanceCredits || 0);
   return {
     route: resolved.route,
+    aiMode: resolved.route !== 'disabled',
     // The stored entitlement carries `token` — a bearer credential that can
     // SPEND the balance, not merely read it. Extension pages need the whole
     // object (options-access.js reconciles against the receipt and the token);
@@ -2626,7 +2636,7 @@ function sanitizeServiceReasons(raw) {
 async function getFullConfig() {
   await applyDuePendingChanges();
   await reconcileFocusSession(Date.now());
-  const keys = ['provider', 'apiKey', 'model', 'fastModel', 'userContext', 'contextProjects', 'contextReasons', 'studyProfile', 'plannedEvents', 'autoJudgeYouTube', 'studyPassCapMinutes', 'studyPlayerEnabled', 'coachInstructions', 'coachPersonality', 'blockedDomains', 'domainLimits', 'blockedApps', 'appLimits', 'appLabels', 'serviceReasons', 'setupComplete', 'entitlement', 'backendUrl', 'leaveDelayMinutes', 'reasonFreeMinutes', 'gatePauseSeconds', 'gateLine', 'setupCompletedAt', 'pendingChanges', 'screenTimeClearPending', 'promptNewApps', 'coachReadsScreen', 'focusSession', 'focusHistory', 'focusPresets'];
+  const keys = ['aiMode', 'provider', 'apiKey', 'model', 'fastModel', 'userContext', 'contextProjects', 'contextReasons', 'studyProfile', 'plannedEvents', 'autoJudgeYouTube', 'studyPassCapMinutes', 'studyPlayerEnabled', 'coachInstructions', 'coachPersonality', 'blockedDomains', 'domainLimits', 'blockedApps', 'appLimits', 'appLabels', 'serviceReasons', 'setupComplete', 'entitlement', 'backendUrl', 'leaveDelayMinutes', 'reasonFreeMinutes', 'gatePauseSeconds', 'gateLine', 'setupCompletedAt', 'pendingChanges', 'screenTimeClearPending', 'promptNewApps', 'coachReadsScreen', 'focusSession', 'focusHistory', 'focusPresets'];
   const stored = await getStorage(keys);
   const access = await resolveAIRoute();
   const now = Date.now();
@@ -2634,6 +2644,7 @@ async function getFullConfig() {
   const focusHistory = sanitizeFocusHistory(stored.focusHistory);
   return {
     setupComplete: !!stored.setupComplete,
+    aiMode: isAiMode(stored),
     accessRoute: access.route,
     entitlement: stored.entitlement || null,
     backendUrl: stored.backendUrl || '',
@@ -3661,6 +3672,9 @@ async function saveSetup(config) {
   // user ticks it, and only an explicit `true` turns it on. On a re-run it may
   // only be switched off here; switching it back on is a loosening and goes
   // through Settings like every other one.
+  if (given('aiMode')) {
+    write.aiMode = config.aiMode !== false;
+  }
   if (given('autoJudgeYouTube')) {
     const wantsAuto = config.autoJudgeYouTube === true;
     write.autoJudgeYouTube = alreadyComplete ? (storedAuto === true && wantsAuto) : wantsAuto;
@@ -3787,6 +3801,9 @@ async function saveSettings(partial) {
         ? holdPlannedEventsDirection(partial.plannedEvents, storedEvents)
         : sanitizePlannedEvents(partial.plannedEvents)
     };
+  }
+  if (partial && 'aiMode' in partial) {
+    partial = { ...partial, aiMode: partial.aiMode !== false };
   }
   if (partial && 'autoJudgeYouTube' in partial) {
     const { setupComplete: isSetup = false, autoJudgeYouTube: currentAuto } = await getStorage(['setupComplete', 'autoJudgeYouTube']);
@@ -3976,6 +3993,7 @@ async function importBlocklist(config) {
     }
     if ('studyProfile' in config) write.studyProfile = sanitizeStudyProfile(config.studyProfile);
     if ('plannedEvents' in config) write.plannedEvents = sanitizePlannedEvents(config.plannedEvents);
+    if ('aiMode' in config) write.aiMode = config.aiMode !== false;
     if ('autoJudgeYouTube' in config) write.autoJudgeYouTube = config.autoJudgeYouTube === true;
     if ('studyPassCapMinutes' in config) write.studyPassCapMinutes = normalizeStudyPassCap(config.studyPassCapMinutes);
     if ('studyPlayerEnabled' in config) write.studyPlayerEnabled = config.studyPlayerEnabled !== false;
@@ -4173,6 +4191,9 @@ async function importBlocklist(config) {
     // Only removals and cold-state future events (>= 3h from now) apply;
     // backdated declaredAt in an imported file can never mint an instant unlock.
     patch.plannedEvents = holdPlannedEventsDirection(config.plannedEvents, stored.plannedEvents, Date.now());
+  }
+  if ('aiMode' in config) {
+    patch.aiMode = config.aiMode !== false;
   }
   if ('autoJudgeYouTube' in config) {
     const curAuto = stored.autoJudgeYouTube === true;
@@ -4461,7 +4482,7 @@ function canonicalYouTubeWatchUrl(rawUrl) {
 // Verified Playlists -> existing live pass -> Gate (auto-judge / intention / coach).
 async function evaluateStudyPlayerLink({ tabId, url }) {
   const stored = await getStorage([
-    'blockedDomains', 'blockedApps', 'setupComplete', 'activeSessions',
+    'aiMode', 'blockedDomains', 'blockedApps', 'setupComplete', 'activeSessions',
     'domainLimits', 'appLimits', 'plannedEvents', 'focusSession',
     'autoJudgeYouTube', 'studyPassCapMinutes', 'studyPlayerEnabled'
   ]);
@@ -4645,7 +4666,8 @@ async function evaluateStudyPlayerLink({ tabId, url }) {
     ok: true,
     decision: 'gate',
     targetDomain,
-    autoJudgeYouTube: stored.autoJudgeYouTube === true,
+    aiMode: stored.aiMode !== false,
+    autoJudgeYouTube: stored.aiMode !== false && stored.autoJudgeYouTube === true,
     studyPassCapMinutes: normalizeStudyPassCap(stored.studyPassCapMinutes),
     accessRoute: access.route,
     intention,
@@ -4706,9 +4728,12 @@ async function judgeYouTubeVideo({ tabId, domain, url, pageContext, manual = fal
   }
   const offerDomain = domain || YOUTUBE_DOMAIN;
   const stored = await getStorage([
-    'autoJudgeYouTube', 'studyProfile', 'studyPassCapMinutes', 'contextProjects',
+    'aiMode', 'autoJudgeYouTube', 'studyProfile', 'studyPassCapMinutes', 'contextProjects',
     'userContext', 'fastModel', 'focusSession', 'domainLimits'
   ]);
+  if (stored.aiMode === false) {
+    return { status: 'disabled', reason: 'normal_mode' };
+  }
   const autoEnabled = stored.autoJudgeYouTube === true;
   if (!manual && !autoEnabled) {
     return { status: 'disabled' };
@@ -5082,6 +5107,9 @@ async function handleChat({ tabId, mode, domain, isApp, appLabel, userMessage, c
   // share one answer.
   const siteReason = serviceReasons[serviceKeyFor(domain)] || null;
   const access = await resolveAIRoute();
+  if (access.route === 'disabled') {
+    return { error: 'AI coach is off in normal mode.', aiDisabled: true };
+  }
   if (access.route === 'locked') {
     return { error: 'You need coaching credit to talk to your coach.', locked: true };
   }

@@ -105,6 +105,12 @@ function neverOpens(entry) {
   return !!entry && entry.noPasses === true;
 }
 
+// Normal mode vs AI mode. Absent means AI mode so existing installs keep
+// their current setup unchanged.
+function isAiMode(config) {
+  return !config || config.aiMode !== false;
+}
+
 // TAB COVERS (Android only) — opaque accessibility overlay over the Shorts or
 // Reels tab button in the native app, active regardless of passes or blocking
 // hours. Off by default (`hideTab` absent); absent when off so untouched

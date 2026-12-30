@@ -7843,3 +7843,137 @@ describe('Android tab covers in storage and direction guard', () => {
     expect(chrome.storage._store.appLimits[YT]).toEqual({ maxGrants: 2, passMinutes: 10 });
   });
 });
+
+describe('AI mode vs normal mode enforcement', () => {
+  const WATCH_URL = 'https://www.youtube.com/watch?v=vidNorm0001';
+
+  it('keeps AI mode on by default for existing users whose storage predates aiMode', async () => {
+    const { ctx } = loadBackground({
+      seed: {
+        ...CONFIGURED,
+        setupComplete: true,
+        blockedDomains: ['youtube.com']
+      }
+    });
+    const cfg = await ctx.handleMessage({ action: 'getConfig' }, EXT_PAGE);
+    expect(cfg.aiMode).toBe(true);
+    expect(cfg.accessRoute).toBe('byok');
+    const access = await ctx.handleMessage({ action: 'getAccess' }, EXT_PAGE);
+    expect(access.aiMode).toBe(true);
+    expect(access.route).toBe('byok');
+  });
+
+  it('enforces normal mode in logic: zero AI or server calls, preserves credit/coach data, and keeps non-AI blocking and deferred loosening intact', async () => {
+    const fetchedUrls = [];
+    const fetch = async (url) => { fetchedUrls.push(String(url)); throw new Error('unexpected fetch'); };
+    const entitlement = { active: true, token: 'tok-keep', balanceCredits: 1200, source: 'google', receipt: 'rcpt-keep' };
+    const { ctx, chrome } = loadBackground({
+      seed: {
+        ...CONFIGURED,
+        setupComplete: true,
+        aiMode: true,
+        entitlement,
+        userContext: 'Deep work on the thesis.',
+        coachObservations: [{ text: 'Scrolls late at night', domain: 'youtube.com', at: 1 }],
+        chatHistories: { 'gate:youtube.com:2026-12-30': [{ role: 'assistant', content: 'Hello' }] },
+        serviceReasons: { 'youtube.com': { purpose: 'Lectures', legitimateUse: 'CS lectures' } },
+        autoJudgeYouTube: true,
+        blockedDomains: ['youtube.com'],
+        domainLimits: { 'youtube.com': { maxGrants: 1, passMinutes: 5 } }
+      },
+      fetch
+    });
+
+    // Switch to normal mode.
+    await ctx.handleMessage({ action: 'saveSettings', config: { aiMode: false } }, EXT_PAGE);
+
+    // Credit and coach data stay untouched in storage.
+    expect(chrome.storage._store.entitlement).toEqual(entitlement);
+    expect(chrome.storage._store.provider).toBe(CONFIGURED.provider);
+    expect(chrome.storage._store.apiKey).toBe(CONFIGURED.apiKey);
+    expect(chrome.storage._store.userContext).toBe('Deep work on the thesis.');
+    expect(chrome.storage._store.coachObservations).toHaveLength(1);
+    expect(chrome.storage._store.chatHistories['gate:youtube.com:2026-12-30']).toHaveLength(1);
+    expect(chrome.storage._store.serviceReasons['youtube.com']).toBeTruthy();
+
+    // Route & config reflect normal mode.
+    const route = await ctx.resolveAIRoute();
+    expect(route).toEqual({ route: 'disabled' });
+    const access = await ctx.handleMessage({ action: 'getAccess' }, EXT_PAGE);
+    expect(access.route).toBe('disabled');
+    expect(access.aiMode).toBe(false);
+    expect(access.lowCredit).toBe(false);
+
+    // checkBlocked, getBlockInfo, evaluateStudyPlayerLink all enforce aiMode=false and autoJudgeYouTube=false.
+    const check = await ctx.checkPageMatch('www.youtube.com', 1, null, WATCH_URL);
+    expect(check.isBlocked).toBe(true);
+    expect(check.aiMode).toBe(false);
+    expect(check.accessRoute).toBe('disabled');
+    expect(check.autoJudgeYouTube).toBe(false);
+
+    const info = await ctx.handleMessage({ action: 'getBlockInfo', domain: 'youtube.com' }, tab(1, 'youtube.com'));
+    expect(info.aiMode).toBe(false);
+
+    const spEval = await ctx.handleMessage({ action: 'evaluateStudyPlayerLink', url: WATCH_URL }, EXT_PAGE);
+    expect(spEval.decision).toBe('gate');
+    expect(spEval.aiMode).toBe(false);
+    expect(spEval.autoJudgeYouTube).toBe(false);
+    expect(spEval.accessRoute).toBe('disabled');
+
+    // Zero calls to any AI provider or Intention backend during study player evaluation.
+    expect(fetchedUrls.every(u => u.includes('youtube.com/'))).toBe(true);
+    const beforeAiActions = fetchedUrls.length;
+
+    // Every chat mode (gate, checkin, context, settings_gate, uninstall) is refused without any network call.
+    for (const msg of [
+      { action: 'chat', mode: 'gate', domain: 'youtube.com', userMessage: 'Please open' },
+      { action: 'chat', mode: 'checkin', domain: 'youtube.com', userMessage: 'More time' },
+      { action: 'chat', mode: 'context', userMessage: 'Update notes' },
+      { action: 'chat', mode: 'settings_gate', changeType: 'remove', domain: 'youtube.com', userMessage: 'Remove it' },
+      { action: 'chat', mode: 'settings_gate', changeType: 'uninstall', userMessage: 'Leaving' }
+    ]) {
+      const res = await ctx.handleMessage(msg, EXT_PAGE);
+      expect(res.aiDisabled).toBe(true);
+      expect(res.grantedSession).toBeUndefined();
+      expect(res.approved).toBeUndefined();
+    }
+
+    // YouTube AI check (both automatic and manual) is disabled with zero network calls.
+    const autoJudge = await ctx.handleMessage({ action: 'judgeYouTubeVideo', domain: 'youtube.com', url: WATCH_URL }, tab(1, 'youtube.com'));
+    expect(autoJudge).toEqual({ status: 'disabled', reason: 'normal_mode' });
+    const manualJudge = await ctx.handleMessage({ action: 'judgeYouTubeVideo', domain: 'youtube.com', url: WATCH_URL, manual: true }, tab(1, 'youtube.com'));
+    expect(manualJudge).toEqual({ status: 'disabled', reason: 'normal_mode' });
+
+    // Reporting a coach message is also disabled with zero server calls.
+    const rep = await ctx.reportCoachMessage('Hello', 'note');
+    expect(rep.ok).toBe(false);
+    expect(fetchedUrls.slice(beforeAiActions)).toEqual([]);
+
+    // Non-AI allowances still work, and once used up stay blocked with no coach bypass.
+    const pass = await ctx.handleMessage(
+      { action: 'intentionGrant', domain: 'youtube.com', reason: 'Check lecture', minutes: 5 },
+      tab(2, 'youtube.com')
+    );
+    expect(pass.grantedSession).toBeTruthy();
+    await ctx.handleMessage({ action: 'endSession', domain: 'youtube.com' }, tab(2, 'youtube.com'));
+    const secondPass = await ctx.handleMessage(
+      { action: 'intentionGrant', domain: 'youtube.com', reason: 'Another', minutes: 5 },
+      tab(3, 'youtube.com')
+    );
+    expect(secondPass.grantedSession).toBeUndefined();
+
+    // Loosening still schedules for tomorrow and cannot apply instantly.
+    const loosen = await ctx.handleMessage(
+      { action: 'applySettingChange', changeType: 'remove', domain: 'youtube.com' },
+      EXT_PAGE
+    );
+    expect(loosen.scheduled).toBe(true);
+    expect(chrome.storage._store.blockedDomains).toEqual(['youtube.com']);
+
+    // Switching back to AI mode restores the untouched access & coach data.
+    await ctx.handleMessage({ action: 'saveSettings', config: { aiMode: true } }, EXT_PAGE);
+    expect((await ctx.resolveAIRoute()).route).toBe('byok');
+    expect(chrome.storage._store.entitlement).toEqual(entitlement);
+    expect(chrome.storage._store.userContext).toBe('Deep work on the thesis.');
+  });
+});

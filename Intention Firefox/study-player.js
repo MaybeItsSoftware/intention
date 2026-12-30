@@ -542,7 +542,7 @@ function initStudyPlayer() {
       note.className = 'sp-note';
       note.textContent = 'YouTube Shorts are not eligible for study passes.';
       actionsEl.appendChild(note);
-    } else if (evaluation.studyPassEligible && !evaluation.autoJudgeYouTube && mode === 'gate') {
+    } else if (evaluation.aiMode !== false && evaluation.studyPassEligible && !evaluation.autoJudgeYouTube && mode === 'gate') {
       addButton('Check if this is for study', 'int-outline-btn', () => runStudyJudge(true));
     }
 
@@ -610,25 +610,21 @@ function initStudyPlayer() {
           ? 'Blocked \u00b7 no opens'
           : `All ${opens} ${opens === 1 ? 'open' : 'opens'} used today`;
 
-      if (evaluation.accessRoute === 'locked') {
-        ledeEl.textContent = isDailyTime
-          ? "Today's time is used. More time means talking to the coach, which needs coaching credit."
-          : opens === 0
-            ? 'You chose not to open this at all. Getting past that means talking to the coach, which needs coaching credit.'
-            : "That was today's intention. More time today means talking to the coach, which needs coaching credit.";
+      if (evaluation.aiMode === false || evaluation.accessRoute === 'disabled') {
+        ledeEl.textContent = opens === 0 && !isDailyTime
+          ? 'Blocked.'
+          : "Today's allowance is used.";
+      } else if (evaluation.accessRoute === 'locked') {
+        ledeEl.textContent = 'More time needs coaching credit.';
         addButton('Top up', 'int-solid-btn', () => showPaywall());
       } else {
-        ledeEl.textContent = isDailyTime
-          ? "Today's time is used. If this video genuinely needs watching, make your case to the coach."
-          : opens === 0
-            ? 'You chose not to open this at all. If this video is genuinely needed, make your case to the coach.'
-            : "That was today's intention. If this video genuinely needs watching, make your case to the coach.";
+        ledeEl.textContent = '';
         addButton('Ask the coach', 'int-solid-btn', () => openCoachChat(mode));
       }
     }
 
     updateBarHeightVar();
-    if (mode === 'gate' && evaluation.studyPassEligible && evaluation.autoJudgeYouTube) {
+    if (evaluation.aiMode !== false && mode === 'gate' && evaluation.studyPassEligible && evaluation.autoJudgeYouTube) {
       runStudyJudge(false);
     }
   }
