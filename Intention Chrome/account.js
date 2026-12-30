@@ -17,9 +17,9 @@ const ACCOUNT_CONFIG = {
   // Where an email sign-in link points. The app only reads the code out of it.
   emailContinueUrl: 'https://intention-app-mis.firebaseapp.com/',
   // OAuth client of type "Web application". Browsers and Android.
-  googleWebClientId: '',
+  googleWebClientId: '665816153671-br8dava2otrcgq1gla07avdd72pkmib6.apps.googleusercontent.com',
   // OAuth client of type "iOS". The iPhone and Mac apps.
-  googleIosClientId: '',
+  googleIosClientId: '665816153671-ir5n4dr2v09oqua7j4nscc9qbjtk4j1h.apps.googleusercontent.com',
   // Sign in with Apple Services ID. Browsers and Android; the Apple apps use
   // the system sheet and need only the capability.
   appleServiceId: '',
