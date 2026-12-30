@@ -22,7 +22,7 @@ const ACCOUNT_CONFIG = {
   googleIosClientId: '665816153671-ir5n4dr2v09oqua7j4nscc9qbjtk4j1h.apps.googleusercontent.com',
   // Sign in with Apple Services ID. Browsers and Android; the Apple apps use
   // the system sheet and need only the capability.
-  appleServiceId: '',
+  appleServiceId: 'uk.co.maybeitssoftware.intention.signin',
   appleReturnUrl: 'https://intention-app-mis.firebaseapp.com/apple-return.html'
 };
 
