@@ -28,6 +28,7 @@ function getStorage(keys) {
 
 function setStorage(obj) {
   pushConfigToNative(obj);
+  if (typeof accountConfigWritten === 'function') accountConfigWritten(obj);
   return new Promise((resolve, reject) => {
     chrome.storage.local.set(obj, () => {
       if (chrome.runtime.lastError) reject(new Error(chrome.runtime.lastError.message));

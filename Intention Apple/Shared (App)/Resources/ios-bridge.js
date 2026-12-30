@@ -134,6 +134,23 @@
     openLoginItemsSettings: function(callback) { extensionCall('openLoginItemsSettings', null, callback); }
   };
 
+  // Signing in: Sign in with Apple's sheet, and the system's authentication
+  // session for Google. Never this web view.
+  function authCall(action, extra, callback) {
+    const cbId = window.IntentionCallbacks.register(callback);
+    window.webkit.messageHandlers.intentionNative.postMessage(Object.assign({
+      type: 'auth',
+      action: action,
+      callbackId: cbId
+    }, extra || {}));
+  }
+
+  window.intentionAuth = {
+    platform: 'apple',
+    apple: function(args, callback) { authCall('apple', { nonce: args.nonce }, callback); },
+    webAuth: function(args, callback) { authCall('webAuth', { url: args.url, scheme: args.scheme }, callback); }
+  };
+
   window.intentionBilling = {
     products: function(callback) { billingCall('products', null, callback); },
     purchase: function(productId, callback) { billingCall('purchase', { productId: productId }, callback); },

@@ -1173,6 +1173,7 @@ function renderCoachPersonalityCard(currentPersonality) {
 
   initSettingsTabs();
   initSectionTabs();
+  initAccountCard();
 
   bindOnce('today-coach-btn', 'click', async () => {
     if (await requireAccess()) openCoachModal();
@@ -1857,10 +1858,42 @@ function renderPendingList(state, cardId, listId) {
   }
 }
 
+// A loosening another device asked for, waiting here like one of our own.
+function describeSyncChange(change, labels = {}) {
+  const key = (change && change.key) || '';
+  if (key.startsWith('set:')) {
+    const value = change.to;
+    switch (key.slice(4)) {
+      case 'leaveDelayMinutes': return value ? `Wait ${formatLeaveDelay(value)} before leaving` : 'No wait before leaving';
+      case 'reasonFreeMinutes': return `Reasons for visits over ${value} min`;
+      case 'gatePauseSeconds': return value ? `Wait ${value} seconds at the gate` : 'No wait at the gate';
+      case 'studyPassCapMinutes': return `Study passes up to ${value} min`;
+      case 'studyPlayerEnabled': return 'Turn on Watch with Intention';
+      default: return 'Change a setting';
+    }
+  }
+  const unit = change && change.remove ? key : key.slice(0, key.lastIndexOf('|'));
+  const target = unit.replace(/^(site:|app:android:|app:ios:)/, '');
+  const name = labels[target] || (target === IOS_APPS_TARGET ? 'Blocked apps' : target);
+  if (change.remove) return `Stop blocking ${name}`;
+  switch (key.slice(key.lastIndexOf('|') + 1)) {
+    case 'intention': return `${name}: ${describeIntention(resolveIntention(change.to))}`;
+    case 'schedule': return `${name}: schedule (${describeSchedule(change.to)})`;
+    case 'longer': return `${name}: longer allowance (${describeLongerAllowance(change.to)})`;
+    case 'parts': return `Block less of ${name}`;
+    case 'noPasses': return `Allow passes on ${name}`;
+    case 'hideTab': return `Show the tab in ${name}`;
+    case 'hideUi': return `Show more of ${name}`;
+    case 'grayscale': return `${name}: ${describeGrayscale(change.to)}`;
+    default: return `Always allow more on ${name}`;
+  }
+}
+
 function describePendingChange(p, labels) {
   const name = (p.domain && labels[p.domain]) ||
     (p.domain === IOS_APPS_TARGET ? 'Blocked apps' : p.domain) || '';
   switch (p.changeType) {
+    case 'sync_loosen': return `${describeSyncChange(p.newValue, labels)}, from another device`;
     case 'remove':
     case 'remove_app': return `Stop blocking ${name}`;
     case 'increase_limit':

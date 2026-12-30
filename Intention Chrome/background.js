@@ -1,5 +1,5 @@
 try {
-  importScripts('parts.js', 'sites.js', 'providers.js', 'prompts.js', 'tracking.js', 'page_context.js', 'rules.js');
+  importScripts('parts.js', 'sites.js', 'providers.js', 'prompts.js', 'tracking.js', 'page_context.js', 'rules.js', 'sync-merge.js', 'account.js');
 } catch (e) {
   // Firefox loads these via manifest scripts array; globals already present.
 }
@@ -1259,6 +1259,8 @@ syncConfigFromNative();
 // Likewise: hands the apps this browser's recent website time, so their
 // dashboards are current as soon as Safari wakes the extension.
 pushActivityToNative();
+// Nothing to do when signed out.
+accountStart().catch(e => console.warn(INT_LOG, 'account:', e));
 
 chrome.action.onClicked.addListener(async () => {
   const optionsUrl = chrome.runtime.getURL('options.html');
@@ -1272,6 +1274,10 @@ chrome.tabs.onRemoved.addListener(async (tabId) => {
 });
 
 chrome.alarms.onAlarm.addListener(async (alarm) => {
+  if (alarm.name === ACCOUNT_ALARM) {
+    await syncAccountNow();
+    return;
+  }
   if (alarm.name === 'focus-phase') {
     await reconcileFocusSession(Date.now());
     return;
@@ -1946,6 +1952,14 @@ async function handleMessage(message, sender) {
       if (senderTrust(sender) === 'content') return { error: 'Not allowed from a web page' };
       return linkInstalledApps(message.apps);
     }
+    case 'accountState':
+    case 'accountSendLink':
+    case 'accountSignIn':
+    case 'accountSync':
+    case 'accountSignOut':
+    case 'accountDelete':
+      if (senderTrust(sender) === 'content') return { error: 'Not allowed from a web page' };
+      return accountMessage(message);
     case 'cancelPendingChange': {
       if (senderTrust(sender) === 'content') return { error: 'Not allowed from a web page' };
       return cancelPendingChange({ changeType: message.changeType, domain: message.domain });
@@ -3705,6 +3719,13 @@ async function saveSetup(config) {
 
 async function saveSettings(partial) {
   let newlyBlocked = [];
+  // The account and what was last synced are written by account.js alone.
+  if (partial && ['account', 'accountSync', 'accountEmail'].some(k => k in partial)) {
+    partial = { ...partial };
+    delete partial.account;
+    delete partial.accountSync;
+    delete partial.accountEmail;
+  }
   // Written only by this function (see the studyProfile hold below); a caller
   // must not be able to clear it and reopen first-time study-profile setup.
   if (partial && 'studyProfileSeeded' in partial) {
@@ -6073,6 +6094,10 @@ async function applySettingChange({ domain, changeType, newValue }) {
     await syncBlockingRules();
     return { changeType, domain, domainLimits: limits, allowedPlaylists: merged };
   }
+
+  // A loosening asked for on another device, come due (account.js). Refused if
+  // this device's rule has moved since it was queued.
+  if (changeType === 'sync_loosen') return accountApplyPending(newValue);
 
   if (changeType === 'loosen_study_profile') {
     const clean = sanitizeStudyProfile(newValue);

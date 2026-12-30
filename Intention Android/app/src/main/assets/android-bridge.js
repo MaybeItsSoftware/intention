@@ -66,6 +66,18 @@
   // In-app purchases (Google Play Billing, BillingManager.kt). The presence of
   // this object is what puts billing.js into 'store' mode: the subscription is
   // the only thing on offer, and it can only be bought through Play.
+  // Signing in (AuthManager.kt): Google's own sheet, and the phone's browser
+  // for Apple. Never this web view.
+  window.intentionAuth = {
+    platform: 'android',
+    google: function(args, callback) {
+      AndroidInterface.authGoogle(args.serverClientId, window.AndroidCallbacks.register(callback));
+    },
+    webAuth: function(args, callback) {
+      AndroidInterface.authBrowser(args.url, window.AndroidCallbacks.register(callback));
+    }
+  };
+
   window.intentionBilling = {
     products: function(callback) {
       AndroidInterface.billingProducts(window.AndroidCallbacks.register(callback));

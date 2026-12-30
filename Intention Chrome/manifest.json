@@ -9,7 +9,8 @@
     "alarms",
     "tabs",
     "webNavigation",
-    "declarativeNetRequest"
+    "declarativeNetRequest",
+    "identity"
   ],
   "host_permissions": [
     "<all_urls>"

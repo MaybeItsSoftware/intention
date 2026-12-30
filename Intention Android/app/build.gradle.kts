@@ -104,6 +104,12 @@ dependencies {
     // (BillingManager.restoreAccountIdFromBlockStore).
     implementation("com.google.android.gms:play-services-auth-blockstore:16.4.0")
 
+    // Sign in with Google (AuthManager.kt): the system's Credential Manager,
+    // because Google does not allow sign-in inside a WebView.
+    implementation("androidx.credentials:credentials:1.3.0")
+    implementation("androidx.credentials:credentials-play-services-auth:1.3.0")
+    implementation("com.google.android.libraries.identity.googleid:googleid:1.1.1")
+
     // Local JVM tests for the pure halves of the blocking decisions — the
     // ones a wrong answer in silently unblocks something. org.json is the real
     // implementation, because the one inside the mockable android.jar is a set

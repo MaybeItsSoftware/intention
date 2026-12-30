@@ -114,6 +114,22 @@ class WebAppInterface(
         }
     }
 
+    // ---- Signing in (AuthManager.kt) ----
+
+    @JavascriptInterface
+    fun authGoogle(serverClientId: String, callbackId: String) {
+        val activity = context as? Activity
+            ?: return respond(callbackId, JSONObject().put("error", "Open Intention to sign in."))
+        AuthManager.google(activity, serverClientId) { result -> respond(callbackId, result) }
+    }
+
+    @JavascriptInterface
+    fun authBrowser(url: String, callbackId: String) {
+        val activity = context as? Activity
+            ?: return respond(callbackId, JSONObject().put("error", "Open Intention to sign in."))
+        AuthManager.browser(activity, url) { result -> respond(callbackId, result) }
+    }
+
     // ---- In-app purchases (Google Play Billing) ----
     //
     // Mirrors the Apple bridge in ios-bridge.js: billing.js sees the same

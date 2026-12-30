@@ -16,7 +16,7 @@ SEE WHERE THE TIME GOES
 A report shows time on your blocked apps and websites, by day and by target. Time in Android apps needs Usage Access. Without it, website time is still shown.
 
 PRIVACY
-There is no account. Your settings and history are saved on your device, and Intention does not sync them. When you open a chat with the coach, your messages and what it needs to reply, such as the app or site, your reasons, your time there and notes about what you are working on, are sent to an AI service.
+No account is needed. Your settings and history are saved on your device. If you sign in, your blocked list and rules are synced between your devices; your history and chats are not. When you open a chat with the coach, your messages and what it needs to reply, such as the app or site, your reasons, your time there and notes about what you are working on, are sent to an AI service.
 
 ACCESSIBILITY SERVICE (AccessibilityService API)
 Intention is a digital wellbeing app, not an accessibility tool. It uses the AccessibilityService API to block the apps and websites you choose and to open your coach when you visit one. It reads nothing until you agree to an in-app disclosure, and you can turn it off at any time in Android Settings > Accessibility.

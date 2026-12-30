@@ -6,6 +6,7 @@
 //
 
 import WebKit
+import AuthenticationServices
 
 #if os(iOS)
 import UIKit
@@ -24,6 +25,9 @@ let extensionBundleIdentifier = "uk.co.maybeitssoftware.intention.Extension"
 class ViewController: PlatformViewController, WKNavigationDelegate, WKScriptMessageHandler {
 
     @IBOutlet var webView: WKWebView!
+
+    // A SignInCoordinator, kept untyped because the Mac target predates it.
+    private var signIn: AnyObject?
 
 #if os(iOS)
     // How stale the extension's native-messaging heartbeat (see
@@ -355,6 +359,17 @@ class ViewController: PlatformViewController, WKNavigationDelegate, WKScriptMess
             let action = dict["action"] as? String ?? ""
             let callbackId = dict["callbackId"] as? String ?? ""
             handleBillingMessage(action: action, dict: dict, callbackId: callbackId)
+        case "auth":
+            let callbackId = dict["callbackId"] as? String ?? ""
+            if #available(iOS 15.0, macOS 10.15, *) {
+                let coordinator = signIn as? SignInCoordinator ?? SignInCoordinator()
+                signIn = coordinator
+                coordinator.handle(dict, window: view.window) { [weak self] result in
+                    self?.invokeBridgeCallback(callbackId, result: result)
+                }
+            } else {
+                invokeBridgeCallback(callbackId, result: ["error": "Update macOS to sign in."])
+            }
         case "extension":
             let action = dict["action"] as? String ?? ""
             let callbackId = dict["callbackId"] as? String ?? ""
@@ -848,4 +863,88 @@ class ViewController: PlatformViewController, WKNavigationDelegate, WKScriptMess
         }
     }
 
+}
+
+// Signing in to an Intention account. Both routes are the system's own: Sign in
+// with Apple's sheet, and ASWebAuthenticationSession for Google, which does not
+// allow sign-in inside a web view.
+@available(iOS 15.0, macOS 10.15, *)
+final class SignInCoordinator: NSObject,
+    ASAuthorizationControllerDelegate,
+    ASAuthorizationControllerPresentationContextProviding,
+    ASWebAuthenticationPresentationContextProviding {
+
+    private var done: (([String: Any]) -> Void)?
+    private var anchor: ASPresentationAnchor?
+    private var session: ASWebAuthenticationSession?
+
+    func handle(_ message: [String: Any], window: ASPresentationAnchor?,
+                completion: @escaping ([String: Any]) -> Void) {
+        finish(failure)
+        done = completion
+        anchor = window
+        switch message["action"] as? String {
+        case "apple":
+            let request = ASAuthorizationAppleIDProvider().createRequest()
+            request.requestedScopes = [.email]
+            request.nonce = message["nonce"] as? String
+            let controller = ASAuthorizationController(authorizationRequests: [request])
+            controller.delegate = self
+            controller.presentationContextProvider = self
+            controller.performRequests()
+        case "webAuth":
+            guard let text = message["url"] as? String, let url = URL(string: text),
+                  url.host == "accounts.google.com",
+                  let scheme = message["scheme"] as? String else {
+                finish(failure)
+                return
+            }
+            let session = ASWebAuthenticationSession(url: url, callbackURLScheme: scheme) { [weak self] back, _ in
+                DispatchQueue.main.async {
+                    if let back {
+                        self?.finish(["url": back.absoluteString])
+                    } else if let self {
+                        self.finish(self.failure)
+                    }
+                }
+            }
+            session.presentationContextProvider = self
+            self.session = session
+            if !session.start() { finish(failure) }
+        default:
+            finish(failure)
+        }
+    }
+
+    private var failure: [String: Any] { ["error": "Sign-in did not finish."] }
+
+    private func finish(_ result: [String: Any]) {
+        let completion = done
+        done = nil
+        completion?(result)
+    }
+
+    func authorizationController(controller: ASAuthorizationController,
+                                 didCompleteWithAuthorization authorization: ASAuthorization) {
+        guard let credential = authorization.credential as? ASAuthorizationAppleIDCredential,
+              let tokenData = credential.identityToken,
+              let token = String(data: tokenData, encoding: .utf8) else {
+            finish(failure)
+            return
+        }
+        let code = credential.authorizationCode.flatMap { String(data: $0, encoding: .utf8) } ?? ""
+        finish(["idToken": token, "authCode": code])
+    }
+
+    func authorizationController(controller: ASAuthorizationController, didCompleteWithError error: Error) {
+        finish(failure)
+    }
+
+    func presentationAnchor(for controller: ASAuthorizationController) -> ASPresentationAnchor {
+        anchor ?? ASPresentationAnchor()
+    }
+
+    func presentationAnchor(for session: ASWebAuthenticationSession) -> ASPresentationAnchor {
+        anchor ?? ASPresentationAnchor()
+    }
 }

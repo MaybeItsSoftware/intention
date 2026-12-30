@@ -103,6 +103,9 @@ textarea { resize: vertical; }
    file. A CSS mask would flip with currentColor, but masking a <select> clips
    its text along with the arrow. The two values are --text-muted, light then
    dark; change them together. */
+.account-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+#account-who { margin: 0 0 12px; overflow-wrap: anywhere; }
+
 select {
   appearance: none;
   -webkit-appearance: none;

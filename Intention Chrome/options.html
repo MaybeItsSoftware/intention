@@ -661,6 +661,41 @@
               <div id="mode-status" class="status" role="status" aria-live="polite"></div>
             </section>
 
+            <section class="card" id="account-card" data-section="settings" hidden>
+              <h2>Account</h2>
+              <div id="account-out">
+                <p class="subtitle">Keeps your blocked list and rules the same on your devices.</p>
+                <div class="account-actions">
+                  <button type="button" id="account-apple-btn" class="secondary" hidden>Continue with Apple</button>
+                  <button type="button" id="account-google-btn" class="secondary" hidden>Continue with Google</button>
+                  <button type="button" id="account-email-btn" class="secondary">Continue with email</button>
+                </div>
+              </div>
+              <form id="account-email-form" hidden novalidate>
+                <label for="account-email-input">Email</label>
+                <div class="input-group">
+                  <input type="text" id="account-email-input" inputmode="email" autocomplete="email" autocapitalize="none" spellcheck="false">
+                  <button type="submit" class="primary">Send link</button>
+                </div>
+              </form>
+              <form id="account-link-form" hidden novalidate>
+                <label for="account-link-input">Paste the link from the email</label>
+                <div class="input-group">
+                  <input type="text" id="account-link-input" autocomplete="off" autocapitalize="none" spellcheck="false">
+                  <button type="submit" class="primary">Sign in</button>
+                </div>
+                <button type="button" id="account-again-btn" class="secondary">Send a new link</button>
+              </form>
+              <div id="account-in" hidden>
+                <p id="account-who"></p>
+                <div class="account-actions">
+                  <button type="button" id="account-signout-btn" class="secondary">Sign out</button>
+                  <button type="button" id="account-delete-btn" class="secondary">Delete account</button>
+                </div>
+              </div>
+              <div id="account-status" class="status" role="status" aria-live="polite"></div>
+            </section>
+
             <section class="card" data-section="settings" id="ai-access-card">
               <h2>AI access</h2>
               <div id="access-paywall"></div>
@@ -849,5 +884,6 @@
   <script src="options-lists.js"></script>
   <script src="options-rows.js"></script>
   <script src="options-coach.js"></script>
+  <script src="options-account.js"></script>
 </body>
 </html>
