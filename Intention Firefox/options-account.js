@@ -164,10 +164,18 @@ function renderAccount(state) {
   const card = document.getElementById('account-card');
   if (!card || !state || !state.supported) {
     if (card) card.hidden = true;
+    accountShow('account-btn', false);
     return;
   }
   accountView = state;
   card.hidden = false;
+  const headBtn = document.getElementById('account-btn');
+  if (headBtn) {
+    const label = state.signedIn ? 'Account' : 'Make an account or sign in';
+    headBtn.setAttribute('aria-label', label);
+    headBtn.title = label;
+    headBtn.hidden = false;
+  }
   const providers = accountProviders(state.config);
   accountShow('account-out', !state.signedIn);
   accountShow('account-in', state.signedIn);
@@ -261,8 +269,16 @@ async function deleteAccountFlow() {
     : await accountGoogleCredential(config));
 }
 
+// The profile button at the top right of every section.
+function openAccountCard() {
+  setSettingsSection('settings');
+  document.getElementById('account-card').scrollIntoView({ block: 'start' });
+  document.getElementById('account-title').focus({ preventScroll: true });
+}
+
 function initAccountCard() {
   if (!document.getElementById('account-card')) return;
+  bindOnce('account-btn', 'click', openAccountCard);
   bindOnce('account-google-btn', 'click', () => accountRun(async () => {
     await accountUse(await accountGoogleCredential(accountView.config));
   }));

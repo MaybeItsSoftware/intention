@@ -203,6 +203,15 @@ async function storeAccountToken() {
   return (result && result.token) || '';
 }
 
+// The id this device works out again after a reinstall, whatever its backup
+// settings (Android; see DeviceRecoveryId.kt). Sent beside the account token
+// so the backend can tie the two together. '' on Apple, whose Keychain item
+// does that job, and on older app builds.
+async function storeRecoveryToken() {
+  const result = await readAccountTokenAnswer();
+  return (result && result.recovery) || '';
+}
+
 // Whether the account token above was PUT BACK by the platform rather than
 // minted here. Android answers it (Auto Backup restores intention_billing.xml,
 // and the minted-at stamp rides along, so a stamp older than this install means
@@ -215,6 +224,35 @@ async function storeAccountToken() {
 async function storeAccountRestored() {
   const result = await readAccountTokenAnswer();
   return result && typeof result.restored === 'boolean' ? result.restored : undefined;
+}
+
+// What a user can read out to support so a balance stranded by a reinstall can
+// be moved to this device (the server's /v1/admin/move-balance). It is the
+// server's own name for this device's balance: subjectFor in
+// server/src/tokens.js, pinned to it by tests/billing.test.js. Never the
+// account id itself, which on its own is enough to spend the balance.
+// '' when there is no id, or no crypto to hash it with.
+async function storeSupportCode() {
+  try {
+    const token = await storeAccountToken();
+    if (!token) return '';
+    const platform = IS_ANDROID_STORE ? 'google' : 'apple';
+    const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(`${platform}:${token}`));
+    return [...new Uint8Array(digest)].map(b => b.toString(16).padStart(2, '0')).join('').slice(0, 32);
+  } catch (e) {
+    return '';
+  }
+}
+
+// The answer when no balance is attached to this device's id. It used to stop
+// at "No credit is attached to this device", which left someone who had
+// reinstalled with their phone's backup off (so with a new id) no way forward,
+// and someone who had just signed in expecting the account to bring it back.
+async function noCreditFoundMessage() {
+  const code = await storeSupportCode();
+  const help = 'If you bought credit before reinstalling, email privacy@maybeitssoftware.co.uk with your store receipt'
+    + (code ? ` and this code: ${code}` : '') + '.';
+  return `No credit found for this device. Credit isn't part of your account, so signing in doesn't bring it back. ${help}`;
 }
 
 function storeEntitlementStatus() {
@@ -266,6 +304,8 @@ async function verifyRequestBody(platform, receipt) {
   try {
     const accountToken = await storeAccountToken();
     if (accountToken) body.accountToken = accountToken;
+    const recoveryToken = await storeRecoveryToken();
+    if (recoveryToken) body.recoveryToken = recoveryToken;
   } catch (e) {
     // An older bridge has no accountToken action. A normal purchase verifies
     // fine without it; only a redemption needs it, and that will surface as
@@ -389,8 +429,9 @@ async function refreshEntitlement(entitlement, backendUrl, { route = null } = {}
 // `no_balance_for_account` for an id it has never credited and writes nothing
 // on either path, which is what stops a miss from conjuring an empty balance
 // that every later guess of the same id would then find.
-async function recoverEntitlement({ platform, accountToken, backendUrl }) {
-  const data = await postBackend(backendUrl, '/v1/entitlement/recover', { platform, accountToken });
+async function recoverEntitlement({ platform, accountToken, recoveryToken, backendUrl }) {
+  const data = await postBackend(backendUrl, '/v1/entitlement/recover',
+    { platform, accountToken, ...(recoveryToken ? { recoveryToken } : {}) });
   return normalizeEntitlement({ ...data, source: platform, recoveryCheckedAt: Date.now() });
 }
 
@@ -404,10 +445,34 @@ async function deleteCoachingData(backendUrl) {
   if (BILLING_MODE !== 'store') return { deleted: false };
   const accountToken = await storeAccountToken();
   if (!accountToken) return { deleted: false };
+  const recoveryToken = await storeRecoveryToken();
   return postBackend(backendUrl, '/v1/entitlement/delete', {
     platform: IS_ANDROID_STORE ? 'google' : 'apple',
-    accountToken
+    accountToken,
+    ...(recoveryToken ? { recoveryToken } : {})
   });
+}
+
+// Ties this device's recovery id to the balance it already holds, so that the
+// next reinstall finds it. Needed once, by installs whose account id was made
+// at random before the id was derived from the device. The token proves the
+// balance is ours. Resolves to the fields to store, or null when there is
+// nothing to do; never throws. A backend that does not know about links yet
+// leaves `recoveryLinked` out, and is asked again a day later.
+const RECOVERY_LINK_RETRY_MS = 24 * 60 * 60 * 1000;
+
+async function linkDeviceRecovery(entitlement, backendUrl, { route = null } = {}) {
+  if (BILLING_MODE !== 'store' || !RECOVERY_ROUTES.includes(route)) return null;
+  if (!entitlement || !entitlement.token || entitlement.recoveryLinked) return null;
+  if (Date.now() - Number(entitlement.recoveryLinkTriedAt || 0) < RECOVERY_LINK_RETRY_MS) return null;
+  try {
+    const recoveryToken = await storeRecoveryToken();
+    if (!recoveryToken) return null;
+    const data = await postBackend(backendUrl, '/v1/entitlement/refresh', { token: entitlement.token, recoveryToken });
+    return { recoveryLinked: !!data.recoveryLinked, recoveryLinkTriedAt: Date.now() };
+  } catch (e) {
+    return null;
+  }
 }
 
 // The first-run form of the above: on a build with a store bridge, ask the
@@ -444,6 +509,7 @@ async function attemptSilentRecovery(backendUrl, { route = null, userAsked = fal
     return await recoverEntitlement({
       platform: IS_ANDROID_STORE ? 'google' : 'apple',
       accountToken,
+      recoveryToken: await storeRecoveryToken(),
       backendUrl
     });
   } catch (e) {
@@ -480,6 +546,9 @@ function normalizeEntitlement(raw) {
     // spend the allowance of everyone behind the same NAT. Deliberately absent
     // from entitlementSignature below — see the note there.
     recoveryCheckedAt: Number(raw.recoveryCheckedAt || 0),
+    // See linkDeviceRecovery. Bookkeeping, so also not in the signature.
+    recoveryLinked: !!raw.recoveryLinked,
+    recoveryLinkTriedAt: Number(raw.recoveryLinkTriedAt || 0),
     updatedAt: Date.now()
   };
 }
@@ -730,7 +799,7 @@ async function renderPaywall(container, opts = {}) {
     // build cannot tell" and says nothing at all.
     if (!active && accountRestored === false) {
       container.appendChild(el('p', 'int-pw-note',
-        "This looks like a fresh install, so credit you bought before isn't attached to this device yet."));
+        "This looks like a fresh install, so credit you bought before isn't attached to this device."));
     }
 
     container.appendChild(noticeEl);

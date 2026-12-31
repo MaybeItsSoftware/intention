@@ -149,6 +149,10 @@
 .int-pw-notice {
   color: var(--primary-text);
   font-size: 13px;
+  /* It can carry a support code to copy, and a long one must wrap. */
+  -webkit-user-select: text;
+  user-select: text;
+  overflow-wrap: anywhere;
 }
 
 .int-paywall button[disabled] {

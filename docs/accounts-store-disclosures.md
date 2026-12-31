@@ -1,7 +1,7 @@
 # Accounts: what changes in the store forms
 
-Update these before the first release that offers sign-in. Nothing here changes
-for someone who never signs in.
+Update these before the first release that offers sign-in. Apart from the Device
+ID row for Google Play, nothing here changes for someone who never signs in.
 
 ## Google Play, Data safety
 
@@ -12,6 +12,7 @@ for someone who never signs in.
 | Can users delete their data without deleting the account? | Yes ("Delete my coaching data"). |
 | Personal info → Email address | Collected, not shared, optional. App functionality, account management. |
 | Personal info → User IDs | Collected, not shared, optional. App functionality, account management. |
+| Device or other IDs | **Now collected**, not shared, required. App functionality. A one-way hash of `ANDROID_ID` keys coaching credit, so a reinstall finds it (`DeviceRecoveryId.kt`). It applies with or without an account, and hashing it does not make it exempt. Never used for ads or analytics. |
 | App activity → Installed apps | **Now collected**, not shared, optional: the package names and names of the apps you chose to block are synced. App functionality. |
 | Web browsing → Web browsing history | Already declared for the coach. The blocked-site list is now synced too. App functionality. |
 | App activity → Other user-generated content | Collected, optional: the gate line you write yourself. |
@@ -28,6 +29,7 @@ Firebase is a service provider, so none of this counts as "shared".
 | Identifiers → User ID | Collected, linked, no tracking. App Functionality. |
 | Browsing History | The synced blocked-site list: linked (it was "not linked" without accounts). App Functionality. |
 | Other Data | Blocking rules and settings: linked. App Functionality. |
+| Identifiers → Device ID | Not collected. Coaching credit on Apple is keyed by a random id kept in the Keychain, not by anything read from the device. |
 | Tracking | No. |
 
 Also:

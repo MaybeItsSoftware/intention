@@ -165,6 +165,20 @@ async function main() {
       /^intention-usage-\d{4}-\d\d-\d\d\.csv$/.test(download.suggestedFilename()) && csv.includes(`${day},localhost,14,1,0,0,0,0`), csv);
     await shot(settings, 'settings-usage-csv', settings.locator('#usage-log-card'));
 
+    // The profile button, top right on every section.
+    for (const width of [390, 1180]) {
+      await settings.setViewportSize({ width, height: 800 });
+      await settings.click('[data-section-tab="today"]');
+      await settings.waitForSelector('#account-btn:not([hidden])');
+      await settings.click('#account-btn');
+      const landed = await until(() => settings.evaluate(() => {
+        const r = document.getElementById('account-card').getBoundingClientRect();
+        return activeSettingsSection === 'settings' && r.top >= 0 && r.top < innerHeight - 100
+          && document.activeElement.id === 'account-title';
+      }));
+      record(`the profile button opens the account section at ${width}px`, !!landed);
+    }
+
     await settings.evaluate(() => setSettingsSection('intentions'));
     await settings.locator('#gate-pause-select .custom-select-trigger').click();
     await settings.locator('#gate-pause-select .custom-select-option[data-value="10"]').click();

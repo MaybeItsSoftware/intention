@@ -265,6 +265,54 @@ export function hasBalanceRecord(subject, backing = store) {
   return record !== null && record !== undefined;
 }
 
+// ---- Recovery links --------------------------------------------------------
+//
+// Android has nothing an app can keep across an uninstall when the phone's
+// backup is off, but it can work the same id out again: BillingManager.kt
+// derives one from ANDROID_ID, which only our own signing key on that device
+// can read. New installs use it as their account id and need nothing here. An
+// install that already holds credit under a random id is linked from the
+// derived one, so the next reinstall finds it.
+//
+// Keyed by the hash of the derived id (subjectFor), never the id. A list, not
+// one subject: a device can end up with two balances, and replacing one link
+// with the other would strand whichever lost.
+const RECOVERY_KEY = 'recovery:';
+const MAX_RECOVERY_LINKS = 5;
+
+export function recoverySubjects(recoveryHash, backing = store) {
+  const linked = backing.get(RECOVERY_KEY + recoveryHash);
+  return Array.isArray(linked) ? linked : [];
+}
+
+// The caller must already have proved `subject` is theirs. Writes only when
+// the link is new: every set() rewrites the whole ledger.
+export function linkRecovery(recoveryHash, subject, backing = store) {
+  const linked = recoverySubjects(recoveryHash, backing);
+  if (linked.includes(subject)) return true;
+  if (!hasBalanceRecord(subject, backing)) return false;
+  const kept = [...linked];
+  if (kept.length >= MAX_RECOVERY_LINKS) {
+    // Only ever a spent balance's place; never drop a link to money.
+    const spent = kept.findIndex(s => getBalanceMicros(s, backing) <= 0);
+    if (spent < 0) return false;
+    kept.splice(spent, 1);
+  }
+  backing.set(RECOVERY_KEY + recoveryHash, [...kept, subject], null);
+  return true;
+}
+
+function forgetRecoveryLinks(subject, backing) {
+  const keys = typeof backing.keysWithPrefix === 'function' ? backing.keysWithPrefix(RECOVERY_KEY) : [];
+  for (const key of keys) {
+    const linked = backing.get(key);
+    if (!Array.isArray(linked) || !linked.includes(subject)) continue;
+    const kept = linked.filter(s => s !== subject);
+    if (kept.length) backing.set(key, kept, null);
+    else backing.delete(key);
+  }
+}
+
 export function adjustBalance(subject, deltaMicros, backing = store) {
   const next = Number(backing.get(balanceKey(subject)) || 0) + deltaMicros;
   backing.set(balanceKey(subject), next, null);
@@ -477,6 +525,7 @@ export function forgetSubject(subject, backing = store) {
     const balanceMicros = getBalanceMicros(subject, backing);
     backing.delete(balanceKey(subject));
     backing.delete(sandboxCreditKey(subject));
+    forgetRecoveryLinks(subject, backing);
 
     let purchases = 0;
     const keys = typeof backing.keysWithPrefix === 'function' ? backing.keysWithPrefix('credited:') : [];

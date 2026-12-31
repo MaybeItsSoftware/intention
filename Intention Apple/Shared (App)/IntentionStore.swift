@@ -210,8 +210,9 @@ actor IntentionStore {
     }
 
     // Sweeps Transaction.all for already-finished transactions (e.g. after a reinstall).
-    // StoreKit 2 keeps the full history for this Apple ID, including finished consumables
-    // and promo redemptions, in Transaction.all. Re-verifying a finished transaction with
+    // Transaction.all only includes finished consumables on iOS 18 / macOS 15 and later, and
+    // only because Info.plist sets SKIncludeConsumableInAppPurchaseHistory. On older systems
+    // the Keychain account id is the only way back. Re-verifying a finished transaction with
     // the backend does not double-credit (getCreditRecord ensures idempotency), but restores
     // the original subject, live token, and current balance.
     @discardableResult

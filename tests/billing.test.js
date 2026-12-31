@@ -6,6 +6,8 @@
 // are the parts App Store review outcomes depend on.
 
 import { describe, it, expect, vi } from 'vitest';
+import { webcrypto } from 'node:crypto';
+import { subjectFor } from '../server/src/tokens.js';
 import { loadBilling, loadSource, makeMockFetch } from './load.js';
 
 const SAFARI_UA = 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1';
@@ -915,7 +917,7 @@ describe('restoring credit from a previous install', () => {
 // merge is pinned in tests/background.test.js; what matters here is which
 // message the page sends and what it does next.
 function loadAccessPage({ userAgent = ANDROID_UA, fetch, entitlement = null, route = 'locked',
-  accountToken = 'DEVICE-UUID', bridge: hasBridge = true } = {}) {
+  accountToken = 'DEVICE-UUID', bridge: hasBridge = true, restore = { status: 'none' } } = {}) {
   const mockFetch = fetch || makeMockFetch({ status: 404, json: { code: 'no_balance_for_account', error: 'none' } });
   const stored = { entitlement };
   const sent = [];
@@ -941,7 +943,8 @@ function loadAccessPage({ userAgent = ANDROID_UA, fetch, entitlement = null, rou
   if (hasBridge) {
     win.intentionBilling = {
       accountToken: (cb) => { bridgeCalls.push('accountToken'); cb({ token: accountToken }); },
-      products: (cb) => { bridgeCalls.push('products'); cb({ available: true, products: [] }); }
+      products: (cb) => { bridgeCalls.push('products'); cb({ available: true, products: [] }); },
+      restore: (cb) => { bridgeCalls.push('restore'); cb(restore); }
     };
   }
   const container = makeNode('div');
@@ -951,6 +954,8 @@ function loadAccessPage({ userAgent = ANDROID_UA, fetch, entitlement = null, rou
       window: win,
       navigator: win.navigator,
       document: { createElement: makeNode, getElementById: (id) => (id === 'access-card' ? container : null) },
+      crypto: webcrypto,
+      TextEncoder,
       sendBg,
       getConfig: async () => ({ backendUrl: 'https://api.test' }),
       refreshCreditChip: async () => {},
@@ -1303,5 +1308,43 @@ describe('normal mode sends nothing to Intention backend', () => {
     const recovered = await ctx.attemptSilentRecovery('https://api.test', { route: 'disabled', userAsked: true });
     expect(recovered).toBeNull();
     expect(calls).toBe(0);
+  });
+});
+
+// A phone with Android backup off, reinstalled: the balance is still on the
+// server under the old account id, this install has a new one, and Play no
+// longer reports a consumed purchase. Nothing on the device can claim the
+// credit, and the button used to say only "No credit is attached to this
+// device."
+describe('pressing "Restore credit from a previous install"', () => {
+  const press = async (page) => {
+    await page.ctx.refreshAccessUI('access-card');
+    const [button] = byClass(page.container, 'int-pw-recover');
+    await button._handlers.click[0]();
+    await new Promise(done => setTimeout(done, 0));
+    return allText(page.container);
+  };
+
+  it('gives a reinstalled device a way to get its credit back', async () => {
+    const page = loadAccessPage();
+    const text = await press(page);
+    expect(page.bridgeCalls).toContain('restore');
+    expect(text).toContain('signing in doesn\'t bring it back');
+    // The code support needs is the server's own name for this device's balance.
+    expect(text).toContain(subjectFor('google', 'DEVICE-UUID'));
+    // And never the id itself, which is enough to spend a balance.
+    expect(text).not.toContain('DEVICE-UUID');
+  });
+
+  it('says a purchase is waiting when the store has one the backend cannot confirm', async () => {
+    const fetch = async (url) => String(url).endsWith('/recover')
+      ? { ok: false, status: 404, async json() { return { code: 'no_balance_for_account' }; } }
+      : { ok: false, status: 503, async json() { return { error: 'down' }; } };
+    const receipt = { purchaseToken: 't', productId: 'intention1pound' };
+    const page = loadAccessPage({ fetch, restore: { status: 'purchased', platform: 'google', receipt } });
+    const text = await press(page);
+    expect(text).toContain('Your purchase went through');
+    expect(text).not.toContain('No credit found');
+    expect(page.stored.entitlement).toMatchObject({ pendingVerification: true, receipt });
   });
 });

@@ -2472,6 +2472,10 @@ function cleanEntitlement(entitlement) {
     // throttle marker that stops a fresh install re-asking an unauthenticated,
     // per-IP rate-limited endpoint on every settings open.
     recoveryCheckedAt: Number(entitlement.recoveryCheckedAt || 0),
+    // Whether a reinstall can find this balance; billing.js's
+    // linkDeviceRecovery sets both.
+    recoveryLinked: !!entitlement.recoveryLinked,
+    recoveryLinkTriedAt: Number(entitlement.recoveryLinkTriedAt || 0),
     updatedAt: Date.now()
   };
 }

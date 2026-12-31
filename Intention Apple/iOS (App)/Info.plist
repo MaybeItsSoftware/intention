@@ -8,6 +8,11 @@
 	     disabled and Activity.request throws. -->
 	<key>NSSupportsLiveActivities</key>
 	<true/>
+	<!-- iOS 18 / macOS 15 and later: puts finished top-ups in Transaction.all,
+	     so restore can find one after a reinstall even if the Keychain id is
+	     gone. See recoverPastTransactions() in IntentionStore.swift. -->
+	<key>SKIncludeConsumableInAppPurchaseHistory</key>
+	<true/>
 	<key>SFSafariWebExtensionConverterVersion</key>
 	<string>26.3</string>
 	<key>UIApplicationSceneManifest</key>
