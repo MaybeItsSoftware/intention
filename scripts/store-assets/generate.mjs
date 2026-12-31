@@ -16,6 +16,10 @@ const android = path.join(ROOT, 'Intention Android/fastlane/metadata/android/en-
 // Dark first: the listing leads with the dark set, then repeats the same four
 // stories in light, so a viewer sees both themes without the order alternating.
 const schemes = ['dark', 'light'];
+// The app's own face, so headlines match the UI on whichever machine renders.
+const font = weight => fs.readFileSync(path.join(ROOT, `shared/fonts/Arvo-${weight}.woff2`)).toString('base64');
+const fontFaces = `@font-face{font-family:Arvo;font-weight:400;src:url(data:font/woff2;base64,${font('Regular')})}
+  @font-face{font-family:Arvo;font-weight:700;src:url(data:font/woff2;base64,${font('Bold')})}`;
 
 // Each canvas gets a capture of its own shape. Reusing the 1280x800 desktop
 // capture for the portrait iPad canvas was what made the UI render tiny inside
@@ -80,7 +84,7 @@ async function seed(page, id) {
     }
   }, done)));
   await page.evaluate(dailyStats => new Promise(done => chrome.storage.local.set({
-    dailyStats, setupCompletedAt: Date.now() - 14 * 86400000
+    dailyStats, setupCompletedAt: Date.now() - 14 * 86400000, gatePauseSeconds: 0
   }, done)), stats());
   await page.reload();
   await page.waitForSelector('#settings-view:not([hidden])');
@@ -94,19 +98,40 @@ async function capture(context, id, { width, height, browser }, scheme) {
   const pictures = {};
 
   await page.click('[data-section-tab="intentions"]');
+  const hideTabs = await page.addStyleTag({ content: '#section-tabs{visibility:hidden!important}' });
   const ig = page.locator('#domain-list > li').filter({ hasText: 'instagram.com' }).first();
   await ig.scrollIntoViewIfNeeded();
   pictures['daily-time'] = await ig.screenshot();
 
   const reddit = page.locator('#domain-list > li').filter({ hasText: 'reddit.com' }).first();
   await reddit.locator('details.row-more').evaluate(el => { el.open = true; });
+  // The story is the allow list, so leave only the site's name and that field:
+  // the whole expanded card is unreadably tall on a phone canvas.
+  await reddit.evaluate(li => {
+    const label = [...li.querySelectorAll('*')].reverse()
+      .find(el => el.textContent.trim().toLowerCase() === 'always allowed on reddit');
+    if (!label) throw new Error('Reddit allow list not found');
+    for (let node = label.parentElement; node && node !== li; node = node.parentElement) {
+      for (const sibling of node.parentElement.children) {
+        const text = sibling.textContent.trim();
+        if (sibling === node || sibling.tagName === 'SUMMARY') continue;
+        if (text.startsWith('reddit.com') && text.length < 40) continue;
+        sibling.dataset.storeHidden = '1';
+        sibling.style.display = 'none';
+      }
+    }
+  });
   await reddit.scrollIntoViewIfNeeded();
   pictures.reddit = await reddit.screenshot();
+  await reddit.evaluate(li => li.querySelectorAll('[data-store-hidden]').forEach(el => { el.style.display = ''; }));
 
+  await hideTabs.evaluate(el => { el.disabled = true; });
   await page.click('[data-section-tab="today"]');
+  await hideTabs.evaluate(el => { el.disabled = false; });
   const totals = page.locator('#usage-log-card');
   await totals.scrollIntoViewIfNeeded();
   pictures.totals = await totals.screenshot();
+  await hideTabs.evaluate(el => el.remove());
 
   const site = await context.newPage();
   await site.emulateMedia({ colorScheme: scheme });
@@ -114,6 +139,7 @@ async function capture(context, id, { width, height, browser }, scheme) {
   await site.goto('http://example.com/', { waitUntil: 'domcontentloaded' });
   await site.waitForSelector('.int-visit-reason', { timeout: 10000 });
   await site.fill('.int-visit-reason', 'Reply to my study group');
+  await site.waitForTimeout(2000); // let the gate finish fading in
   pictures.reason = await site.screenshot();
   if (browser) {
     for (const story of stories) {
@@ -137,11 +163,10 @@ function stageHtml(story, source, width, height, scheme) {
   // one; the short edge keeps their optical weight the same on both.
   const u = Math.min(width, height) / 100;
   const px = n => `${(n * u).toFixed(1)}px`;
-  return `<!doctype html><html><head><meta charset="utf-8"><style>
+  return `<!doctype html><html><head><meta charset="utf-8"><style>${fontFaces}
     *{box-sizing:border-box}html,body{margin:0;width:100%;height:100%;overflow:hidden}
-    body{background:${c.paper};color:${c.ink};font-family:Georgia,'Times New Roman',serif}
+    body{background:${c.paper};color:${c.ink};font-family:Arvo,serif}
     .stage{height:100%;display:flex;flex-direction:column;align-items:center;padding:${px(4.5)} ${px(5)} ${px(5)}}
-    .brand{font-size:${px(1.6)};font-weight:bold;letter-spacing:.18em;color:${c.muted};margin-bottom:${px(2)}}
     h1{font-size:${px(6.2)};line-height:1.08;text-align:center;max-width:95%;margin:0;color:${c.ink}}
     p{font-size:${px(2.6)};text-align:center;margin:${px(1.8)} 0 0;color:${c.dim}}
     /* The frame carries the capture's own aspect ratio and grows to the largest
@@ -156,17 +181,17 @@ function stageHtml(story, source, width, height, scheme) {
     .frame{border:1px solid ${c.line};border-radius:${px(3)};padding:${px(0.9)};
       background:${c.raised};overflow:hidden}
     .frame img{display:block;width:100%;height:100%;object-fit:cover;object-position:top center;border-radius:${px(2.2)}}
-  </style></head><body><div class="stage"><div class="brand">INTENTION</div>
-    <h1>${story.title}</h1><p>${story.detail}</p>
+  </style></head><body><div class="stage">
+    <h1>${story.title}</h1>
     <div class="shot"><div class="frame"><img src="${data}"></div></div>
   </div></body></html>`;
 }
 
 function promoHtml(iconBuffer, wide) {
   const icon = `data:image/png;base64,${iconBuffer.toString('base64')}`;
-  return `<!doctype html><html><head><meta charset="utf-8"><style>
+  return `<!doctype html><html><head><meta charset="utf-8"><style>${fontFaces}
     *{box-sizing:border-box}html,body{margin:0;width:100%;height:100%;overflow:hidden}
-    body{display:flex;align-items:center;justify-content:center;gap:${wide ? '50px' : '18px'};padding:${wide ? '80px' : '28px'};background:#faf8f4;color:#444054;font-family:Georgia,'Times New Roman',serif}
+    body{display:flex;align-items:center;justify-content:center;gap:${wide ? '50px' : '18px'};padding:${wide ? '80px' : '28px'};background:#faf8f4;color:#444054;font-family:Arvo,serif}
     img{width:${wide ? '160px' : '72px'};height:${wide ? '160px' : '72px'};flex:none}
     .copy{min-width:0}h1{font-size:${wide ? '76px' : '35px'};line-height:1;margin:0 0:${wide ? '18px' : '8px'}}
     p{font-size:${wide ? '30px' : '16px'};line-height:1.25;color:#6d687c;margin:0}
@@ -175,9 +200,9 @@ function promoHtml(iconBuffer, wide) {
 
 function featureHtml(source) {
   const image = `data:image/png;base64,${source.toString('base64')}`;
-  return `<!doctype html><html><head><meta charset="utf-8"><style>
+  return `<!doctype html><html><head><meta charset="utf-8"><style>${fontFaces}
     *{box-sizing:border-box}html,body{margin:0;width:100%;height:100%;overflow:hidden}
-    body{background:#faf8f4;color:#444054;font-family:Georgia,'Times New Roman',serif;display:flex;align-items:center;padding:48px 72px;gap:62px}
+    body{background:#faf8f4;color:#444054;font-family:Arvo,serif;display:flex;align-items:center;padding:48px 72px;gap:62px}
     .copy{flex:1;min-width:0}h1{font-size:52px;line-height:1.08;margin:0}p{font-size:24px;line-height:1.25;margin:20px 0 0;color:#6d687c}
     .screen{width:300px;height:430px;border:1px solid #dad6e1;border-radius:22px;overflow:hidden;background:white;padding:8px;flex:none}
     .screen img{width:100%;height:100%;object-fit:cover;object-position:top center}
@@ -188,6 +213,7 @@ async function render(page, story, source, outPath, width, height, scheme) {
   fs.mkdirSync(path.dirname(outPath), { recursive: true });
   await page.setViewportSize({ width, height });
   await page.setContent(stageHtml(story, source, width, height, scheme));
+  await page.evaluate(() => document.fonts.ready);
   await page.evaluate(([sourceWidth, sourceHeight]) => {
     const shot = document.querySelector('.shot');
     const frame = document.querySelector('.frame');
