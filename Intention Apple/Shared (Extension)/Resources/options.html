@@ -175,7 +175,7 @@
           <input type="checkbox" id="setup-auto-judge-yt">
           <span class="setup-optin-text">
             <span class="setup-optin-title">Let AI check blocked YouTube videos for study (optional)</span>
-            <span class="setup-optin-sub" id="setup-auto-judge-yt-sub">If ticked, when you open a blocked YouTube video Intention sends its title, channel, length, category and description, plus your modules, projects and “about you” notes, to an AI model through Intention’s server, so study videos get a 1-tap pass. Unticked, nothing is sent. Change it any time in Settings → Coach.</span>
+            <span class="setup-optin-sub" id="setup-auto-judge-yt-sub">If ticked, when you open a blocked YouTube video Intention sends its title, channel, length, category and description, plus your “about you” notes, to an AI model through Intention’s server, so study videos get a 1-tap pass. Unticked, nothing is sent. Change it any time in Settings → Coach.</span>
           </span>
         </label>
       </section>
@@ -424,50 +424,6 @@
               </button>
             </section>
 
-            <section class="card" id="study-profile-card" data-section="coach">
-              <div class="card-head">
-                <h2>Modules &amp; projects</h2>
-              </div>
-              <div class="study-group">
-                <span class="micro-label">Courses &amp; modules</span>
-                <div id="study-modules-list" class="row-parts-chips study-topics-list"></div>
-                <div class="study-add-row">
-                  <input type="text" id="study-module-input" placeholder="e.g. COMP301 Distributed Systems" maxlength="100" aria-label="Course or module name">
-                  <input type="text" id="study-module-notes-input" placeholder="Note (optional)" maxlength="200" aria-label="Module note">
-                  <button type="button" id="add-study-module-btn" class="secondary">Add</button>
-                </div>
-              </div>
-              <div class="study-group">
-                <span class="micro-label">Active projects</span>
-                <div id="study-projects-list" class="row-parts-chips study-topics-list"></div>
-                <div class="study-add-row">
-                  <input type="text" id="study-project-input" placeholder="e.g. Rust CLI tool" maxlength="100" aria-label="Project name">
-                  <input type="text" id="study-project-notes-input" placeholder="Note (optional)" maxlength="200" aria-label="Project note">
-                  <button type="button" id="add-study-project-btn" class="secondary">Add</button>
-                </div>
-              </div>
-              <div class="study-quiet-section">
-                <button type="button" class="setup-switch" id="study-quiet-hours-btn" role="switch" aria-checked="false">
-                  <span class="setup-switch-text">
-                    <span class="setup-switch-title">Quiet hours</span>
-                  </span>
-                  <span class="setup-switch-track" aria-hidden="true"><span class="setup-switch-knob"></span></span>
-                </button>
-                <div id="study-quiet-times" class="schedule-time-row study-quiet-times" hidden>
-                  <label class="study-time-label">
-                    <span class="micro-label">From</span>
-                    <input type="time" id="study-quiet-start" class="schedule-time-input" value="23:30">
-                  </label>
-                  <label class="study-time-label">
-                    <span class="micro-label">Until</span>
-                    <input type="time" id="study-quiet-end" class="schedule-time-input" value="07:00">
-                  </label>
-                  <button type="button" id="study-quiet-save-btn" class="secondary">Save</button>
-                </div>
-              </div>
-              <div id="study-profile-status" class="status" role="status" aria-live="polite"></div>
-            </section>
-
             <section class="card" id="auto-judge-card" data-section="coach">
               <div class="card-head">
                 <h2>YouTube study check</h2>
@@ -475,7 +431,7 @@
               <button type="button" class="setup-switch" id="auto-judge-yt-btn" role="switch" aria-checked="false">
                 <span class="setup-switch-text">
                   <span class="setup-switch-title">Check YouTube videos automatically</span>
-                  <span class="setup-switch-sub">Off unless you turn it on. When on, blocked YouTube videos send their title, channel, length, category and description, plus your modules, projects and “about you” notes, to an AI model (through Intention’s server on credit, or your own AI provider). Turning off saves now; turning on waits until tomorrow.</span>
+                  <span class="setup-switch-sub">Off unless you turn it on. When on, blocked YouTube videos send their title, channel, length, category and description, plus your “about you” notes, to an AI model (through Intention’s server on credit, or your own AI provider). Turning off saves now; turning on waits until tomorrow.</span>
                 </span>
                 <span class="setup-switch-track" aria-hidden="true"><span class="setup-switch-knob"></span></span>
               </button>

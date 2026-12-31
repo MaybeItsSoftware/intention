@@ -1233,8 +1233,21 @@ if (typeof chrome !== 'undefined' && chrome.runtime?.setUninstallURL) {
 }
 
 // Sync rules on load and install
+// Settings once held a list of course modules and projects (and quiet hours).
+// The section is gone, so what it saved is deleted rather than left unseen.
+async function dropStudyProfile() {
+  await chrome.storage.local.remove(['studyProfile', 'studyProfileSeeded']);
+  const { pendingChanges } = await getStorage(['pendingChanges']);
+  if (Array.isArray(pendingChanges) && pendingChanges.some(c => c && c.changeType === 'loosen_study_profile')) {
+    await setStorage({ pendingChanges: pendingChanges.filter(c => !c || c.changeType !== 'loosen_study_profile') });
+  }
+}
+
 chrome.runtime.onInstalled.addListener((details) => {
   syncBlockingRules();
+  if (details.reason === 'update') {
+    dropStudyProfile().catch(e => console.warn(INT_LOG, 'dropStudyProfile:', e));
+  }
   if (details.reason === 'install') {
     chrome.runtime.openOptionsPage();
   }
@@ -2654,7 +2667,7 @@ function sanitizeServiceReasons(raw) {
 async function getFullConfig() {
   await applyDuePendingChanges();
   await reconcileFocusSession(Date.now());
-  const keys = ['aiMode', 'provider', 'apiKey', 'model', 'fastModel', 'userContext', 'contextProjects', 'contextReasons', 'studyProfile', 'plannedEvents', 'autoJudgeYouTube', 'studyPassCapMinutes', 'studyPlayerEnabled', 'coachInstructions', 'coachPersonality', 'blockedDomains', 'domainLimits', 'blockedApps', 'appLimits', 'appLabels', 'serviceReasons', 'setupComplete', 'entitlement', 'backendUrl', 'leaveDelayMinutes', 'reasonFreeMinutes', 'gatePauseSeconds', 'gateLine', 'setupCompletedAt', 'pendingChanges', 'screenTimeClearPending', 'promptNewApps', 'coachReadsScreen', 'focusSession', 'focusHistory', 'focusPresets'];
+  const keys = ['aiMode', 'provider', 'apiKey', 'model', 'fastModel', 'userContext', 'contextProjects', 'contextReasons', 'plannedEvents', 'autoJudgeYouTube', 'studyPassCapMinutes', 'studyPlayerEnabled', 'coachInstructions', 'coachPersonality', 'blockedDomains', 'domainLimits', 'blockedApps', 'appLimits', 'appLabels', 'serviceReasons', 'setupComplete', 'entitlement', 'backendUrl', 'leaveDelayMinutes', 'reasonFreeMinutes', 'gatePauseSeconds', 'gateLine', 'setupCompletedAt', 'pendingChanges', 'screenTimeClearPending', 'promptNewApps', 'coachReadsScreen', 'focusSession', 'focusHistory', 'focusPresets'];
   const stored = await getStorage(keys);
   const access = await resolveAIRoute();
   const now = Date.now();
@@ -2673,7 +2686,6 @@ async function getFullConfig() {
     userContext: stored.userContext || '',
     contextProjects: stored.contextProjects || '',
     contextReasons: stored.contextReasons || '',
-    studyProfile: sanitizeStudyProfile(stored.studyProfile),
     plannedEvents: sanitizePlannedEvents(stored.plannedEvents),
     autoJudgeYouTube: stored.autoJudgeYouTube === true,
     studyPassCapMinutes: normalizeStudyPassCap(stored.studyPassCapMinutes),
@@ -3464,36 +3476,6 @@ async function removePlannedEvent(id) {
   return { ok: true, plannedEvents: next };
 }
 
-function holdStudyProfileDirection(nextRaw, storedRaw, { seeded = false } = {}) {
-  const cur = sanitizeStudyProfile(storedRaw);
-  const next = sanitizeStudyProfile(nextRaw);
-  // First-time setup when no modules/projects have EVER existed saves
-  // directly. `seeded` stops clear-all-then-add from counting as first time,
-  // which would let any topic in at once.
-  if (!seeded && cur.modules.length === 0 && cur.projects.length === 0) {
-    if (isQuietHoursLoosening(cur.quietHours, next.quietHours)) {
-      return { ...next, quietHours: cur.quietHours };
-    }
-    return next;
-  }
-  const curModMap = new Map(cur.modules.map(m => [m.name.toLowerCase(), m]));
-  const curProjMap = new Map(cur.projects.map(p => [p.name.toLowerCase(), p]));
-  const keptModules = [];
-  for (const m of next.modules) {
-    const prev = curModMap.get(m.name.toLowerCase());
-    if (prev) keptModules.push(prev);
-  }
-  const keptProjects = [];
-  for (const p of next.projects) {
-    const prev = curProjMap.get(p.name.toLowerCase());
-    if (prev) keptProjects.push(prev);
-  }
-  const quietHours = isQuietHoursLoosening(cur.quietHours, next.quietHours)
-    ? cur.quietHours
-    : next.quietHours;
-  return { modules: keptModules, projects: keptProjects, quietHours };
-}
-
 function holdPlannedEventsDirection(nextRaw, storedRaw, now = Date.now()) {
   const cur = sanitizePlannedEvents(storedRaw, { now });
   const curById = new Map(cur.map(ev => [ev.id, ev]));
@@ -3730,12 +3712,6 @@ async function saveSettings(partial) {
     delete partial.accountSync;
     delete partial.accountEmail;
   }
-  // Written only by this function (see the studyProfile hold below); a caller
-  // must not be able to clear it and reopen first-time study-profile setup.
-  if (partial && 'studyProfileSeeded' in partial) {
-    partial = { ...partial };
-    delete partial.studyProfileSeeded;
-  }
   // The one key that must never be written through raw: it is user free text
   // that ends up in a system prompt.
   if (partial && partial.serviceReasons) {
@@ -3804,19 +3780,6 @@ async function saveSettings(partial) {
   }
   if (partial && 'gateLine' in partial) {
     partial = { ...partial, gateLine: sanitizeGateLine(partial.gateLine) };
-  }
-  if (partial && 'studyProfile' in partial) {
-    const { setupComplete: isSetup = false, studyProfile: storedProfile, studyProfileSeeded } = await getStorage(['setupComplete', 'studyProfile', 'studyProfileSeeded']);
-    const storedClean = sanitizeStudyProfile(storedProfile);
-    const seeded = studyProfileSeeded === true ||
-      storedClean.modules.length > 0 || storedClean.projects.length > 0;
-    partial = {
-      ...partial,
-      studyProfile: isSetup
-        ? holdStudyProfileDirection(partial.studyProfile, storedProfile, { seeded })
-        : sanitizeStudyProfile(partial.studyProfile)
-    };
-    if (isSetup && seeded && studyProfileSeeded !== true) partial.studyProfileSeeded = true;
   }
   if (partial && 'plannedEvents' in partial) {
     const { setupComplete: isSetup = false, plannedEvents: storedEvents } = await getStorage(['setupComplete', 'plannedEvents']);
@@ -3987,7 +3950,7 @@ async function importBlocklist(config) {
   const stored = await getStorage([
     'setupComplete', 'blockedDomains', 'domainLimits', 'blockedApps', 'appLimits',
     'appLabels', 'serviceReasons', 'leaveDelayMinutes', 'reasonFreeMinutes', 'gatePauseSeconds',
-    'studyProfile', 'plannedEvents', 'autoJudgeYouTube', 'studyPassCapMinutes', 'studyPlayerEnabled', 'userContext'
+    'plannedEvents', 'autoJudgeYouTube', 'studyPassCapMinutes', 'studyPlayerEnabled', 'userContext'
   ]);
 
   if (!stored.setupComplete) {
@@ -4016,7 +3979,6 @@ async function importBlocklist(config) {
         write[textKey] = typeof config[textKey] === 'string' ? config[textKey] : '';
       }
     }
-    if ('studyProfile' in config) write.studyProfile = sanitizeStudyProfile(config.studyProfile);
     if ('plannedEvents' in config) write.plannedEvents = sanitizePlannedEvents(config.plannedEvents);
     if ('aiMode' in config) write.aiMode = config.aiMode !== false;
     if ('autoJudgeYouTube' in config) write.autoJudgeYouTube = config.autoJudgeYouTube === true;
@@ -4203,13 +4165,6 @@ async function importBlocklist(config) {
     patch.gatePauseSeconds = normalizeGatePause(config.gatePauseSeconds);
     if (patch.gatePauseSeconds < normalizeGatePause(stored.gatePauseSeconds)) {
       deferred.push({ changeType: 'shorten_gate_pause', domain: null, newValue: patch.gatePauseSeconds });
-    }
-  }
-  if ('studyProfile' in config) {
-    const nextProfile = sanitizeStudyProfile(config.studyProfile);
-    patch.studyProfile = nextProfile;
-    if (studyProfileEditIsLoosening(stored.studyProfile, nextProfile)) {
-      deferred.push({ changeType: 'loosen_study_profile', domain: null, newValue: nextProfile });
     }
   }
   if ('plannedEvents' in config) {
@@ -4425,7 +4380,7 @@ const APP_CHANGE_TYPES = [
 // appLabels.
 const GLOBAL_CHANGE_TYPES = [
   'disable_all', 'uninstall', 'decrease_leave_delay', 'increase_reason_free_minutes', 'shorten_gate_pause',
-  'loosen_study_profile', 'enable_auto_judge_youtube', 'enable_study_player', 'increase_study_pass_cap'
+  'enable_auto_judge_youtube', 'enable_study_player', 'increase_study_pass_cap'
 ];
 
 // Whether a destination can carry a pinned Lecture / Study Pass: must be a
@@ -4454,11 +4409,8 @@ const STUDY_OFFER_TTL_MS = 10 * 60 * 1000;
 const videoJudgeCache = new Map();
 const verifiedStudyOffers = new Map();
 
-function studyProfileFingerprint(studyProfile, contextProjects, userContext) {
-  const clean = sanitizeStudyProfile(studyProfile);
+function goalsFingerprint(contextProjects, userContext) {
   return JSON.stringify({
-    m: clean.modules.map(x => [x.name, x.notes || '']),
-    p: clean.projects.map(x => [x.name, x.notes || '']),
     cp: String(contextProjects || '').slice(0, 200),
     uc: String(userContext || '').slice(0, 200)
   });
@@ -4753,7 +4705,7 @@ async function judgeYouTubeVideo({ tabId, domain, url, pageContext, manual = fal
   }
   const offerDomain = domain || YOUTUBE_DOMAIN;
   const stored = await getStorage([
-    'aiMode', 'autoJudgeYouTube', 'studyProfile', 'studyPassCapMinutes', 'contextProjects',
+    'aiMode', 'autoJudgeYouTube', 'studyPassCapMinutes', 'contextProjects',
     'userContext', 'fastModel', 'focusSession', 'domainLimits'
   ]);
   if (stored.aiMode === false) {
@@ -4812,9 +4764,7 @@ async function judgeYouTubeVideo({ tabId, domain, url, pageContext, manual = fal
     return { status: 'ineligible' };
   }
 
-  const studyProfile = sanitizeStudyProfile(stored.studyProfile);
   const studyPassCapMinutes = normalizeStudyPassCap(stored.studyPassCapMinutes);
-  const inQuietHours = isInQuietHours(studyProfile, Date.now());
   const videoMeta = {
     videoId,
     videoTitle: pageCtx.videoTitle && !/^(?:YouTube Video|YouTube Short) \(/.test(pageCtx.videoTitle) ? pageCtx.videoTitle : '',
@@ -4830,7 +4780,6 @@ async function judgeYouTubeVideo({ tabId, domain, url, pageContext, manual = fal
   const injection = detectMetadataInjection(pageCtx);
   if (injection.detected) {
     const outcome = resolveVideoJudgeOutcome(null, {
-      inQuietHours,
       durationSeconds: videoMeta.durationSeconds,
       studyPassCapMinutes,
       injectionDetected: true
@@ -4838,7 +4787,7 @@ async function judgeYouTubeVideo({ tabId, domain, url, pageContext, manual = fal
     return { status: 'judged', ...outcome, pageScope, video: videoMeta };
   }
 
-  const cacheKey = `${videoId}|${studyProfileFingerprint(studyProfile, stored.contextProjects, stored.userContext)}`;
+  const cacheKey = `${videoId}|${goalsFingerprint(stored.contextProjects, stored.userContext)}`;
   const cached = videoJudgeCache.get(cacheKey);
   let verdict = (cached && cached.expiresAt > Date.now()) ? cached.verdict : null;
   let balanceCredits = null;
@@ -4846,7 +4795,6 @@ async function judgeYouTubeVideo({ tabId, domain, url, pageContext, manual = fal
   if (!verdict) {
     const system = buildVideoJudgeSystemPrompt({
       pageContext: pageCtx,
-      studyProfile,
       contextProjects: stored.contextProjects,
       userContext: stored.userContext
     });
@@ -4893,7 +4841,6 @@ async function judgeYouTubeVideo({ tabId, domain, url, pageContext, manual = fal
   }
 
   const outcome = resolveVideoJudgeOutcome(verdict, {
-    inQuietHours,
     durationSeconds: videoMeta.durationSeconds,
     studyPassCapMinutes,
     injectionDetected: false
@@ -5100,7 +5047,7 @@ function onScreenTitle(pageCtx, appCtx) {
 }
 
 async function handleChat({ tabId, mode, domain, isApp, appLabel, userMessage, changeType, currentValue, newValue, pageContext, screenContext, androidForegroundTime, studyPlayer = false }) {
-  const { userContext, contextProjects, contextReasons, studyProfile, studyPassCapMinutes, coachInstructions, coachPersonality, coachObservations = [], serviceReasons = {}, focusSession = null, blockedDomains = [], blockedApps = [] } = await getStorage(['userContext', 'contextProjects', 'contextReasons', 'studyProfile', 'studyPassCapMinutes', 'coachInstructions', 'coachPersonality', 'coachObservations', 'serviceReasons', 'focusSession', 'blockedDomains', 'blockedApps']);
+  const { userContext, contextProjects, contextReasons, studyPassCapMinutes, coachInstructions, coachPersonality, coachObservations = [], serviceReasons = {}, focusSession = null, blockedDomains = [], blockedApps = [] } = await getStorage(['userContext', 'contextProjects', 'contextReasons', 'studyPassCapMinutes', 'coachInstructions', 'coachPersonality', 'coachObservations', 'serviceReasons', 'focusSession', 'blockedDomains', 'blockedApps']);
   // Focus Mode short-circuits gate/check-in chats locally (0 credits) while
   // never interfering with settings_gate / uninstall (docs/LEAVING.md).
   if ((mode === 'gate' || mode === 'checkin') && domain) {
@@ -5242,7 +5189,6 @@ async function handleChat({ tabId, mode, domain, isApp, appLabel, userMessage, c
       userContext,
       contextProjects,
       contextReasons,
-      studyProfile,
       siteReason,
       coachInstructions,
       coachPersonality,
@@ -5288,7 +5234,6 @@ async function handleChat({ tabId, mode, domain, isApp, appLabel, userMessage, c
       userContext,
       contextProjects,
       contextReasons,
-      studyProfile,
       siteReason,
       coachInstructions,
       coachPersonality,
@@ -5344,7 +5289,6 @@ async function handleChat({ tabId, mode, domain, isApp, appLabel, userMessage, c
     const isAccountChange = changeType === 'allow_accounts';
     const isChannelIdChange = changeType === 'allow_channel_ids';
     const isPlaylistChange = changeType === 'allow_playlists';
-    const isStudyProfileChange = changeType === 'loosen_study_profile';
     const isRedditChange = changeType === 'allow_reddit';
     const isHideUiChange = changeType === 'loosen_hide_ui';
     const isGrayscaleChange = changeType === 'loosen_grayscale';
@@ -5386,7 +5330,6 @@ async function handleChat({ tabId, mode, domain, isApp, appLabel, userMessage, c
               : isAccountChange ? describeAllowedAccountsForHuman(currentValue, displayName)
                 : isChannelIdChange ? describeAllowedChannelIdsForHuman(currentValue, displayName)
                   : isPlaylistChange ? describeAllowedPlaylistsForHuman(currentValue, displayName)
-                    : isStudyProfileChange ? describeStudyProfileForHuman(currentValue)
                       : isRedditChange ? describeRedditAllowForHuman(currentValue)
                         : isHideUiChange ? describeHideUiForHuman(currentValue, displayName, domain)
                           : isGrayscaleChange ? describeGrayscale(currentValue) : currentValue,
@@ -5400,7 +5343,6 @@ async function handleChat({ tabId, mode, domain, isApp, appLabel, userMessage, c
                   sanitizeAllowedChannelIds(currentValue).concat(sanitizeAllowedChannelIds(newValue)), displayName)
                   : isPlaylistChange ? describeAllowedPlaylistsForHuman(
                     sanitizeAllowedPlaylists(currentValue).concat(sanitizeAllowedPlaylists(newValue)), displayName)
-                    : isStudyProfileChange ? describeStudyProfileForHuman(newValue)
                       : isRedditChange ? describeRedditAllowForHuman({
                         subreddits: sanitizeAllowedSubreddits((currentValue && currentValue.subreddits) || [])
                           .concat(sanitizeAllowedSubreddits(newValue && newValue.subreddits)),
@@ -5687,7 +5629,6 @@ async function handleChat({ tabId, mode, domain, isApp, appLabel, userMessage, c
       else if (changeType === 'allow_accounts') acceptanceFallback = `Alright, that account stays open on ${displayName} from now on.`;
       else if (changeType === 'allow_channel_ids') acceptanceFallback = `Alright, that channel stays open on ${displayName} from now on.`;
       else if (changeType === 'allow_playlists') acceptanceFallback = `Alright, that verified playlist stays open on ${displayName} from now on.`;
-      else if (changeType === 'loosen_study_profile') acceptanceFallback = `Okay, I've updated your study modules and projects.`;
       else if (changeType === 'enable_auto_judge_youtube') acceptanceFallback = `Alright, automatic YouTube checking is on.`;
       else if (changeType === 'enable_study_player') acceptanceFallback = `Alright, Watch with Intention is back on.`;
       else if (changeType === 'increase_study_pass_cap') acceptanceFallback = `Alright, I've raised the maximum study pass length.`;
@@ -6102,12 +6043,6 @@ async function applySettingChange({ domain, changeType, newValue }) {
   // A loosening asked for on another device, come due (account.js). Refused if
   // this device's rule has moved since it was queued.
   if (changeType === 'sync_loosen') return accountApplyPending(newValue);
-
-  if (changeType === 'loosen_study_profile') {
-    const clean = sanitizeStudyProfile(newValue);
-    await setStorage({ studyProfile: clean });
-    return { changeType, studyProfile: clean };
-  }
 
   if (changeType === 'enable_auto_judge_youtube') {
     await setStorage({ autoJudgeYouTube: true });
@@ -6604,7 +6539,7 @@ const DEFERRED_CHANGE_TYPES = [
   'loosen_schedule', 'loosen_app_schedule',
   'narrow_block_scope', 'narrow_app_block_scope', 'allow_accounts', 'allow_channel_ids', 'allow_playlists',
   'allow_reddit', 'loosen_hide_ui', 'loosen_app_tab_cover', 'loosen_grayscale', 'allow_passes', 'disable_all', 'decrease_leave_delay',
-  'increase_reason_free_minutes', 'shorten_gate_pause', 'loosen_study_profile', 'enable_auto_judge_youtube', 'enable_study_player', 'increase_study_pass_cap'
+  'increase_reason_free_minutes', 'shorten_gate_pause', 'enable_auto_judge_youtube', 'enable_study_player', 'increase_study_pass_cap'
 ];
 
 async function requestSettingChange({ changeType, domain, newValue }) {

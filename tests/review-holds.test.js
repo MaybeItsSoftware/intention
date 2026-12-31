@@ -57,31 +57,6 @@ describe('holdPlannedEventsDirection per-week cap', () => {
   });
 });
 
-describe('holdStudyProfileDirection empty-profile reset', () => {
-  it('clear all modules then add new ones applies instantly', async () => {
-    const { ctx, chrome } = loadBackground({ seed: { setupComplete: true, studyProfile: { modules: [{ name: 'Calculus' }], projects: [] } } });
-    await ctx.saveSettings({ studyProfile: { modules: [{ name: 'Calculus' }, { name: 'Gaming videos' }], projects: [] } });
-    expect(chrome.storage._store.studyProfile.modules.map(m => m.name)).toEqual(['Calculus']); 
-    await ctx.saveSettings({ studyProfile: { modules: [], projects: [] } });
-    await ctx.saveSettings({ studyProfile: { modules: [{ name: 'Gaming videos' }], projects: [] } });
-    expect(chrome.storage._store.studyProfile.modules.map(m => m.name)).toEqual([]); 
-  });
-});
-
-describe('studyProfileSeeded cannot be reset by a caller', () => {
-  it('saveSettings ignores an incoming studyProfileSeeded', async () => {
-    const { ctx, chrome } = loadBackground({ seed: { setupComplete: true, studyProfileSeeded: true, studyProfile: { modules: [], projects: [] } } });
-    await ctx.saveSettings({ studyProfileSeeded: false, studyProfile: { modules: [{ name: 'Gaming videos' }], projects: [] } });
-    expect(chrome.storage._store.studyProfileSeeded).toBe(true);
-    expect(chrome.storage._store.studyProfile.modules).toEqual([]);
-  });
-  it('first-time setup (never seeded) still saves modules directly', async () => {
-    const { ctx, chrome } = loadBackground({ seed: { setupComplete: true } });
-    await ctx.saveSettings({ studyProfile: { modules: [{ name: 'Calculus' }], projects: [] } });
-    expect(chrome.storage._store.studyProfile.modules.map(m => m.name)).toEqual(['Calculus']);
-  });
-});
-
 describe('focus session still starts through saveSettings when none is live', () => {
   it('no live session: a new one is accepted', async () => {
     const { ctx, chrome } = loadBackground({ seed: { setupComplete: true } });

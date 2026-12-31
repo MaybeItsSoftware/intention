@@ -343,8 +343,7 @@ describe('Stage 4 Study Player passes, judging, extensions, fallback & loosening
         apiKey: 'sk-test-key',
         blockedDomains: [],
         blockedApps: ['com.google.android.youtube'],
-        appLimits: { 'com.google.android.youtube': { maxGrants: 0, passMinutes: 10 } },
-        studyProfile: { modules: [{ name: 'COMP301 Operating Systems' }], projects: [] }
+        appLimits: { 'com.google.android.youtube': { maxGrants: 0, passMinutes: 10 } }
       }
     });
 

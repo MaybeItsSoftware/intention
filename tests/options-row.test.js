@@ -1294,8 +1294,6 @@ describe('Stage 2 options UI: YouTube UC... channel IDs, verified playlists, exp
       .toContain(UC_ID);
     expect(ctx.describePendingChange({ changeType: 'allow_playlists', domain: 'youtube.com', newValue: [{ id: 'PL1', title: 'MIT OS' }] }, {}))
       .toContain('MIT OS');
-    expect(ctx.describePendingChange({ changeType: 'loosen_study_profile', domain: null, newValue: { modules: [{ name: 'COMP301' }], projects: [] } }, {}))
-      .toContain('COMP301');
     expect(ctx.describePendingChange({ changeType: 'enable_auto_judge_youtube', domain: null, newValue: true }, {}))
       .toContain('automatic YouTube');
     expect(ctx.describePendingChange({ changeType: 'increase_study_pass_cap', domain: null, newValue: 180 }, {}))
@@ -1305,13 +1303,11 @@ describe('Stage 2 options UI: YouTube UC... channel IDs, verified playlists, exp
       blockedDomains: ['youtube.com'],
       domainLimits: { 'youtube.com': { maxGrants: 0 } },
       blockedApps: [],
-      studyProfile: { modules: [{ name: 'COMP301' }], projects: [{ name: 'Rust CLI' }] },
       plannedEvents: [],
       autoJudgeYouTube: false,
       studyPassCapMinutes: 120
     });
     const imported = ctx.importedListConfig(exported);
-    expect(imported.studyProfile.modules[0].name).toBe('COMP301');
     expect(imported.autoJudgeYouTube).toBe(false);
     expect(imported.studyPassCapMinutes).toBe(120);
 

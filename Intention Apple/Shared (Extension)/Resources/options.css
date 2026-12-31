@@ -3286,64 +3286,6 @@ button.history-more:hover { background: var(--hover); color: var(--ink); }
   font-size: 13px;
 }
 
-.study-group {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  margin-bottom: 14px;
-}
-
-.study-group > .micro-label {
-  margin: 0;
-}
-
-.study-topics-list {
-  min-height: 24px;
-}
-
-.study-topics-empty {
-  font-size: 13px;
-}
-
-.study-add-row {
-  display: grid;
-  grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr) auto;
-  gap: 8px;
-  align-items: center;
-}
-
-@media (max-width: 600px) {
-  .study-add-row {
-    grid-template-columns: 1fr;
-  }
-}
-
-.study-quiet-section {
-  margin-top: 12px;
-  padding-top: 12px;
-  border-top: 1px solid var(--border-muted);
-}
-
-.study-quiet-times {
-  margin-top: 10px;
-  align-items: flex-end;
-}
-
-.study-quiet-times[hidden] {
-  display: none;
-}
-
-.study-time-label {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  margin: 0;
-}
-
-.study-time-label > .micro-label {
-  margin: 0;
-}
-
 .auto-judge-cap-row {
   margin-top: 14px;
   padding-top: 12px;
