@@ -317,7 +317,7 @@ async function renderAutoJudgeOptIn() {
   if (!box) return;
   if (BYOK_IS_PRIMARY) {
     const sub = document.getElementById('setup-auto-judge-yt-sub');
-    if (sub) sub.textContent = 'If ticked, when you open a blocked YouTube video Intention sends its title, channel, length, category and description, plus your modules, projects and \u201cabout you\u201d notes, straight to your own AI provider, so study videos get a 1-tap pass. Unticked, nothing is sent. Change it any time in Settings \u2192 Coach.';
+    if (sub) sub.textContent = 'If ticked, when you open a blocked YouTube video Intention sends its title, channel, length, category and description, plus your \u201cabout you\u201d notes, straight to your own AI provider, so study videos get a 1-tap pass. Unticked, nothing is sent. Change it any time in Settings \u2192 Coach.';
   }
   if (setupAutoJudgeYouTube === null) {
     let stored = false;

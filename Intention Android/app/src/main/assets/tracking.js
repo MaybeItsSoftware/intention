@@ -102,7 +102,6 @@ const CONFIG_KEYS = [
   'reasonFreeMinutes',
   'gatePauseSeconds', 'gateLine',
   // Smart coaching & classification settings (Stage 2).
-  'studyProfile',
   'plannedEvents',
   'autoJudgeYouTube',
   'studyPassCapMinutes',

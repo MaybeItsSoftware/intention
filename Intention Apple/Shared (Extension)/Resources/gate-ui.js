@@ -1121,9 +1121,7 @@ function renderVideoJudgeCard(container, verdict, { onStartStudyPass, onAskCoach
   if (verdict.action === 'ask') {
     const eyebrow = document.createElement('p');
     eyebrow.className = 'int-judge-eyebrow';
-    eyebrow.textContent = verdict.quietHours
-      ? 'Quiet hours \u00b7 Study check'
-      : 'Borderline \u00b7 Quick check';
+    eyebrow.textContent = 'Borderline \u00b7 Quick check';
     box.appendChild(eyebrow);
 
     if (video.videoTitle) {
@@ -1140,7 +1138,7 @@ function renderVideoJudgeCard(container, verdict, { onStartStudyPass, onAskCoach
     }
     const q = document.createElement('p');
     q.className = 'int-judge-question';
-    q.textContent = verdict.clarifyingQuestion || 'Is this directly for one of your current modules or projects right now?';
+    q.textContent = verdict.clarifyingQuestion || 'Is this directly for something you need for your work or study right now?';
     box.appendChild(q);
 
     if (typeof onAskCoach === 'function') {

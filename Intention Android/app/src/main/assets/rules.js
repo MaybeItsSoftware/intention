@@ -1069,20 +1069,7 @@ function validateNewPlannedEvent(raw, existingEvents = [], now = Date.now(), { m
 }
 
 
-// ===========================================================================
-// MODULES & PROJECTS (STUDY PROFILE) + QUIET HOURS (P1.5)
-// ===========================================================================
-//
-// Editable structured context telling the judge and coach what courses,
-// modules, and active projects the user is currently working on. Removing
-// topics or tightening quiet hours applies immediately; adding topics once a
-// profile is already set (or loosening quiet hours) waits until tomorrow or
-// goes through the coach.
-
-const STUDY_TOPIC_MAX = 20;
-const STUDY_TOPIC_NAME_MAX = 100;
-const STUDY_TOPIC_NOTES_MAX = 200;
-
+// Model-written and user-written strings, made safe to keep and show.
 function cleanStudyText(value, max) {
   return String(value == null ? '' : value)
     .replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029\u200b-\u200f\u202a-\u202e\u2066-\u2069]/g, ' ')
@@ -1091,122 +1078,19 @@ function cleanStudyText(value, max) {
     .slice(0, max);
 }
 
-function sanitizeStudyTopics(raw) {
-  if (!Array.isArray(raw)) return [];
-  const out = [];
-  const seen = new Set();
-  for (const item of raw) {
-    if (out.length >= STUDY_TOPIC_MAX) break;
-    const name = typeof item === 'string'
-      ? cleanStudyText(item, STUDY_TOPIC_NAME_MAX)
-      : (item && typeof item === 'object' ? cleanStudyText(item.name, STUDY_TOPIC_NAME_MAX) : '');
-    if (!name) continue;
-    const key = name.toLowerCase();
-    if (seen.has(key)) continue;
-    seen.add(key);
-    const notes = item && typeof item === 'object' ? cleanStudyText(item.notes, STUDY_TOPIC_NOTES_MAX) : '';
-    out.push(notes ? { name, notes } : { name });
-  }
-  return out;
-}
-
-function sanitizeQuietHours(raw) {
-  const fallback = { enabled: false, startMinutes: 23 * 60 + 30, endMinutes: 7 * 60 };
-  if (!raw || typeof raw !== 'object') return fallback;
-  const start = Number(raw.startMinutes);
-  const end = Number(raw.endMinutes);
-  const startMinutes = Number.isFinite(start) ? Math.max(0, Math.min(1439, Math.floor(start))) : fallback.startMinutes;
-  const endMinutes = Number.isFinite(end) ? Math.max(0, Math.min(1439, Math.floor(end))) : fallback.endMinutes;
-  if (raw.enabled !== true || startMinutes === endMinutes) {
-    return { enabled: false, startMinutes, endMinutes };
-  }
-  return { enabled: true, startMinutes, endMinutes };
-}
-
-function sanitizeStudyProfile(raw) {
-  if (!raw || typeof raw !== 'object') {
-    return { modules: [], projects: [], quietHours: sanitizeQuietHours(null) };
-  }
-  return {
-    modules: sanitizeStudyTopics(raw.modules),
-    projects: sanitizeStudyTopics(raw.projects),
-    quietHours: sanitizeQuietHours(raw.quietHours)
-  };
-}
-
-function isStudyProfileEmpty(raw) {
-  const p = sanitizeStudyProfile(raw);
-  return p.modules.length === 0 && p.projects.length === 0;
-}
-
-function quietMinuteActive(q, mins) {
-  if (!q || !q.enabled) return false;
-  if (q.startMinutes < q.endMinutes) return mins >= q.startMinutes && mins < q.endMinutes;
-  return mins >= q.startMinutes || mins < q.endMinutes;
-}
-
-function isInQuietHours(studyProfile, now = Date.now()) {
-  const q = sanitizeQuietHours(studyProfile && studyProfile.quietHours);
-  if (!q.enabled) return false;
-  const d = new Date(now);
-  return quietMinuteActive(q, d.getHours() * 60 + d.getMinutes());
-}
-
-function isQuietHoursLoosening(currentRaw, nextRaw) {
-  const cur = sanitizeQuietHours(currentRaw);
-  const next = sanitizeQuietHours(nextRaw);
-  if (!cur.enabled) return false;
-  if (!next.enabled) return true;
-  for (let mins = 0; mins < 1440; mins++) {
-    if (quietMinuteActive(cur, mins) && !quietMinuteActive(next, mins)) return true;
-  }
-  return false;
-}
-
-function studyProfileEditIsLoosening(currentRaw, nextRaw) {
-  const cur = sanitizeStudyProfile(currentRaw);
-  const next = sanitizeStudyProfile(nextRaw);
-  if (isQuietHoursLoosening(cur.quietHours, next.quietHours)) return true;
-  // First-time setup of modules/projects (when empty) applies immediately.
-  if (isStudyProfileEmpty(cur)) return false;
-  const curMods = new Map(cur.modules.map(m => [m.name.toLowerCase(), m.notes || '']));
-  const curProjs = new Map(cur.projects.map(p => [p.name.toLowerCase(), p.notes || '']));
-  for (const m of next.modules) {
-    const key = m.name.toLowerCase();
-    if (!curMods.has(key) || (m.notes || '') !== curMods.get(key)) return true;
-  }
-  for (const p of next.projects) {
-    const key = p.name.toLowerCase();
-    if (!curProjs.has(key) || (p.notes || '') !== curProjs.get(key)) return true;
-  }
-  return false;
-}
-
-function describeStudyProfileForHuman(raw) {
-  const p = sanitizeStudyProfile(raw);
-  const parts = [];
-  if (p.modules.length) parts.push(`modules: ${p.modules.map(m => m.name).join(', ')}`);
-  if (p.projects.length) parts.push(`projects: ${p.projects.map(x => x.name).join(', ')}`);
-  if (p.quietHours.enabled) {
-    parts.push(`quiet hours ${formatClockMinutes(p.quietHours.startMinutes)}\u2013${formatClockMinutes(p.quietHours.endMinutes)}`);
-  }
-  return parts.length ? parts.join('; ') : 'no modules or projects set';
-}
-
-
 // ===========================================================================
 // AUTOMATIC YOUTUBE VIDEO JUDGE — confidence thresholds & resolution (P3.2)
 // ===========================================================================
 //
 // Fast-model verdict -> deterministic gate action. High-confidence worthwhile
-// videos outside quiet hours earn a 1-tap pinned study pass; borderline videos
-// (or late-night quiet-hour videos) ask one clarifying question; waste,
+// videos earn a 1-tap pinned study pass; borderline videos ask one clarifying
+// question; waste,
 // leisure, low confidence, or detected prompt injection fall back to the gate.
 
 const AUTO_JUDGE_HIGH_CONFIDENCE = 0.85;
 const AUTO_JUDGE_BORDERLINE_CONFIDENCE = 0.50;
 
-function resolveVideoJudgeOutcome(verdict, { inQuietHours = false, durationSeconds = 0, studyPassCapMinutes = DEFAULT_STUDY_PASS_CAP_MINUTES, injectionDetected = false } = {}) {
+function resolveVideoJudgeOutcome(verdict, { durationSeconds = 0, studyPassCapMinutes = DEFAULT_STUDY_PASS_CAP_MINUTES, injectionDetected = false } = {}) {
   const v = verdict && typeof verdict === 'object' ? verdict : {};
   const injected = Boolean(injectionDetected || v.injectionDetected === true);
   if (injected) {
@@ -1228,18 +1112,6 @@ function resolveVideoJudgeOutcome(verdict, { inQuietHours = false, durationSecon
   const suggestedMinutes = computeStudyPassMinutes(durationSeconds, studyPassCapMinutes);
 
   if (category === 'worthwhile' && confidence >= AUTO_JUDGE_HIGH_CONFIDENCE) {
-    if (inQuietHours) {
-      return {
-        action: 'ask',
-        category: 'worthwhile',
-        confidence,
-        suggestedMinutes,
-        matchedTopic,
-        rationale,
-        quietHours: true,
-        clarifyingQuestion: clarifyingQuestion || 'It is during your quiet hours \u2014 does this need to happen tonight, or can it wait until morning?'
-      };
-    }
     return {
       action: 'study_pass',
       category: 'worthwhile',
@@ -1258,7 +1130,7 @@ function resolveVideoJudgeOutcome(verdict, { inQuietHours = false, durationSecon
       suggestedMinutes,
       matchedTopic,
       rationale,
-      clarifyingQuestion: clarifyingQuestion || 'Is this directly for one of your current modules or projects right now?'
+      clarifyingQuestion: clarifyingQuestion || 'Is this directly for something you need for your work or study right now?'
     };
   }
 

@@ -645,61 +645,17 @@ describe('Stage 2 rules: three categories, study passes, planned events, study p
     expect(R.hasUpcomingOrActivePlannedEvent('netflix.com', [valid.event], valid.event.endAt + 1000)).toBe(false);
   });
 
-  it('sanitizes studyProfile, evaluates overnight quiet hours, and detects loosening direction', () => {
-    const empty = R.sanitizeStudyProfile(null);
-    expect(empty.modules).toEqual([]);
-    expect(empty.projects).toEqual([]);
-    expect(empty.quietHours.enabled).toBe(false);
-
-    const initial = R.sanitizeStudyProfile({
-      modules: [{ name: 'COMP301 Operating Systems', notes: 'virtual memory' }, { name: 'comp301 operating systems' }],
-      projects: [{ name: 'Rust CLI' }],
-      quietHours: { enabled: true, startMinutes: 23 * 60 + 30, endMinutes: 7 * 60 }
-    });
-    expect(initial.modules).toHaveLength(1);
-    expect(initial.projects).toHaveLength(1);
-
-    // First-time setup (from empty) is immediate (not loosening)
-    expect(R.studyProfileEditIsLoosening(empty, initial)).toBe(false);
-    // Removing a module is tightening
-    expect(R.studyProfileEditIsLoosening(initial, { ...initial, modules: [] })).toBe(false);
-    // Adding a module once populated is loosening
-    expect(R.studyProfileEditIsLoosening(initial, {
-      ...initial,
-      modules: [...initial.modules, { name: 'History of Memes' }]
-    })).toBe(true);
-    // Turning quiet hours off or shrinking them is loosening
-    expect(R.studyProfileEditIsLoosening(initial, { ...initial, quietHours: { enabled: false, startMinutes: 1410, endMinutes: 420 } })).toBe(true);
-    expect(R.isQuietHoursLoosening(initial.quietHours, { enabled: true, startMinutes: 23 * 60, endMinutes: 8 * 60 })).toBe(false);
-
-    // Overnight quiet hours check
-    const at0030 = new Date(2026, 4, 18, 0, 30).getTime();
-    const at2345 = new Date(2026, 4, 18, 23, 45).getTime();
-    const at1400 = new Date(2026, 4, 18, 14, 0).getTime();
-    expect(R.isInQuietHours(initial, at0030)).toBe(true);
-    expect(R.isInQuietHours(initial, at2345)).toBe(true);
-    expect(R.isInQuietHours(initial, at1400)).toBe(false);
-    expect(R.describeStudyProfileForHuman(initial)).toContain('COMP301 Operating Systems');
-  });
-
-  it('resolves auto-judge confidence thresholds, quiet-hour downgrade, and injection override', () => {
+  it('resolves auto-judge confidence thresholds and injection override', () => {
     const high = R.resolveVideoJudgeOutcome(
       { category: 'worthwhile', confidence: 0.92, matchedTopic: 'COMP301', rationale: 'University OS lecture' },
-      { inQuietHours: false, durationSeconds: 50 * 60, studyPassCapMinutes: 150 }
+      { durationSeconds: 50 * 60, studyPassCapMinutes: 150 }
     );
     expect(high.action).toBe('study_pass');
     expect(high.suggestedMinutes).toBe(60);
 
-    const quiet = R.resolveVideoJudgeOutcome(
-      { category: 'worthwhile', confidence: 0.95, matchedTopic: 'COMP301' },
-      { inQuietHours: true, durationSeconds: 50 * 60 }
-    );
-    expect(quiet.action).toBe('ask');
-    expect(quiet.quietHours).toBe(true);
-
     const borderline = R.resolveVideoJudgeOutcome(
       { category: 'worthwhile', confidence: 0.65, clarifyingQuestion: 'Is this for your OS coursework?' },
-      { inQuietHours: false, durationSeconds: 20 * 60 }
+      { durationSeconds: 20 * 60 }
     );
     expect(borderline.action).toBe('ask');
     expect(borderline.clarifyingQuestion).toContain('OS coursework');

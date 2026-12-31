@@ -6755,7 +6755,7 @@ describe('coach prompt receives coach-negotiated passes, not all passes (P0.2)',
   });
 });
 
-describe('Stage 2 background: study passes, UC channel IDs, verified playlists, planned events, study profile, and auto-judge', () => {
+describe('Stage 2 background: study passes, UC channel IDs, verified playlists, planned events, and auto-judge', () => {
   const UC_ID = 'UCYO_jab_esuFRV4b17AJtAw';
   const WATCH_URL = 'https://www.youtube.com/watch?v=vidOS010001';
   const WATCH_HTML = `<html><head><title>Lecture 7: Page Tables - YouTube</title></head><body>
@@ -7012,7 +7012,7 @@ describe('Stage 2 background: study passes, UC channel IDs, verified playlists, 
     expect(chrome.storage._store.plannedEvents).toEqual([]);
   });
 
-  it('auto-judges YouTube videos: 1-tap study pass, quiet hours ask, injection refusal, offline/locked fallback, and forged claim rejection', async () => {
+  it('auto-judges YouTube videos: 1-tap study pass, injection refusal, offline/locked fallback, and forged claim rejection', async () => {
     let modelReply = {
       content: [
         {
@@ -7041,8 +7041,7 @@ describe('Stage 2 background: study passes, UC channel IDs, verified playlists, 
         setupComplete: true,
         autoJudgeYouTube: true, // opt-in: off unless chosen
         blockedDomains: ['youtube.com'],
-        domainLimits: { 'youtube.com': { maxGrants: 0, passMinutes: 10 } },
-        studyProfile: { modules: [{ name: 'COMP301 Operating Systems' }], projects: [] }
+        domainLimits: { 'youtube.com': { maxGrants: 0, passMinutes: 10 } }
       },
       fetch
     });
@@ -7150,8 +7149,7 @@ describe('Stage 2 background: study passes, UC channel IDs, verified playlists, 
         setupComplete: true,
         blockedDomains: ['youtube.com'],
         autoJudgeYouTube: true,
-        studyPassCapMinutes: 150,
-        studyProfile: { modules: [{ name: 'COMP301' }], projects: [] }
+        studyPassCapMinutes: 150
       },
       fetch
     });
@@ -7171,13 +7169,11 @@ describe('Stage 2 background: study passes, UC channel IDs, verified playlists, 
       action: 'saveSettings',
       config: {
         autoJudgeYouTube: true,
-        studyPassCapMinutes: 240,
-        studyProfile: { modules: [{ name: 'COMP301' }, { name: 'Memes' }], projects: [] }
+        studyPassCapMinutes: 240
       }
     }, EXT_PAGE);
     expect(guardChrome.storage._store.autoJudgeYouTube).toBe(false);
     expect(guardChrome.storage._store.studyPassCapMinutes).toBe(90);
-    expect(guardChrome.storage._store.studyProfile.modules).toHaveLength(1);
 
     // Import defers those loosenings into pendingChanges instead of applying immediately
     const imp = await guardCtx.handleMessage({
@@ -7186,18 +7182,32 @@ describe('Stage 2 background: study passes, UC channel IDs, verified playlists, 
         blockedDomains: ['youtube.com'],
         blockedApps: [],
         autoJudgeYouTube: true,
-        studyPassCapMinutes: 180,
-        studyProfile: { modules: [{ name: 'COMP301' }, { name: 'Memes' }], projects: [] }
+        studyPassCapMinutes: 180
       }
     }, EXT_PAGE);
     expect(imp.ok).toBe(true);
     expect(guardChrome.storage._store.autoJudgeYouTube).toBe(false);
     expect(guardChrome.storage._store.studyPassCapMinutes).toBe(90);
-    expect(guardChrome.storage._store.studyProfile.modules).toHaveLength(1);
     const pendingTypes = (guardChrome.storage._store.pendingChanges || []).map(p => p.changeType);
     expect(pendingTypes).toContain('enable_auto_judge_youtube');
     expect(pendingTypes).toContain('increase_study_pass_cap');
-    expect(pendingTypes).toContain('loosen_study_profile');
+  });
+});
+
+describe('removed study profile', () => {
+  it('deletes what the old settings section saved when the app updates', async () => {
+    const { ctx, chrome } = loadBackground({
+      seed: {
+        setupComplete: true,
+        studyProfile: { modules: [{ name: 'COMP301' }], projects: [] },
+        studyProfileSeeded: true,
+        pendingChanges: [{ changeType: 'loosen_study_profile' }]
+      }
+    });
+    await ctx.dropStudyProfile();
+    expect(chrome.storage._store.studyProfile).toBeUndefined();
+    expect(chrome.storage._store.studyProfileSeeded).toBeUndefined();
+    expect(chrome.storage._store.pendingChanges).toEqual([]);
   });
 });
 
@@ -7571,8 +7581,7 @@ describe('Automatic YouTube check is opt-in (off unless explicitly chosen)', () 
     ...CONFIGURED,
     setupComplete: true,
     blockedDomains: ['youtube.com'],
-    domainLimits: { 'youtube.com': { maxGrants: 0, passMinutes: 10 } },
-    studyProfile: { modules: [{ name: 'COMP301 Operating Systems' }], projects: [] }
+    domainLimits: { 'youtube.com': { maxGrants: 0, passMinutes: 10 } }
   };
 
   it('treats an existing install that never chose as off, and sends nothing', async () => {
