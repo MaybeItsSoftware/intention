@@ -2147,8 +2147,8 @@ ul.setup-picked:empty { display: none; }
 .streak-card .card-head { margin-bottom: 0; }
 .streak-figure { display: flex; align-items: baseline; gap: 10px; margin: 0; }
 .streak-value {
-  font-size: 56px;
-  line-height: 0.9;
+  font-size: 32px;
+  line-height: 1;
   font-weight: 700;
   letter-spacing: -0.02em;
   font-variant-numeric: tabular-nums;
@@ -2270,14 +2270,6 @@ ul.setup-picked:empty { display: none; }
   font-size: 13px;
   color: var(--text-muted);
 }
-.opens-dots { display: inline-flex; gap: 3px; }
-.opens-dots i {
-  width: 8px;
-  height: 8px;
-  border: 1px solid var(--border-input);
-  border-radius: var(--radius-pill);
-}
-.opens-dots i.used { background: var(--ink); border-color: var(--ink); }
 .today-quiet {
   margin: 10px 0 0;
   padding-top: 10px;
@@ -2300,9 +2292,9 @@ ul.setup-picked:empty { display: none; }
 
 .today-coach-context {
   margin: 0 0 14px;
-  padding: 0 0 0 14px;
-  border-left: 1px solid var(--border-input);
-  font-style: italic;
+  padding: 0;
+  border: 0;
+  background: none;
   font-size: 14px;
   color: var(--text-muted);
   display: -webkit-box;
@@ -3072,12 +3064,21 @@ button.history-more:hover { background: var(--hover); color: var(--ink); }
     display: none;
   }
 
+  /* Selected is colour and weight, as a phone's own tab bar does it. */
   .section-tabs.settings-tabs .tab-btn.selected {
-    background: var(--primary-fill-soft);
-    border-color: var(--primary-line);
+    background: transparent;
+    border-color: transparent;
     color: var(--primary-text);
     font-weight: 700;
   }
+
+  /* A running focus session is the thing to see. */
+  #focus-card.is-running { order: -1; }
+  #unlock-card { order: -2; }
+
+  /* "Safari extension on" helps nobody decide anything on a phone; the
+     warning that it is off still shows. */
+  .settings-side-note:not(.is-off) { display: none; }
 }
 
 /* Desktop sidebar polish */
@@ -3615,21 +3616,37 @@ button.history-more:hover { background: var(--hover); color: var(--ink); }
   min-height: 44px;
 }
 
-.focus-start-row {
+.focus-main-row {
+  max-width: 480px;
   display: flex;
   flex-wrap: wrap;
   gap: 8px;
-  align-items: center;
+  align-items: flex-end;
 }
 
-.focus-start-row input {
-  flex: 1 1 180px;
+.focus-main-row .focus-fields { flex: 1 1 120px; }
+.focus-main-row .focus-field-label,
+.focus-main-row input[type="number"],
+.focus-main-row > button { margin: 0; }
+
+.focus-main-row > button {
+  flex: 1 1 120px;
   min-height: 44px;
 }
 
-.focus-start-row button {
-  min-height: 44px;
+.focus-options {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border-muted);
 }
+.focus-options[hidden] { display: none; }
+.focus-options input[type="text"] { min-height: 44px; }
+
+.card .card-head .focus-options-btn { min-height: 44px; }
+.focus-options-btn[hidden] { display: none; }
+#focus-status:empty { display: none; }
 
 .focus-phase-line {
   margin: 0 0 4px;
@@ -3690,3 +3707,10 @@ button.history-more:hover { background: var(--hover); color: var(--ink); }
     grid-column: 1 / -1;
   }
 }
+
+.today-empty-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 14px; }
+.today-empty-actions[hidden] { display: none; }
+.today-empty-actions button { flex: 1 1 140px; min-height: 48px; }
+.week-card[hidden] { display: none; }
+
+#usage-log-card[hidden] { display: none; }

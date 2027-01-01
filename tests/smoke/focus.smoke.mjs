@@ -41,6 +41,7 @@ try {
   await page.waitForSelector('#focus-card');
 
   // Pick Pomodoro 25/5 preset via the custom dropdown and start focus
+  await page.locator('#focus-options-btn').click();
   await page.locator('#focus-preset-select .custom-select-trigger').click();
   await page.locator('#focus-preset-select .custom-select-option', { hasText: 'Pomodoro 25/5' }).click();
   await page.locator('#focus-start-btn').click();

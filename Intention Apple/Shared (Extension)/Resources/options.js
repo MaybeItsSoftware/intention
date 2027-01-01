@@ -659,7 +659,7 @@ async function refreshCreditChip() {
   }
   const credits = Number(access.balanceCredits || 0);
   const shown = credits.toLocaleString();
-  document.getElementById('credit-chip-value').textContent = `${shown} credits`;
+  document.getElementById('credit-chip-value').textContent = `${shown} credits${access.lowCredit ? ' left' : ''}`;
   chip.classList.toggle('credit-chip-low', !!access.lowCredit);
   chip.setAttribute('aria-label', `Coaching credit: ${shown}. Open AI access.`);
   chip.title = `Coaching credit: ${shown}. Open AI access.`;
@@ -1958,6 +1958,38 @@ async function refreshToday(state) {
   renderStreak(summary);
   renderWeek(summary, config);
   renderTodayTargets(summary, config);
+  hideEmptyHistory(summary, config);
+}
+
+// Before there is anything on the list, a streak of one and a chart of zeros
+// only push the way to add something further away.
+function hideEmptyHistory(summary, config) {
+  const week = (summary && summary.week) || [];
+  const nothing = !todayTargets(config).length && !week.some(d => d.minutes > 0);
+  const weekCard = document.getElementById('week-card');
+  const streakCard = document.getElementById('streak-line');
+  if (weekCard) weekCard.hidden = nothing;
+  if (streakCard && nothing) streakCard.hidden = true;
+}
+
+// The empty Today card's way forward: the Intentions tab with the add dialog
+// already open. Android blocks apps natively, so there an app comes first.
+function renderTodayEmptyActions(empty) {
+  const actions = document.getElementById('today-empty-actions');
+  if (!actions) return;
+  actions.hidden = !empty;
+  const appBtn = document.getElementById('today-add-app-btn');
+  const siteBtn = document.getElementById('today-add-site-btn');
+  if (appBtn) appBtn.hidden = !HAS_APP_BLOCKING;
+  if (siteBtn) siteBtn.className = HAS_APP_BLOCKING ? 'secondary' : 'primary';
+  bindOnce('today-add-app-btn', 'click', () => addFromToday('apps', 'open-add-app-btn'));
+  bindOnce('today-add-site-btn', 'click', () => addFromToday('websites', 'open-add-site-btn'));
+}
+
+function addFromToday(tab, openerId) {
+  setSettingsSection('intentions');
+  setSettingsTab(tab);
+  document.getElementById(openerId)?.click();
 }
 
 // Apps can't rely on visibilitychange for an app switch, so the hosts fire
@@ -2000,7 +2032,7 @@ function renderStreak(summary) {
 
   const tag = document.getElementById('streak-today');
   tag.className = `status-tag ${streak.todayKept ? 'ok' : 'warn'}`;
-  tag.textContent = streak.todayKept ? 'Today kept so far' : 'Today needed more';
+  tag.textContent = streak.todayKept ? 'Today kept so far' : 'Over intention today';
 
   const list = document.getElementById('streak-days');
   list.textContent = '';
@@ -2028,7 +2060,7 @@ function renderStreak(summary) {
   } else {
     const last = missed[missed.length - 1];
     const when = last ? shortDay(last.date, 'long') : 'this week';
-    graceEl.textContent = `Grace used on ${when}.`;
+    graceEl.textContent = `This week’s one slip was used on ${when}.`;
     graceEl.hidden = false;
   }
   el.hidden = false;
@@ -2217,9 +2249,11 @@ function renderTodayTargets(summary, config) {
 
   if (!targets.length) {
     quiet.hidden = false;
-    quiet.textContent = 'Nothing on your list yet. Add a website under Intentions.';
+    quiet.textContent = HAS_APP_BLOCKING ? 'Nothing blocked yet.' : 'No websites blocked yet.';
+    renderTodayEmptyActions(true);
     return;
   }
+  renderTodayEmptyActions(false);
 
   const withStats = targets.map(t => {
     const stat = perTarget[t.id] || {};
@@ -2239,7 +2273,7 @@ function renderTodayTargets(summary, config) {
     const allowed = mode === 'dailyTime' ? dailyMinutes : opens * minutesEach;
     const ratio = allowed > 0 ? t.minutes / allowed : (t.minutes > 0 ? 1 : 0);
     let tone = 'ok', tagText = 'On track';
-    if (t.negotiated > 0) { tone = 'bad'; tagText = `${t.negotiated} past intention`; }
+    if (t.negotiated > 0) { tone = 'bad'; tagText = `${t.negotiated} extra visit${t.negotiated === 1 ? '' : 's'}`; }
     else if (mode !== 'dailyTime' && opens === 0) { tone = 'info'; tagText = 'Blocked'; }
     else if (ratio >= 1 || (mode !== 'dailyTime' && t.opensUsed >= opens)) { tone = 'warn'; tagText = 'Used up'; }
     else if (ratio >= 0.8) { tone = 'warn'; tagText = 'Nearly used'; }
@@ -2275,23 +2309,19 @@ function renderTodayTargets(summary, config) {
       budget.textContent = `${Math.max(0, allowed - t.minutes)} min left`;
       foot.appendChild(budget);
     } else if (opens > 0) {
-      const dots = document.createElement('span');
-      dots.className = 'opens-dots';
-      dots.setAttribute('aria-hidden', 'true');
-      for (let i = 0; i < opens; i++) {
-        const dot = document.createElement('i');
-        if (i < t.opensUsed) dot.className = 'used';
-        dots.appendChild(dot);
-      }
-      const opensText = document.createElement('span');
-      opensText.textContent = `${t.opensUsed} of ${opens} × ${minutesEach} min`;
-      foot.append(dots, opensText);
+      const left = Math.max(0, opens - t.opensUsed);
+      const visits = document.createElement('span');
+      visits.textContent = left > 0
+        ? `${left} of ${opens} visit${opens === 1 ? '' : 's'} left, ${minutesEach} min each`
+        : (opens === 1 ? `Your ${minutesEach} min visit is used` : `All ${opens} visits used`);
+      foot.appendChild(visits);
     } else {
       const blocked = document.createElement('span');
       blocked.textContent = 'Blocked';
       foot.appendChild(blocked);
     }
-    if (tagText !== 'On track' && tagText !== 'Blocked') {
+    const saidInFoot = tagText === 'Used up' && mode !== 'dailyTime' && t.opensUsed >= opens;
+    if (tagText !== 'On track' && tagText !== 'Blocked' && !saidInFoot) {
       const tag = document.createElement('span');
       tag.className = `status-tag ${tone}`;
       tag.textContent = tagText;
@@ -2317,7 +2347,7 @@ function renderTodayTargets(summary, config) {
     const names = idle.map(t => t.label);
     const shown = names.slice(0, 6).join(', ') + (names.length > 6 ? ` and ${names.length - 6} more` : '');
     quiet.textContent = active.length
-      ? `Unused today: ${shown}`
+      ? `Not used today: ${shown}`
       : `No time used today: ${shown}`;
   }
 
@@ -2655,7 +2685,7 @@ function renderUsageTotals(entries, appIcons) {
     return;
   }
   const grandTotal = targets.reduce((sum, target) => sum + target.minutes, 0);
-  totalEl.textContent = `${formatUsageMinutes(grandTotal)} total in the last 30 days`;
+  totalEl.textContent = `${formatUsageMinutes(grandTotal)} in total`;
   totalEl.hidden = false;
   for (const target of targets) {
     const li = document.createElement('li');
@@ -2669,6 +2699,16 @@ function renderUsageTotals(entries, appIcons) {
     li.append(name, time);
     list.appendChild(li);
   }
+}
+
+// Nothing recorded and nothing on the list: the history card has nothing to
+// say. It stays if it is asking for Usage Access.
+function hideEmptyUsageCard(entries) {
+  const card = document.getElementById('usage-log-card');
+  if (!card) return;
+  const listed = lastKnownBlocked.domains.length + lastKnownBlocked.apps.length;
+  const access = document.getElementById('usage-log-access');
+  card.hidden = !listed && !(entries || []).length && (!access || access.hidden);
 }
 
 function renderUsageLog(entries, appIcons) {
@@ -2794,6 +2834,7 @@ async function refreshUsageLog(state) {
 
   entries.sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : b.minutes - a.minutes));
   renderUsageLog(entries, appIcons);
+  hideEmptyUsageCard(entries);
   if (iosReportNote) {
     const li = document.createElement('li');
     li.className = 'muted history-empty';
@@ -3118,6 +3159,9 @@ function renderFocusCard(state) {
   }
 
   stopFocusTick();
+  document.getElementById('focus-card')?.classList.toggle('is-running', !!session);
+  const optionsBtn = document.getElementById('focus-options-btn');
+  if (optionsBtn) optionsBtn.hidden = !!session;
   if (!session) {
     idleView.hidden = false;
     runningView.hidden = true;
@@ -3148,7 +3192,7 @@ function renderFocusCard(state) {
       : 'Blocking your list';
     runningMeta.textContent = isBreak
       ? `${session.label}, break before round ${Math.min(session.rounds, session.currentRound + 1)}.`
-      : `${session.label}, ${modeDesc}.`;
+      : `${session.label}. ${modeDesc}.`;
   }
   if (skipBreakBtn) skipBreakBtn.hidden = !isBreak;
   if (endEarlyToggle) endEarlyToggle.textContent = isBreak ? 'Stop Pomodoro' : 'End early';
@@ -3170,6 +3214,15 @@ function renderFocusCard(state) {
 }
 
 function wireFocusCard() {
+  bindOnce('focus-options-btn', 'click', () => {
+    const panel = document.getElementById('focus-options');
+    panel.hidden = !panel.hidden;
+    const btn = document.getElementById('focus-options-btn');
+    btn.setAttribute('aria-expanded', String(!panel.hidden));
+    // Closed, the button still says when Start would do something unusual.
+    const allowlist = document.getElementById('focus-mode-allowlist').classList.contains('selected');
+    btn.textContent = panel.hidden && allowlist ? 'Options (allowlist)' : 'Options';
+  });
   bindOnce('focus-kind-timer', 'click', () => {
     focusDraftKind = 'timer';
     updateFocusDraftVisibility();
