@@ -160,27 +160,38 @@ function accountShow(id, on) {
   if (el) el.hidden = !on;
 }
 
+// Android puts Google above Apple; iOS, Mac and browsers keep Apple first.
+function accountOrderButtons() {
+  const stack = document.getElementById('account-signin-stack');
+  const apple = document.getElementById('account-apple-btn');
+  const google = document.getElementById('account-google-btn');
+  if (!stack || !apple || !google) return;
+  const native = accountNative();
+  const googleFirst = !!(native && native.platform === 'android');
+  const first = googleFirst ? google : apple;
+  const second = googleFirst ? apple : google;
+  if (first.nextElementSibling !== second) {
+    stack.insertBefore(first, second);
+  }
+}
+
 function renderAccount(state) {
   const card = document.getElementById('account-card');
   if (!card || !state || !state.supported) {
     if (card) card.hidden = true;
-    accountShow('account-btn', false);
     return;
   }
   accountView = state;
   card.hidden = false;
-  const headBtn = document.getElementById('account-btn');
-  if (headBtn) {
-    const label = state.signedIn ? 'Account' : 'Make an account or sign in';
-    headBtn.setAttribute('aria-label', label);
-    headBtn.title = label;
-    headBtn.hidden = false;
-  }
+  accountOrderButtons();
   const providers = accountProviders(state.config);
   accountShow('account-out', !state.signedIn);
   accountShow('account-in', state.signedIn);
   accountShow('account-google-btn', providers.google);
   accountShow('account-apple-btn', providers.apple);
+  accountShow('account-mark-apple', state.signedIn && state.provider === 'apple.com');
+  accountShow('account-mark-google', state.signedIn && state.provider === 'google.com');
+  accountShow('account-mark-password', state.signedIn && state.provider === 'password');
   const emailOpen = !state.signedIn || (accountDeleting && state.provider === 'password');
   if (!emailOpen) {
     accountShow('account-email-form', false);
@@ -269,16 +280,9 @@ async function deleteAccountFlow() {
     : await accountGoogleCredential(config));
 }
 
-// The profile button at the top right of every section.
-function openAccountCard() {
-  setSettingsSection('settings');
-  document.getElementById('account-card').scrollIntoView({ block: 'start' });
-  document.getElementById('account-title').focus({ preventScroll: true });
-}
-
 function initAccountCard() {
   if (!document.getElementById('account-card')) return;
-  bindOnce('account-btn', 'click', openAccountCard);
+  accountOrderButtons();
   bindOnce('account-google-btn', 'click', () => accountRun(async () => {
     await accountUse(await accountGoogleCredential(accountView.config));
   }));

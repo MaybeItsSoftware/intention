@@ -84,10 +84,17 @@ class ViewController: PlatformViewController, WKNavigationDelegate, WKScriptMess
         // The storyboard's webview carries only a design-time frame, so pin it
         // explicitly or options.html never gets a real, correctly-sized
         // viewport (on iOS) or stops following the window as it resizes (on
-        // the Mac).
+        // the Mac). On iOS, pin the top to the safe area so content never
+        // scrolls under the status bar / notch and the top strip stays flat
+        // paper colour.
         self.webView.translatesAutoresizingMaskIntoConstraints = false
+#if os(iOS)
+        let webViewTopAnchor = view.safeAreaLayoutGuide.topAnchor
+#else
+        let webViewTopAnchor = view.topAnchor
+#endif
         NSLayoutConstraint.activate([
-            self.webView.topAnchor.constraint(equalTo: view.topAnchor),
+            self.webView.topAnchor.constraint(equalTo: webViewTopAnchor),
             self.webView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             self.webView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
             self.webView.bottomAnchor.constraint(equalTo: view.bottomAnchor)
@@ -123,6 +130,9 @@ class ViewController: PlatformViewController, WKNavigationDelegate, WKScriptMess
         self.webView.isOpaque = false
         self.webView.backgroundColor = .clear
         self.webView.scrollView.backgroundColor = .clear
+        if #available(iOS 26.0, *) {
+            self.webView.scrollView.topEdgeEffect.isHidden = true
+        }
         setUpLaunchPlaceholder()
         self.webView.scrollView.isScrollEnabled = true
         setUpExtensionBanner()

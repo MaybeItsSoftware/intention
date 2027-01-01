@@ -103,34 +103,6 @@ textarea { resize: vertical; }
    file. A CSS mask would flip with currentColor, but masking a <select> clips
    its text along with the arrow. The two values are --text-muted, light then
    dark; change them together. */
-.account-actions { display: flex; flex-wrap: wrap; gap: 8px; }
-#account-who { margin: 0 0 12px; overflow-wrap: anywhere; }
-#account-title:focus { outline: none; }
-#account-card { scroll-margin-top: 16px; }
-
-/* 48px to tap, drawn as a bare icon whose edge lines up with the cards. */
-.account-btn {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 48px;
-  height: 48px;
-  margin: -8px -11px -8px 0;
-  padding: 0;
-  border: 0;
-  border-radius: var(--radius-control);
-  background: transparent;
-  color: var(--ink);
-  cursor: pointer;
-}
-.account-btn[hidden] { display: none; }
-.account-btn svg { width: 26px; height: 26px; }
-/* No room on a phone for the date, the credit and this on the title's line. */
-@media (max-width: 480px) {
-  .section-date:has(+ .credit-chip:not([hidden])) { display: none; }
-}
-.account-btn:hover { background: var(--primary-fill-soft); color: var(--primary-text); }
-
 select {
   appearance: none;
   -webkit-appearance: none;
@@ -208,6 +180,147 @@ button.secondary, button.delete-btn {
 button.secondary:hover, button.delete-btn:hover {
   background: var(--hover);
 }
+
+/* ---- Account sign-in & identity ----
+   Apple and Google sign-in buttons follow their respective brand guidelines,
+   so they use the required brand hex values (flipped explicitly for dark mode)
+   rather than the app's paper/ink tokens. */
+.account-signin-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-width: 360px;
+}
+
+button.account-provider-btn {
+  width: 100%;
+  height: 48px;
+  padding: 0 16px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  border-radius: var(--radius-control);
+  font-size: 17px;
+  font-weight: 500;
+  line-height: 1;
+  text-decoration: none;
+  transition: background-color 0.15s ease, opacity 0.15s ease;
+}
+
+button.account-provider-btn[hidden] { display: none; }
+button.account-provider-btn:disabled { opacity: 0.55; cursor: default; }
+
+.account-provider-icon {
+  width: 20px;
+  height: 20px;
+  flex-shrink: 0;
+  display: block;
+}
+
+.account-apple-icon {
+  width: 17px;
+  height: 20px;
+  margin-top: -1px;
+}
+
+button.account-apple-btn {
+  background: #000000;
+  border: 1px solid #000000;
+  color: #ffffff;
+  font-family: -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
+}
+
+button.account-apple-btn:hover:not(:disabled) {
+  background: #1a1a1a;
+  border-color: #1a1a1a;
+}
+
+button.account-google-btn {
+  background: #ffffff;
+  border: 1px solid #747775;
+  color: #1f1f1f;
+  font-family: 'Roboto', system-ui, sans-serif;
+}
+
+button.account-google-btn:hover:not(:disabled) {
+  background: #f8f9fa;
+}
+
+/* No reserved line under the buttons while there is nothing to say. */
+#account-status:empty { margin: 0; min-height: 0; }
+
+/* Same face as the two brand buttons beside it. */
+button.account-email-btn {
+  font-family: system-ui, sans-serif;
+}
+
+button.account-email-btn:disabled:hover {
+  background: transparent;
+}
+
+@media (prefers-color-scheme: dark) {
+  button.account-apple-btn {
+    background: #ffffff;
+    border-color: #ffffff;
+    color: #000000;
+  }
+
+  button.account-apple-btn:hover:not(:disabled) {
+    background: #ebebeb;
+    border-color: #ebebeb;
+  }
+
+  button.account-google-btn {
+    background: #131314;
+    border-color: #8e918f;
+    color: #e3e3e3;
+  }
+
+  button.account-google-btn:hover:not(:disabled) {
+    background: #1f1f21;
+  }
+}
+
+.account-form {
+  max-width: 360px;
+  margin-top: 12px;
+}
+.account-form[hidden] { display: none; }
+.account-form label { margin-top: 0; }
+.account-form .input-group { margin-bottom: 8px; }
+.account-form .input-group input { flex: 1 1 180px; min-width: 0; }
+
+#account-out[hidden], #account-in[hidden] { display: none; }
+
+.account-identity {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 0 0 14px;
+}
+
+.account-identity-mark {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  flex-shrink: 0;
+  color: var(--ink);
+}
+.account-identity-mark[hidden] { display: none; }
+.account-identity-mark svg { width: 18px; height: 18px; display: block; }
+.account-identity-mark .account-apple-icon { width: 15px; height: 18px; margin-top: -1px; }
+
+#account-who {
+  margin: 0;
+  font-size: 14px;
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+
+.account-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 
 /* An anchor that reads as a secondary button. It stays an anchor because the
    native shells decide what to do with a real link — MainActivity's
