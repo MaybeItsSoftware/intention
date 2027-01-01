@@ -40,7 +40,7 @@ Add these secrets to the `release` environment under **Settings → Environments
 *   `CHROME_CLIENT_SECRET`: Your Google Developer OAuth Client Secret.
 *   `CHROME_REFRESH_TOKEN`: The authorized OAuth Refresh Token.
 
-The storefront publishing triggers automatically when the `Automated Release` workflow completes successfully (`workflow_run`, not the tag push itself), and publishes the commit that release tagged. A missing secret fails the run.
+Releases are started by hand (Actions → Automated Release → Run workflow); merging to `main` releases nothing. Storefront publishing then runs when that workflow completes successfully (`workflow_run`, not the tag push itself), and publishes the commit that release tagged. A missing secret fails the run.
 
 ---
 
@@ -60,7 +60,7 @@ Add these secrets to the `release` environment (**Settings → Environments → 
 *   `AMO_JWT_ISSUER`: Your AMO JWT Issuer key.
 *   `AMO_JWT_SECRET`: Your AMO JWT Secret token.
 
-The storefront publishing triggers automatically when the `Automated Release` workflow completes successfully (`workflow_run`, not the tag push itself), and publishes the commit that release tagged. A missing secret fails the run.
+Releases are started by hand (Actions → Automated Release → Run workflow); merging to `main` releases nothing. Storefront publishing then runs when that workflow completes successfully (`workflow_run`, not the tag push itself), and publishes the commit that release tagged. A missing secret fails the run.
 
 ---
 
@@ -160,7 +160,7 @@ To automate Play Store submissions:
 graph TD
     A[Git Push / PR / Merge to main] --> B{Branch / Trigger}
     B -- PR or Push to main --> C[CI Workflow]
-    C -- workflow_run: passed on a push to main --> D[Automated Release Workflow]
+    M[Manual: Run workflow] --> D[Automated Release Workflow]
     D -- workflow_run completed --> E[Store Publish Workflows]
     
     subgraph CI Workflow

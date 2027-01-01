@@ -197,7 +197,9 @@ object SessionOverlay {
             val json = SharedState.activeSessions(context)
             val keys = json.keys()
             while (keys.hasNext()) {
-                val session = json.optJSONObject(keys.next()) ?: continue
+                val sessionKey = keys.next()
+                val session = json.optJSONObject(sessionKey) ?: continue
+                if (StudyPlayerLink.isInAppPlayerSession(sessionKey, session)) continue
                 if (!session.isNull("endedAt")) continue
                 val domain = session.optString("domain")
                 if (!LinkedServices.sameService(domain, foregroundTarget) || domain == finishing) continue

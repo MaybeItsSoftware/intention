@@ -149,6 +149,10 @@
 .int-pw-notice {
   color: var(--primary-text);
   font-size: 13px;
+  /* It can carry a support code to copy, and a long one must wrap. */
+  -webkit-user-select: text;
+  user-select: text;
+  overflow-wrap: anywhere;
 }
 
 .int-paywall button[disabled] {
@@ -170,7 +174,6 @@
   color: var(--ink);
 }
 
-#int-pw-provider,
 #int-pw-key {
   width: 100%;
   padding: 10px 12px;
@@ -184,16 +187,21 @@
   transition: border-color 0.15s ease, box-shadow 0.15s ease;
 }
 
-#int-pw-provider:focus,
 #int-pw-key:focus {
   border-color: var(--primary);
   box-shadow: 0 0 0 3px var(--primary-fill);
 }
 
-#int-pw-provider::placeholder,
 #int-pw-key::placeholder { color: var(--text-dim); }
 
-.int-paywall button:not(.int-pw-plan) {
+.int-pw-field-label {
+  display: block;
+  margin: 4px 0 -4px;
+  color: var(--text-muted);
+  font-size: 12px;
+}
+
+.int-paywall button:not(.int-pw-plan):not(.custom-select-trigger):not(.custom-select-option) {
   padding: 10px 16px;
   border-radius: var(--radius-control);
   border: none;
@@ -212,7 +220,7 @@
 }
 
 .int-paywall button.secondary:hover { background: var(--hover); }
-.int-paywall button:not(.secondary):not(.int-pw-plan):hover { background: var(--primary-solid-hover); }
+.int-paywall button:not(.secondary):not(.int-pw-plan):not(.custom-select-trigger):not(.custom-select-option):hover { background: var(--primary-solid-hover); }
 
 .int-paywall button:focus-visible {
   outline: 2px solid var(--primary);

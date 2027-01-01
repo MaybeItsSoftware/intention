@@ -33,6 +33,9 @@ object SharedState {
     const val KEY_ACTIVE_SESSIONS = "activeSessions"
     private const val KEY_BLOCKED_APPS = "blockedApps"
     private const val KEY_BLOCKED_DOMAINS = "blockedDomains"
+    private const val KEY_DOMAIN_LIMITS = "domainLimits"
+    private const val KEY_APP_LIMITS = "appLimits"
+    private const val KEY_FOCUS_SESSION = "focusSession"
 
     /** Held by every writer of activeSessions, native or bridged. */
     val lock = Any()
@@ -42,6 +45,9 @@ object SharedState {
     @Volatile private var sessionsCache: Parsed<JSONObject>? = null
     @Volatile private var appsCache: Parsed<Set<String>>? = null
     @Volatile private var domainsCache: Parsed<List<String>>? = null
+    @Volatile private var domainLimitsCache: Parsed<JSONObject>? = null
+    @Volatile private var appLimitsCache: Parsed<JSONObject>? = null
+    @Volatile private var focusSessionCache: Parsed<JSONObject?>? = null
 
     private fun read(context: Context, key: String, default: String): String =
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(key, default) ?: default
@@ -80,6 +86,41 @@ object SharedState {
         domainsCache?.let { if (it.raw == raw) return it.value }
         val parsed = stringsOf(raw, KEY_BLOCKED_DOMAINS)
         domainsCache = Parsed(raw, parsed)
+        return parsed
+    }
+
+    fun domainLimits(context: Context): JSONObject {
+        val raw = read(context, KEY_DOMAIN_LIMITS, "{}")
+        domainLimitsCache?.let { if (it.raw == raw) return it.value }
+        val parsed = try { JSONObject(raw) } catch (e: Exception) {
+            Log.e(TAG, "Could not read domainLimits: ", e)
+            JSONObject()
+        }
+        domainLimitsCache = Parsed(raw, parsed)
+        return parsed
+    }
+
+    fun appLimits(context: Context): JSONObject {
+        val raw = read(context, KEY_APP_LIMITS, "{}")
+        appLimitsCache?.let { if (it.raw == raw) return it.value }
+        val parsed = try { JSONObject(raw) } catch (e: Exception) {
+            Log.e(TAG, "Could not read appLimits: ", e)
+            JSONObject()
+        }
+        appLimitsCache = Parsed(raw, parsed)
+        return parsed
+    }
+
+    fun focusSession(context: Context): JSONObject? {
+        val raw = read(context, KEY_FOCUS_SESSION, "null")
+        focusSessionCache?.let { if (it.raw == raw) return it.value }
+        val parsed = if (raw.isBlank() || raw == "null") null else try {
+            JSONObject(raw)
+        } catch (e: Exception) {
+            Log.e(TAG, "Could not read focusSession: ", e)
+            null
+        }
+        focusSessionCache = Parsed(raw, parsed)
         return parsed
     }
 

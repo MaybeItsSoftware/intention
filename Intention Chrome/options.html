@@ -40,9 +40,21 @@
 
       <section class="setup-step setup-page setup-welcome" id="setup-step-welcome" hidden>
         <h3 class="setup-question" id="setup-welcome-title">Open things on purpose.</h3>
-        <p class="setup-lede" id="setup-welcome-intro">A little friction in front of the apps and sites that pull you in, and none in front of the times you meant to open them.</p>
         <ol class="setup-agenda" id="setup-welcome-checklist"></ol>
-        <p class="setup-aside">About a minute. Nothing is blocked until you finish.</p>
+      </section>
+
+      <section class="setup-step setup-page" id="setup-step-mode" hidden>
+        <h3 class="setup-question">Choose a mode</h3>
+        <div class="mode-choice-group" role="radiogroup" aria-label="Mode">
+          <button type="button" class="mode-choice-option" id="setup-mode-normal-btn" role="radio" aria-checked="false" data-ai-mode="false">
+            <span class="mode-choice-title">Normal mode</span>
+            <span class="mode-choice-desc">Blocking, allowances, focus, schedules. No AI or server calls.</span>
+          </button>
+          <button type="button" class="mode-choice-option" id="setup-mode-ai-btn" role="radio" aria-checked="false" data-ai-mode="true">
+            <span class="mode-choice-title">AI mode</span>
+            <span class="mode-choice-desc">Adds an AI coach when an allowance runs out.</span>
+          </button>
+        </div>
       </section>
 
       <!-- Mac app only, for someone who already set Intention up in Safari:
@@ -50,29 +62,28 @@
            itself rather than about their list. Filled by renderMacWelcomeStep. -->
       <section class="setup-step setup-page setup-welcome" id="setup-step-mac-welcome" hidden>
         <h3 class="setup-question">Intention, on your Mac.</h3>
-        <p class="setup-lede" id="setup-mac-welcome-lede">You’ve already set Intention up in Safari. This window is where you see how it’s going.</p>
+        <p class="setup-lede" id="setup-mac-welcome-lede">Already set up in Safari.</p>
         <ol class="setup-agenda" id="setup-mac-welcome-list"></ol>
-        <p class="setup-aside">Two quick checks and you’re in.</p>
       </section>
 
       <section class="setup-step setup-page" id="setup-step-safari" hidden>
         <h3 class="setup-question">Turn on the Safari extension</h3>
-        <p class="setup-lede" id="setup-safari-lede">Website blocking runs inside Safari, and only you can switch it on. iOS doesn't let an app do it for you.</p>
+        <p class="setup-lede" id="setup-safari-lede">Required for website blocking in Safari.</p>
         <ol class="setup-steps-list" id="setup-safari-steps"></ol>
         <button type="button" id="setup-safari-settings-btn" class="primary add-row-btn">Open Settings</button>
         <button type="button" id="setup-safari-open-btn" class="secondary add-row-btn">I turned it on, open Safari</button>
         <p class="setup-check" id="setup-safari-status">Checking…</p>
-        <p class="setup-aside" id="setup-safari-skip-hint">You can carry on and turn it on later, but websites won't be blocked until you do.</p>
+        <p class="setup-aside" id="setup-safari-skip-hint">Websites won’t be blocked until it’s on.</p>
       </section>
 
       <section class="setup-step setup-page" id="setup-step-apps" hidden>
         <h3 class="setup-question" id="setup-apps-title">Which apps pull you in?</h3>
-        <p class="setup-lede" id="setup-apps-subtitle">Tap the ones you want a moment of friction in front of.</p>
+        <p class="setup-lede" id="setup-apps-subtitle" hidden></p>
         <!-- The one part of this page allowed to scroll: the catalogue and
              the picks can outgrow a phone, the question and the buttons can't. -->
         <div class="setup-scroll">
           <div id="setup-apps-recommend-grid" class="recommend-grid"></div>
-          <button type="button" id="setup-apps-recommend-more" class="recommend-more" hidden></button>
+          <button type="button" id="setup-apps-recommend-more" class="secondary recommend-more" hidden></button>
           <ul id="setup-apps-list" class="setup-picked"></ul>
         </div>
         <button type="button" id="setup-open-add-app-btn" class="secondary add-row-btn">+ Find another app</button>
@@ -86,16 +97,25 @@
 
       <section class="setup-step setup-page" id="setup-step-sites" hidden>
         <h3 class="setup-question">Which websites pull you in?</h3>
-        <p class="setup-lede">Tap the ones you want a moment of friction in front of.</p>
         <div class="setup-scroll">
           <div id="setup-sites-recommend-grid" class="recommend-grid"></div>
-          <button type="button" id="setup-sites-recommend-more" class="recommend-more" hidden></button>
+          <button type="button" id="setup-sites-recommend-more" class="secondary recommend-more" hidden></button>
           <ul id="setup-websites-list" class="setup-picked"></ul>
         </div>
         <button type="button" id="setup-open-add-site-btn" class="secondary add-row-btn">+ Type a website</button>
         <p class="setup-aside" id="setup-app-reminder" hidden></p>
         <button type="button" id="setup-app-reminder-btn" class="secondary add-row-btn" hidden>Choose their apps</button>
-        <p class="setup-aside" id="setup-sites-empty-hint">Pick at least one site or app to carry on.</p>
+        <p class="setup-aside" id="setup-sites-empty-hint">Pick at least one to continue.</p>
+      </section>
+
+      <section class="setup-step setup-page" id="setup-step-time" hidden>
+        <h3 class="setup-question">How long do they take on a normal day?</h3>
+        <div class="setup-minutes" id="setup-time-choices" role="group" aria-label="Time on a normal day"></div>
+        <div class="setup-year" id="setup-time-year" aria-live="polite" hidden>
+          <span class="setup-counter-value" id="setup-time-days"></span>
+          <span class="setup-counter-unit">waking days a year</span>
+          <p class="setup-sum" id="setup-time-hours"></p>
+        </div>
       </section>
 
       <section class="setup-step setup-page" id="setup-step-intention" hidden>
@@ -120,45 +140,51 @@
           <div class="setup-minutes" id="setup-intention-daily" role="group" aria-label="Total minutes per day"></div>
         </div>
         <p class="setup-sum" id="setup-intention-sum" aria-live="polite"></p>
-        <button type="button" id="setup-intention-same-btn" class="setup-link" hidden></button>
+        <button type="button" id="setup-intention-same-btn" class="secondary setup-link" hidden></button>
       </section>
 
       <section class="setup-step setup-page" id="setup-step-reasons" hidden>
         <h3 class="setup-question">Tell the coach what each one is for?</h3>
-        <p class="setup-lede">If you ever use up an intention and ask for more time, this is the first thing the coach reads. A few taps each.</p>
         <div class="setup-choice">
-          <button type="button" id="setup-reasons-yes-btn" class="primary">Yes, a few taps</button>
-          <button type="button" id="setup-reasons-skip-btn" class="secondary">Skip for now</button>
+          <button type="button" id="setup-reasons-yes-btn" class="primary">Yes</button>
+          <button type="button" id="setup-reasons-skip-btn" class="secondary">Skip</button>
         </div>
       </section>
 
       <section class="setup-step setup-page" id="setup-step-purpose" hidden>
         <span class="setup-mark" id="setup-reason-mark" aria-hidden="true"></span>
         <h3 class="setup-question" id="setup-reason-question"></h3>
-        <p class="setup-lede">Tap any that apply. Leave it blank and the coach will simply ask.</p>
         <div id="setup-reason-body" class="setup-scroll"></div>
-        <button type="button" id="setup-purpose-skip-btn" class="setup-link">Skip the rest</button>
+        <button type="button" id="setup-purpose-skip-btn" class="secondary setup-link">Skip the rest</button>
       </section>
 
       <section class="setup-step setup-page" id="setup-step-access" hidden>
-        <h3 class="setup-question" id="setup-access-title">And when an intention runs out?</h3>
+        <h3 class="setup-question" id="setup-access-title">When an allowance runs out</h3>
         <ol class="setup-agenda">
-          <li>That's today's allowance. The site stays blocked.</li>
-          <li>If something genuinely needs more, you can make your case to the coach.</li>
-          <li id="setup-access-how">The coach uses coaching credit. Nothing to buy now, only if you ever need it.</li>
+          <li>The site stays blocked. Ask the coach if you need more time.</li>
+          <li id="setup-access-how">Uses coaching credit. Nothing to buy now.</li>
         </ol>
         <!-- Store builds, and only after a yes to telling the coach what each
              service is for: someone who has just set the coach up is offered
              credit for it here rather than discovering it on a blocked page.
              Filled by renderAccessStep in options-wizard.js. -->
         <div id="setup-access-offer" class="setup-scroll" hidden><div id="setup-access-paywall"></div></div>
+        <!-- Opt-in, unticked by default. Plain-language disclosure of what is
+             sent and where; also in Settings → Coach → Automatic YouTube check. -->
+        <label class="setup-optin" for="setup-auto-judge-yt">
+          <input type="checkbox" id="setup-auto-judge-yt">
+          <span class="setup-optin-text">
+            <span class="setup-optin-title">Let AI check blocked YouTube videos for study (optional)</span>
+            <span class="setup-optin-sub" id="setup-auto-judge-yt-sub">If ticked, when you open a blocked YouTube video Intention sends its title, channel, length, category and description, plus your “about you” notes, to an AI model through Intention’s server, so study videos get a 1-tap pass. Unticked, nothing is sent. Change it any time in Settings → Coach.</span>
+          </span>
+        </label>
       </section>
 
       <!-- Mac app only. Blocking never depends on the app running — Safari
            does that — so this is about noticing if the extension goes off. -->
       <section class="setup-step setup-page" id="setup-step-mac-login" hidden>
-        <h3 class="setup-question">Let it check on itself.</h3>
-        <p class="setup-lede">Start Intention at login and it quietly checks that the Safari extension is still switched on. No window, no Dock icon — it only speaks up if blocking has been turned off.</p>
+        <h3 class="setup-question">Start at login</h3>
+        <p class="setup-lede">Quietly checks that the Safari extension stays on.</p>
         <button type="button" class="setup-switch" id="setup-login-btn" role="switch" aria-checked="false">
           <span class="setup-switch-text">
             <span class="setup-switch-title">Start Intention at login</span>
@@ -167,7 +193,6 @@
           <span class="setup-switch-track" aria-hidden="true"><span class="setup-switch-knob"></span></span>
         </button>
         <button type="button" class="secondary add-row-btn" id="setup-login-approve-btn" hidden>Open Login Items settings</button>
-        <p class="setup-aside">Open Intention yourself whenever you want Today, and it comes back as a normal app.</p>
       </section>
 
       <section class="setup-step setup-page" id="setup-step-done" hidden>
@@ -199,24 +224,6 @@
              browser tab), and the header plus tab strip it has always been on
              a phone. Same elements either way; options.css moves them. -->
         <aside class="settings-side">
-          <div class="settings-header">
-            <div class="settings-header-text">
-              <h1>Intention</h1>
-              <p class="muted">Your coach, your sites, your rules.</p>
-            </div>
-            <!-- The balance, on every tab. It used to be reachable only from
-                 inside the paywall, which is the one surface someone who has
-                 already paid never opens again — "there seems to be no means to
-                 see credit balance" was the entirely fair result. A button, not a
-                 label: it goes to the card that can do something about it. Hidden
-                 on builds using a custom API key, where there is no balance and a
-                 "0" would be a lie. -->
-            <button type="button" id="credit-chip" class="credit-chip" hidden>
-              <span class="micro-label credit-chip-label">Credit</span>
-              <span class="credit-chip-value" id="credit-chip-value"></span>
-            </button>
-          </div>
-
           <nav id="section-tabs" class="settings-tabs section-tabs" aria-label="Sections">
             <button type="button" class="tab-btn" data-section-tab="today">
               <svg class="tab-icon" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="10" cy="10" r="7.5"/><path d="M10 5.5v4.8l3 1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
@@ -244,7 +251,15 @@
         <div class="settings-main">
           <div class="section-head">
             <h2 id="section-title">Today</h2>
-            <span class="section-date" id="section-date"></span>
+            <div class="section-head-meta">
+              <span class="section-date" id="section-date"></span>
+              <button type="button" id="credit-chip" class="credit-chip" hidden>
+                <span class="credit-chip-value" id="credit-chip-value"></span>
+              </button>
+              <button type="button" id="account-btn" class="account-btn" aria-label="Make an account or sign in" hidden>
+                <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="10" cy="10" r="7.5"/><circle cx="10" cy="8.2" r="2.6"/><path d="M5 15.4c.9-2 2.8-3.1 5-3.1s4.1 1.1 5 3.1" stroke-linecap="round"/></svg>
+              </button>
+            </div>
           </div>
 
           <div class="settings-grid">
@@ -254,25 +269,112 @@
                  website time Safari pushed from every device. -->
             <section class="card" id="unlock-card" data-section="today" hidden>
               <h2>Ask for time</h2>
-              <p class="subtitle">iOS can't pop your coach up over a blocked app the way Intention does elsewhere. Apple's Screen Time shield just closes it. Come back here and ask your coach for a pass instead.</p>
               <p class="subtitle" id="unlock-status"></p>
-              <button id="ios-end-pass-btn" style="width: 100%;" hidden>I'm finished, block them again</button>
-              <button id="ios-request-time-btn" class="secondary" style="width: 100%;" hidden>Ask your coach for time on a blocked app</button>
+              <button id="ios-end-pass-btn" style="width: 100%;" hidden>End pass</button>
+              <button id="ios-request-time-btn" class="secondary" style="width: 100%;" hidden>Ask coach for time</button>
             </section>
 
             <section class="card today-card" id="today-card" data-section="today">
               <div class="card-head">
                 <h2>Time today</h2>
-                <span class="micro-label">Each against its intention</span>
               </div>
               <ul class="today-targets" id="today-targets"></ul>
               <p class="today-quiet" id="today-quiet" hidden></p>
+              <div class="today-empty-actions" id="today-empty-actions" hidden>
+                <button type="button" class="primary" id="today-add-app-btn" hidden>Add an app</button>
+                <button type="button" class="primary" id="today-add-site-btn">Add a website</button>
+              </div>
               <div id="today-stepdown-nudges" class="stepdown-nudges" hidden></div>
+            </section>
+
+            <section class="card focus-card" id="focus-card" data-section="today">
+              <div class="card-head">
+                <h2>Focus</h2>
+                <button type="button" class="secondary focus-options-btn" id="focus-options-btn" aria-expanded="false" aria-controls="focus-options">Options</button>
+              </div>
+
+              <div id="focus-idle-view">
+                <div class="focus-form">
+                  <div class="focus-main-row">
+                    <div class="focus-fields" id="focus-timer-fields">
+                      <label class="focus-field-label">
+                        <span class="micro-label">Minutes</span>
+                        <input type="number" id="focus-duration-input" min="5" max="240" value="45">
+                      </label>
+                    </div>
+                    <div class="focus-fields" id="focus-pomodoro-fields" hidden>
+                      <label class="focus-field-label">
+                        <span class="micro-label">Work</span>
+                        <input type="number" id="focus-work-input" min="5" max="120" value="25">
+                      </label>
+                      <label class="focus-field-label">
+                        <span class="micro-label">Break</span>
+                        <input type="number" id="focus-break-input" min="1" max="30" value="5">
+                      </label>
+                      <label class="focus-field-label">
+                        <span class="micro-label">Rounds</span>
+                        <input type="number" id="focus-rounds-input" min="1" max="12" value="4">
+                      </label>
+                    </div>
+                    <button type="button" class="primary" id="focus-start-btn">Start focus</button>
+                  </div>
+                  <div class="focus-options" id="focus-options" hidden>
+                  <div class="focus-controls-row">
+                    <div class="focus-control-field">
+                      <label for="focus-preset-select" class="micro-label">Preset</label>
+                      <div id="focus-preset-select" class="custom-select"></div>
+                    </div>
+                    <div class="focus-control-field">
+                      <span class="micro-label">Type</span>
+                      <div class="segmented-control" role="group" aria-label="Focus timer type">
+                        <button type="button" class="seg-btn selected" id="focus-kind-timer" aria-pressed="true">Timer</button>
+                        <button type="button" class="seg-btn" id="focus-kind-pomodoro" aria-pressed="false">Pomodoro</button>
+                      </div>
+                    </div>
+                  </div>
+                  <div class="focus-control-field">
+                    <span class="micro-label">Blocking</span>
+                    <div class="segmented-control" role="group" aria-label="Focus blocking mode">
+                      <button type="button" class="seg-btn selected" id="focus-mode-blocklist" aria-pressed="true">Block list</button>
+                      <button type="button" class="seg-btn" id="focus-mode-allowlist" aria-pressed="false">Allowlist</button>
+                    </div>
+                  </div>
+                <div class="focus-allowlist-wrap" id="focus-allowlist-wrap" hidden>
+                  <label class="focus-field-label" for="focus-allowlist-input">
+                    <span class="micro-label">Allowed websites</span>
+                  </label>
+                  <input type="text" id="focus-allowlist-input" placeholder="docs.python.org, scholar.google.com">
+                </div>
+                  <input type="text" id="focus-label-input" placeholder="Label (optional)" aria-label="Focus session label">
+                  </div>
+                </div>
+              </div>
+
+              <div id="focus-running-view" hidden>
+                <p class="focus-phase-line" id="focus-phase-line"></p>
+                <p class="focus-countdown" id="focus-countdown">00:00</p>
+                <p class="subtitle" id="focus-running-meta"></p>
+                <div class="focus-running-actions">
+                  <button type="button" class="primary" id="focus-skip-break-btn" hidden>Next round</button>
+                  <button type="button" class="secondary" id="focus-end-early-toggle">End early</button>
+                </div>
+                <div id="focus-early-exit-panel" class="focus-early-exit" hidden>
+                  <p class="subtitle" id="focus-early-exit-note">Ending early logs this session as incomplete.</p>
+                  <input type="text" id="focus-early-exit-reason" placeholder="Reason" aria-label="Reason for ending focus early">
+                  <button type="button" class="secondary" id="focus-early-exit-confirm" disabled>Wait 10s…</button>
+                </div>
+              </div>
+
+              <div id="focus-stats-wrap" class="focus-stats" hidden>
+                <p class="focus-stats-summary" id="focus-stats-summary"></p>
+                <ul class="focus-history-list" id="focus-history-list"></ul>
+              </div>
+              <div id="focus-status" class="status"></div>
             </section>
 
             <section class="card streak-card" id="streak-line" data-section="today" hidden>
               <div class="card-head">
-                <span class="micro-label">Streak</span>
+                <h2>Streak</h2>
                 <span class="status-tag" id="streak-today"></span>
               </div>
               <p class="streak-figure"><strong class="streak-value" id="streak-value"></strong> <span class="streak-unit" id="streak-unit"></span></p>
@@ -283,7 +385,6 @@
             <section class="card week-card" id="week-card" data-section="today">
               <div class="card-head">
                 <h2>This week</h2>
-                <span class="micro-label">Minutes on your blocked list</span>
               </div>
               <dl class="week-figures" id="week-figures"></dl>
               <div class="week-chart" id="week-chart"></div>
@@ -291,63 +392,88 @@
 
             <section class="card" id="pending-card" data-section="today" hidden>
               <h2>Starting tomorrow</h2>
-              <p class="subtitle">Changes that give you more time wait a day. Cancel any of them for free.</p>
               <ul id="pending-list" class="pending-list"></ul>
             </section>
 
             <section class="card today-coach-card" id="today-coach-card" data-section="today">
               <div class="card-head">
-                <h2>Your coach</h2>
+                <h2>Coach</h2>
               </div>
               <blockquote class="today-coach-context" id="today-coach-context" hidden></blockquote>
-              <p class="subtitle" id="today-coach-empty" hidden>Your coach doesn’t know what you’re working on yet. Tell it, and it can hold you to it.</p>
-              <button type="button" id="today-coach-btn" class="primary today-coach-btn">Talk with your coach</button>
+              <p class="subtitle" id="today-coach-empty" hidden></p>
+              <button type="button" id="today-coach-btn" class="secondary today-coach-btn">Talk with your coach</button>
             </section>
 
             <section class="card history-card" id="usage-log-card" data-section="today">
               <div class="card-head">
-                <h2>Time spent</h2>
-                <span class="micro-label" id="usage-log-caption">Blocked websites and apps · last 30 days</span>
+                <h2>Last 30 days</h2>
               </div>
               <div id="usage-log-access" hidden></div>
               <p id="usage-total" class="usage-total" hidden></p>
               <ul id="usage-target-totals" class="usage-target-totals"></ul>
               <h3 class="usage-recent-heading">Recent days</h3>
               <ul id="usage-log-list" class="history-list"></ul>
-              <button type="button" id="usage-log-more" class="history-more" hidden>Show all 30 days</button>
+              <button type="button" id="usage-log-more" class="secondary history-more" hidden>Show all 30 days</button>
+              <button type="button" id="usage-csv-btn" class="secondary usage-csv-btn" hidden>Download CSV</button>
+              <div id="usage-csv-status" class="status" role="status" aria-live="polite"></div>
             </section>
 
             <section class="card" id="screen-read-card" data-section="coach" hidden>
-              <h2>What the coach can see</h2>
+              <h2>On-screen text</h2>
               <button type="button" class="setup-switch" id="coach-reads-screen-btn" role="switch" aria-checked="false">
                 <span class="setup-switch-text">
                   <span class="setup-switch-title">Let the coach read what's on screen</span>
-                  <span class="setup-switch-sub">When the coach opens over a blocked app or site, it reads the title and visible text there (a video's name, a post) so it can ask about the real thing. Never what you type, never in the background. That text goes to the coach with your message.</span>
+                  <span class="setup-switch-sub">Each time the coach opens over a blocked app or site, it reads the visible text there: titles, posts, comments, messages, names. It skips text boxes and passwords. The text is sent with your messages to the AI service that answers.</span>
                 </span>
                 <span class="setup-switch-track" aria-hidden="true"><span class="setup-switch-knob"></span></span>
               </button>
             </section>
 
+            <section class="card" id="auto-judge-card" data-section="coach">
+              <div class="card-head">
+                <h2>YouTube study check</h2>
+              </div>
+              <button type="button" class="setup-switch" id="auto-judge-yt-btn" role="switch" aria-checked="false">
+                <span class="setup-switch-text">
+                  <span class="setup-switch-title">Check YouTube videos automatically</span>
+                  <span class="setup-switch-sub">Off unless you turn it on. When on, blocked YouTube videos send their title, channel, length, category and description, plus your “about you” notes, to an AI model (through Intention’s server on credit, or your own AI provider). Turning off saves now; turning on waits until tomorrow.</span>
+                </span>
+                <span class="setup-switch-track" aria-hidden="true"><span class="setup-switch-knob"></span></span>
+              </button>
+              <div class="auto-judge-cap-row">
+                <span class="micro-label">Max study pass</span>
+                <div class="auto-judge-cap-control">
+                  <div id="study-pass-cap-select" class="custom-select"></div>
+                </div>
+              </div>
+              <button type="button" class="setup-switch" id="study-player-enabled-btn" role="switch" aria-checked="true" hidden>
+                <span class="setup-switch-text">
+                  <span class="setup-switch-title">Watch with Intention</span>
+                  <span class="setup-switch-sub">Play shared YouTube links without recommendations, Shorts, or comments.</span>
+                </span>
+                <span class="setup-switch-track" aria-hidden="true"><span class="setup-switch-knob"></span></span>
+              </button>
+              <div id="auto-judge-status" class="status" role="status" aria-live="polite"></div>
+            </section>
+
             <section class="card" id="coach-style-card" data-section="coach">
               <h2>Coach style</h2>
-              <p class="subtitle">Choose how your coach talks to you at the gate. All styles hold the same line on granting time.</p>
               <div id="coach-personality-grid" class="personality-grid" role="radiogroup" aria-label="Coach style"></div>
               <div id="coach-personality-status" class="status" role="status" aria-live="polite"></div>
             </section>
 
             <section class="card" id="context-card" data-section="coach">
-              <h2>Your coach's context</h2>
-              <p id="context-subtitle" class="subtitle">The coach updates this only through conversation with you, so you can't silently rewrite the rules in a weak moment.</p>
+              <h2>Context</h2>
+              <p id="context-subtitle" class="subtitle" hidden></p>
               <blockquote id="context-display"></blockquote>
-              <textarea id="context-edit-input" rows="4" placeholder="What are you working on, and what tends to distract you? This becomes your coach's context." hidden></textarea>
-              <button id="save-context-btn" class="secondary" style="width: 100%;" hidden>Save context</button>
+              <textarea id="context-edit-input" rows="4" placeholder="Goals and distractions" hidden></textarea>
+              <button id="save-context-btn" class="secondary" style="width: 100%;" hidden>Save</button>
               <div id="coach-access-status" class="coach-access-status" role="status" hidden></div>
               <button id="open-coach-btn" class="secondary" style="width: 100%;">Talk with your coach</button>
             </section>
 
             <section class="card" id="observations-card" data-section="coach">
-              <h2>What your coach has noticed</h2>
-              <p class="subtitle">Private notes your coach keeps between conversations. Nothing here is hidden from you.</p>
+              <h2>Coach notes</h2>
               <ul id="coach-observations-list"></ul>
               <button id="clear-observations-btn" class="secondary" style="width: 100%;">Clear notes</button>
               <div id="observations-status" class="status"></div>
@@ -359,9 +485,8 @@
             <section class="card" id="chat-logs-card" data-section="coach">
               <div class="card-head">
                 <h2>Conversations</h2>
-                <span class="micro-label">On this device · 30 days</span>
               </div>
-              <p class="subtitle">What you and your coach said at each blocked site over the past 30 days. Each time you talk to your coach, a short form of earlier days goes with your message so it can remember them. They are kept on this device and deleted after 30 days.</p>
+              <p class="subtitle">Kept on this device for 30 days. Earlier days are summarised for the coach.</p>
               <div id="chat-logs-list" class="chat-logs-list"></div>
               <button type="button" id="clear-chat-logs-btn" class="secondary danger" style="width: 100%;" hidden>Clear conversations</button>
               <div id="chat-logs-status" class="status" role="status" aria-live="polite"></div>
@@ -374,7 +499,6 @@
 
             <section class="card" id="intentions-pending-card" data-section="intentions" hidden>
               <h2>Saved for tomorrow</h2>
-              <p class="subtitle">These changes are saved. Your current rules stay in place until the time shown.</p>
               <ul id="intentions-pending-list" class="pending-list"></ul>
             </section>
 
@@ -383,34 +507,82 @@
                 <h2>Blocked sites</h2>
                 <button type="button" id="open-add-site-btn" class="primary add-row-btn">+ Add website</button>
               </div>
-              <p class="subtitle">Choose visits per day or a daily time budget for each site. Less time saves now; more time is saved for tomorrow.</p>
-              <input type="text" id="domain-filter-input" class="list-filter-input" placeholder="Filter blocked sites…" aria-label="Filter blocked sites" hidden>
+              <input type="text" id="domain-filter-input" class="list-filter-input" placeholder="Filter…" aria-label="Filter blocked sites" hidden>
               <ul id="domain-list"></ul>
             </section>
 
             <section class="card" id="reason-card" data-section="intentions">
               <h2>Reasons</h2>
-              <p class="subtitle">Short visits open with a tap. Anything longer asks what it is for. Asking sooner saves now; asking later is saved for tomorrow.</p>
               <div id="reason-free-control"></div>
             </section>
 
+            <section class="card" id="gate-card" data-section="intentions">
+              <h2>At the gate</h2>
+              <div class="gate-fields">
+                <div class="planned-field">
+                  <span class="micro-label">Wait before opening</span>
+                  <div id="gate-pause-select" class="custom-select"></div>
+                </div>
+                <div class="planned-field">
+                  <label for="gate-line-input" class="micro-label">Message</label>
+                  <input type="text" id="gate-line-input" maxlength="140" placeholder="e.g. Is this what you sat down to do?" aria-describedby="gate-line-help">
+                  <p class="gate-line-help" id="gate-line-help">Placeholders: {used_today}, {left_today}</p>
+                </div>
+              </div>
+              <div id="gate-status" class="status" role="status" aria-live="polite"></div>
+            </section>
+
+            <section class="card" id="planned-events-card" data-section="intentions">
+              <div class="card-head">
+                <h2>Planned events</h2>
+              </div>
+              <ul id="planned-events-list" class="planned-events-list"></ul>
+              <div class="planned-event-form" id="planned-event-form">
+                <div class="planned-field">
+                  <label for="planned-event-title" class="micro-label">Title</label>
+                  <input type="text" id="planned-event-title" placeholder="e.g. Friday film night" maxlength="120">
+                </div>
+                <div class="planned-event-grid">
+                  <div class="planned-field">
+                    <label for="planned-event-date" class="micro-label">Date</label>
+                    <input type="date" id="planned-event-date">
+                  </div>
+                  <div class="planned-field">
+                    <label for="planned-event-start" class="micro-label">Start</label>
+                    <input type="time" id="planned-event-start">
+                  </div>
+                  <div class="planned-field">
+                    <span class="micro-label">Duration</span>
+                    <div id="planned-event-duration" class="custom-select"></div>
+                  </div>
+                </div>
+                <div class="planned-field">
+                  <span class="micro-label">Sites or apps</span>
+                  <div id="planned-event-targets" class="planned-event-targets"></div>
+                </div>
+                <button type="button" id="add-planned-event-btn" class="secondary" style="width: 100%;">Schedule event</button>
+                <div id="planned-event-status" class="status" role="status" aria-live="polite"></div>
+              </div>
+            </section>
+
             <section class="card" id="apps-card" data-section="intentions" hidden>
-              <h2>Blocked apps</h2>
-              <p class="subtitle" id="apps-card-subtitle">Block distracting apps on this device. "+ Add app" also suggests the usual suspects.</p>
+              <div class="card-head">
+                <h2>Blocked apps</h2>
+                <button type="button" id="open-add-app-btn" class="primary add-row-btn">+ Add app</button>
+              </div>
+              <p class="subtitle" id="apps-card-subtitle" hidden></p>
               <div class="new-app-prompt-banner" id="new-app-prompt-banner" hidden>
                 <p class="new-app-prompt-text" id="new-app-prompt-text"></p>
                 <div class="new-app-prompt-actions">
-                  <button type="button" id="new-app-prompt-add" class="primary">Add intention</button>
+                  <button type="button" id="new-app-prompt-add" class="primary">Add</button>
                   <button type="button" id="new-app-prompt-dismiss" class="secondary">Leave open</button>
                 </div>
               </div>
-              <button type="button" id="open-add-app-btn" class="primary add-row-btn">+ Add app</button>
               <ul id="app-list"></ul>
               <div class="android-new-app-toggle" id="android-new-app-prompt-row" hidden>
                 <button type="button" class="setup-switch" id="android-new-app-prompt-btn" role="switch" aria-checked="true">
                   <span class="setup-switch-text">
                     <span class="setup-switch-title">Ask about newly installed apps</span>
-                    <span class="setup-switch-sub">Notify when you install a new app so you can put it behind an intention.</span>
                   </span>
                   <span class="setup-switch-track" aria-hidden="true"><span class="setup-switch-knob"></span></span>
                 </button>
@@ -422,20 +594,8 @@
                 <p class="subtitle" id="ios-apps-reminder" hidden></p>
                 <div id="ios-apps-intention" class="ios-apps-intention" hidden></div>
                 <button id="ios-settings-btn" class="secondary" style="width: 100%; margin-bottom: 8px;" hidden>Open Settings</button>
-                <!-- Site rows carry a "Parts of the site" control and app rows do
-                     not, and on iOS that gap is permanent rather than pending. A
-                     Screen Time shield takes an opaque ApplicationToken and hides
-                     the whole app; there is no screen, tab or deep-link
-                     granularity in the API and no way for any third party to read
-                     another app's view hierarchy. Saying so here, on the card
-                     itself, is the point — a user who reads about parts on the
-                     Websites tab will otherwise assume it applies to both.
-                     The alternative it points at is real: webDomainTokens are a
-                     separate set from applicationTokens, so shielding the app
-                     while leaving the site reachable in Safari is expressible, and
-                     our own part rules then do the fine-grained work there. -->
-                <p class="row-info-note" id="ios-apps-parts-note">Parts of an app can’t be blocked on iPhone or iPad. Screen Time blocks a whole app or nothing, and Apple gives Intention no way to see which screen you’re on. If you want Reels blocked but messages open, block the Instagram app here and add instagram.com on the Websites tab. Safari runs Intention’s own rules, which can tell the parts apart.</p>
-                <p class="row-info-note" id="ios-apps-new-note">Newly installed apps aren’t added automatically on iPhone or iPad — Apple doesn’t tell Intention when you install an app. To cover future installs automatically, pick a whole category (such as Social or Entertainment) in the app picker.</p>
+                <p class="row-info-note" id="ios-apps-parts-note">Screen Time blocks whole apps only. To block specific sections (like Reels), block the app here and add the website under Websites.</p>
+                <p class="row-info-note" id="ios-apps-new-note">To cover future app installs automatically, pick a category in the iOS app picker.</p>
               </div>
             </section>
 
@@ -450,6 +610,56 @@
               </div>
             </section>
 
+            <section class="card" id="mode-card" data-section="settings">
+              <h2>Mode</h2>
+              <div class="mode-choice-group" id="settings-mode-group" role="radiogroup" aria-label="Mode">
+                <button type="button" class="mode-choice-option" id="settings-mode-normal-btn" role="radio" aria-checked="false" data-ai-mode="false">
+                  <span class="mode-choice-title">Normal mode</span>
+                  <span class="mode-choice-desc">Blocking, allowances, focus, schedules. No AI or server calls.</span>
+                </button>
+                <button type="button" class="mode-choice-option" id="settings-mode-ai-btn" role="radio" aria-checked="true" data-ai-mode="true">
+                  <span class="mode-choice-title">AI mode</span>
+                  <span class="mode-choice-desc">Adds an AI coach when an allowance runs out.</span>
+                </button>
+              </div>
+              <div id="mode-status" class="status" role="status" aria-live="polite"></div>
+            </section>
+
+            <section class="card" id="account-card" data-section="settings" hidden>
+              <h2 id="account-title" tabindex="-1">Account</h2>
+              <div id="account-out">
+                <p class="subtitle">Make an account to keep the same blocked list and rules on every device. It’s optional.</p>
+                <div class="account-actions">
+                  <button type="button" id="account-apple-btn" class="secondary" hidden>Continue with Apple</button>
+                  <button type="button" id="account-google-btn" class="secondary" hidden>Continue with Google</button>
+                  <button type="button" id="account-email-btn" class="secondary">Continue with email</button>
+                </div>
+              </div>
+              <form id="account-email-form" hidden novalidate>
+                <label for="account-email-input">Email</label>
+                <div class="input-group">
+                  <input type="text" id="account-email-input" inputmode="email" autocomplete="email" autocapitalize="none" spellcheck="false">
+                  <button type="submit" class="primary">Send link</button>
+                </div>
+              </form>
+              <form id="account-link-form" hidden novalidate>
+                <label for="account-link-input">Paste the link from the email</label>
+                <div class="input-group">
+                  <input type="text" id="account-link-input" autocomplete="off" autocapitalize="none" spellcheck="false">
+                  <button type="submit" class="primary">Sign in</button>
+                </div>
+                <button type="button" id="account-again-btn" class="secondary">Send a new link</button>
+              </form>
+              <div id="account-in" hidden>
+                <p id="account-who"></p>
+                <div class="account-actions">
+                  <button type="button" id="account-signout-btn" class="secondary">Sign out</button>
+                  <button type="button" id="account-delete-btn" class="secondary">Delete account</button>
+                </div>
+              </div>
+              <div id="account-status" class="status" role="status" aria-live="polite"></div>
+            </section>
+
             <section class="card" data-section="settings" id="ai-access-card">
               <h2>AI access</h2>
               <div id="access-paywall"></div>
@@ -459,7 +669,6 @@
             <!-- Mac app only (IS_MAC_APP). -->
             <section class="card" id="mac-app-card" data-section="settings" hidden>
               <h2>This Mac</h2>
-              <p class="subtitle">Blocking runs in Safari whether this app is open or not. This only decides whether Intention starts in the background at login — with no window and no Dock icon — to check the extension is still on.</p>
               <button type="button" class="setup-switch" id="mac-login-btn" role="switch" aria-checked="false">
                 <span class="setup-switch-text">
                   <span class="setup-switch-title">Start Intention at login</span>
@@ -471,10 +680,9 @@
             </section>
 
             <section class="card backup-card" id="backup-card" data-section="settings">
-              <h2>Back up your list</h2>
-              <p class="subtitle">Save your blocked sites and apps, limits, answers and coach context. Restore them later on this device or another one. Backups do not contain your API key, coaching credit or usage history.</p>
-              <button type="button" id="export-list-btn" class="secondary" style="width: 100%;">Save a copy of your list</button>
-              <button type="button" id="import-list-btn" class="secondary" style="width: 100%; margin-top: 8px;">Restore a copy of your list</button>
+              <h2>Backup</h2>
+              <button type="button" id="export-list-btn" class="secondary" style="width: 100%;">Export list</button>
+              <button type="button" id="import-list-btn" class="secondary" style="width: 100%; margin-top: 8px;">Import list</button>
               <input type="file" id="import-list-input" accept="application/json,.json" hidden>
 
               <div id="backup-status" class="status" role="status" aria-live="polite"></div>
@@ -482,8 +690,7 @@
 
             <section class="card" id="privacy-card" data-section="settings">
               <h2>Privacy</h2>
-              <p class="subtitle">What Intention keeps on this device, what it sends when you talk to your coach, and where that goes.</p>
-              <a class="link-button" href="https://maybeitssoftware.co.uk/intention/privacy" target="_blank" rel="noopener noreferrer">Read the privacy policy</a>
+              <a class="link-button" href="https://maybeitssoftware.co.uk/intention/privacy" target="_blank" rel="noopener noreferrer">Privacy policy</a>
               <!-- Store builds only (BILLING_MODE === 'store'): the only data
                    the developer holds is coaching credit and reports, keyed
                    to this device's account id. Google Play's data-deletion
@@ -498,7 +705,7 @@
             <details class="card advanced-card" data-section="coach">
               <summary>Coach instructions <span class="muted">(advanced)</span></summary>
               <div class="advanced-card-body">
-                <p class="subtitle">The system prompt for your coach. Available placeholders: <code>{{questions}}</code> <code>{{usage}}</code> <code>{{domain}}</code> <code>{{grants_today}}</code> <code>{{grants_cap}}</code> <code>{{minutes_today}}</code> <code>{{minutes_each}}</code> <code>{{time}}</code> <code>{{day}}</code> <code>{{reasons_today}}</code> <code>{{site_purpose}}</code> <code>{{site_legitimate}}</code> <code>{{change_type}}</code> <code>{{current_value}}</code> <code>{{new_value}}</code>. If omitted, <code>{{questions}}</code> and <code>{{usage}}</code> are appended automatically.</p>
+                <p class="subtitle">Placeholders: <code>{{questions}}</code> <code>{{usage}}</code> <code>{{domain}}</code> <code>{{grants_today}}</code> <code>{{grants_cap}}</code> <code>{{minutes_today}}</code> <code>{{minutes_each}}</code> <code>{{time}}</code> <code>{{day}}</code> <code>{{reasons_today}}</code> <code>{{site_purpose}}</code> <code>{{site_legitimate}}</code> <code>{{change_type}}</code> <code>{{current_value}}</code> <code>{{new_value}}</code>.</p>
                 <div class="input-group">
                   <textarea id="coach-instructions-input" rows="8"></textarea>
                 </div>
@@ -602,7 +809,7 @@
         <div class="add-modal-suggestions">
           <p class="micro-label">Suggestions</p>
           <div id="sites-recommend-grid" class="recommend-grid" hidden></div>
-          <button type="button" id="sites-recommend-more" class="recommend-more" hidden></button>
+          <button type="button" id="sites-recommend-more" class="secondary recommend-more" hidden></button>
         </div>
       </div>
     </div>
@@ -620,7 +827,7 @@
         <div class="add-modal-suggestions">
           <p class="micro-label">Suggestions</p>
           <div id="apps-recommend-grid" class="recommend-grid" hidden></div>
-          <button type="button" id="apps-recommend-more" class="recommend-more" hidden></button>
+          <button type="button" id="apps-recommend-more" class="secondary recommend-more" hidden></button>
         </div>
       </div>
     </div>
@@ -641,5 +848,6 @@
   <script src="options-lists.js"></script>
   <script src="options-rows.js"></script>
   <script src="options-coach.js"></script>
+  <script src="options-account.js"></script>
 </body>
 </html>

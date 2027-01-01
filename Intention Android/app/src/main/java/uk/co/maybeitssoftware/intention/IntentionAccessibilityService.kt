@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.BroadcastReceiver
 import android.content.Intent
 import android.content.IntentFilter
+import android.content.res.Configuration
 import android.media.AudioManager
 import android.os.PowerManager
 import android.os.Handler
@@ -108,9 +109,9 @@ class IntentionAccessibilityService : AccessibilityService() {
         // LEAVING: INTERPOSING WHEN THE USER HEADS FOR UNINSTALL
         // ===================================================================
         //
-        // The boundary first, because it is the licence to ship any of this:
-        // the coach NEVER reads an accessibility node, and NEVER drives an
-        // accessibility action. Everything below answers exactly one question
+        // The boundary for the leaving detector: it never passes Settings
+        // nodes to the coach, and NEVER drives an accessibility action.
+        // Everything below answers exactly one question
         // — "is Settings showing Intention's own App info page, or this
         // service's own page under Accessibility?" — from the fixed table of
         // package names and view-id suffixes compiled into the APK, and its
@@ -123,8 +124,8 @@ class IntentionAccessibilityService : AccessibilityService() {
         // accessibility service installed on the device, ours among them;
         // the head of RemovalSurface.kt records what that cost the user who
         // had gone there for a screen reader.
-        // The model is never shown a node, never asked what to look for, and
-        // cannot press anything. Play's AccessibilityService policy requires
+        // The model is never shown a Settings node, never asked what to look
+        // for, and cannot press anything. Play's AccessibilityService policy requires
         // this automation to be deterministic, rule-based and script-
         // following; a `setOf` of literals and a bounded walk is what that
         // looks like. If a future change lets the model choose what to match
@@ -203,6 +204,7 @@ class IntentionAccessibilityService : AccessibilityService() {
                 lastActivePackage = null
                 ForegroundPass.sync(applicationContext, null)
                 SessionOverlay.hide(applicationContext)
+                tabCoverOverlay.hide()
                 cancelExpiryRecheck()
             } else if (intent.action == Intent.ACTION_SCREEN_ON) {
                 recheckForeground()
@@ -251,6 +253,7 @@ class IntentionAccessibilityService : AccessibilityService() {
     // is ignored: that app was already here, and a choice already made.
     private val installReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
+            if (!A11yConsent.serviceAllowed(this@IntentionAccessibilityService)) return
             if (intent.getBooleanExtra(Intent.EXTRA_REPLACING, false)) return
             val pkg = intent.data?.schemeSpecificPart ?: return
             if (pkg == packageName) return
@@ -303,6 +306,7 @@ class IntentionAccessibilityService : AccessibilityService() {
     private var lastCaughtSignature: String? = null
     private var lastCaughtAt = 0L
     private var caughtSinceRecorded = 0
+    private val tabCoverOverlay by lazy { TabCoverOverlay(this) }
 
     override fun onCreate() {
         super.onCreate()
@@ -349,11 +353,14 @@ class IntentionAccessibilityService : AccessibilityService() {
         // A clock wound back while this service was not running is caught
         // here, on the timestamps alone: a pass that starts in the future ends.
         ForegroundPass.afterClockChange(applicationContext, 0L)
-        val root = rootInActiveWindow
-        val target = foregroundTarget(root?.packageName?.toString(), root)
-        ForegroundPass.sync(applicationContext, target)
-        SessionOverlay.sync(applicationContext, target)
-        sweepInstalledApps()
+        if (A11yConsent.serviceAllowed(this)) {
+            val root = rootInActiveWindow
+            val target = foregroundTarget(root?.packageName?.toString(), root)
+            ForegroundPass.sync(applicationContext, target)
+            SessionOverlay.sync(applicationContext, target)
+            sweepInstalledApps()
+        }
+        tabCoverOverlay.start()
         returnToSetupIfAsked()
     }
 
@@ -382,6 +389,7 @@ class IntentionAccessibilityService : AccessibilityService() {
     // arrived after setup as the app of a blocked site. At most every ten
     // minutes — the screen comes on far more often than apps get installed.
     private fun sweepInstalledApps() {
+        if (!A11yConsent.serviceAllowed(this)) return
         val now = SystemClock.elapsedRealtime()
         lastInstallSweepAt?.let { if (now - it < INSTALL_SWEEP_INTERVAL_MS) return }
         lastInstallSweepAt = now
@@ -427,6 +435,7 @@ class IntentionAccessibilityService : AccessibilityService() {
         // are covered — onUnbind runs when accessibility is switched off,
         // onDestroy when the process is going.
         SessionOverlay.hide(applicationContext)
+        tabCoverOverlay.destroy()
         super.onDestroy()
     }
 
@@ -436,7 +445,13 @@ class IntentionAccessibilityService : AccessibilityService() {
         unregisterReceivers()
         ForegroundPass.sync(applicationContext, null)
         SessionOverlay.hide(applicationContext)
+        tabCoverOverlay.destroy()
         return super.onUnbind(intent)
+    }
+
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        tabCoverOverlay.onConfigurationChanged()
     }
 
     private fun unregisterReceivers() {
@@ -487,6 +502,20 @@ class IntentionAccessibilityService : AccessibilityService() {
     }
 
     private fun handleAccessibilityEvent(event: AccessibilityEvent) {
+        if (!A11yConsent.serviceAllowed(this)) {
+            tabCoverOverlay.hide()
+            return
+        }
+        // Tab covers listen to window-stack changes (keyboard, shade, rotation)
+        // as well as window-state and content changes, and apply regardless of
+        // passes, blocking hours, or the quiet-app fast path below.
+        try {
+            tabCoverOverlay.onAccessibilityEvent(event)
+        } catch (e: Exception) {
+            Log.e(TAG, "Error updating tab cover; carrying on", e)
+            recordCaught("updating tab cover", e)
+        }
+
         val eventType = event.eventType
         if (eventType != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED &&
             eventType != AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED
@@ -648,6 +677,7 @@ class IntentionAccessibilityService : AccessibilityService() {
     override fun onInterrupt() {
         Log.d(TAG, "Accessibility Service Interrupted")
         ServiceHealth.recordEvent(this, "service interrupted")
+        tabCoverOverlay.hide()
     }
 
     // adb shell dumpsys activity service uk.co.maybeitssoftware.intention/.IntentionAccessibilityService
@@ -660,6 +690,7 @@ class IntentionAccessibilityService : AccessibilityService() {
         writer.println("Last seen hosts: $lastSeenHost")
         writer.println("Hosts awaiting a fresh check: $hostRecheck")
         writer.println("Expiry recheck armed for: $expiryArmedFor")
+        writer.println("Tab cover: ${tabCoverOverlay.dumpSummary()}")
         writer.flush()
     }
 
@@ -861,6 +892,11 @@ class IntentionAccessibilityService : AccessibilityService() {
     // the next app switch or navigation.
     fun recheckForeground() {
         cancelExpiryRecheck()
+        if (!A11yConsent.serviceAllowed(this)) {
+            tabCoverOverlay.hide()
+            return
+        }
+        tabCoverOverlay.recheck()
         // Whatever the last event concluded is stale now; the next one looks.
         lastActivePackage = null
         val root = rootInActiveWindow
@@ -1043,45 +1079,92 @@ class IntentionAccessibilityService : AccessibilityService() {
     // blockedDomains/blockedApps are JSON arrays in prefs; SharedState parses
     // each once per stored value rather than once per accessibility event.
     private fun findBlockedDomain(host: String): String? {
-        val matched = SharedState.blockedDomains(this).firstOrNull { d -> host == d || host.endsWith(".$d") }
-            ?: return null
+        val blocked = SharedState.blockedDomains(this)
+        val matched = blocked.firstOrNull { d -> host == d || host.endsWith(".$d") }
+        if (isFocusWorkBlockingTarget(host, isApp = false, blockedDomains = blocked)) {
+            return matched ?: host
+        }
+        if (matched == null) return null
         return matched.takeIf { isScheduleActiveForTarget(it) }
     }
 
-    private fun isAppBlocked(packageName: String): Boolean =
-        packageName in SharedState.blockedApps(this) && isScheduleActiveForTarget(packageName)
+    private fun isAppBlocked(packageName: String): Boolean {
+        val blocked = SharedState.blockedApps(this)
+        if (packageName !in blocked) return false
+        if (isFocusWorkBlockingTarget(packageName, isApp = true, blockedApps = blocked)) return true
+        return isScheduleActiveForTarget(packageName)
+    }
+
+    private fun isFocusWorkBlockingTarget(
+        target: String,
+        isApp: Boolean,
+        blockedDomains: List<String> = emptyList(),
+        blockedApps: Set<String> = emptySet()
+    ): Boolean {
+        val focus = SharedState.focusSession(this) ?: return false
+        if (!focus.optBoolean("active", false)) return false
+        val now = System.currentTimeMillis()
+        var endsAt = focus.optLong("endsAt", 0L)
+        if (endsAt <= 0L) return false
+        val kind = focus.optString("kind", "timer")
+        var phase = if (kind == "pomodoro" && focus.optString("phase", "work") == "break") "break" else "work"
+        if (now >= endsAt) {
+            if (kind != "pomodoro") return false
+            val workMs = focus.optInt("workMinutes", 25).coerceIn(5, 120) * 60_000L
+            val breakMs = focus.optInt("breakMinutes", 5).coerceIn(1, 30) * 60_000L
+            val rounds = focus.optInt("rounds", 4).coerceIn(1, 12)
+            var currentRound = focus.optInt("currentRound", 1).coerceIn(1, rounds)
+            var guard = 0
+            while (now >= endsAt && guard++ < rounds * 3) {
+                if (phase == "work") {
+                    if (currentRound >= rounds) return false
+                    phase = "break"
+                    endsAt += breakMs
+                } else {
+                    currentRound += 1
+                    phase = "work"
+                    endsAt += workMs
+                }
+            }
+            if (now >= endsAt) return false
+        }
+        if (phase != "work") return false
+        val allowedArr = focus.optJSONArray("allowedDomains")
+        val lower = target.lowercase().trimEnd('.')
+        if (allowedArr != null) {
+            for (i in 0 until allowedArr.length()) {
+                val allowed = allowedArr.optString(i, "").lowercase().trimEnd('.')
+                if (allowed.isNotEmpty() && (lower == allowed || (!isApp && lower.endsWith(".$allowed")))) {
+                    return false
+                }
+            }
+        }
+        if (isApp) return target in blockedApps
+        if (lower == "localhost" || lower == "127.0.0.1" || lower.endsWith(".localhost") || lower.endsWith(".local")) {
+            return false
+        }
+        val mode = focus.optString("mode", "blocklist")
+        if (mode == "allowlist") return true
+        return blockedDomains.any { d -> lower == d || lower.endsWith(".$d") }
+    }
 
     // Evaluates the optional per-target `schedule` object in domainLimits /
-    // appLimits against local wall time (so timezone & clock changes take
-    // effect automatically, and clockReceiver rechecks the foreground).
+    // appLimits (cached in SharedState) against local wall time, supporting
+    // both legacy single-window and P1.7 multi-window per-weekday schedules.
     private fun isScheduleActiveForTarget(target: String): Boolean {
-        try {
-            val raw = BackgroundJsHelper.getSharedStorage(this, "[\"domainLimits\",\"appLimits\"]")
-            val storage = JSONObject(raw)
-            val entry = storage.optJSONObject("domainLimits")?.optJSONObject(target)
-                ?: storage.optJSONObject("appLimits")?.optJSONObject(target)
+        return try {
+            val entry = SharedState.domainLimits(this).optJSONObject(target)
+                ?: SharedState.appLimits(this).optJSONObject(target)
                 ?: return true
             val sched = entry.optJSONObject("schedule") ?: return true
-            if (sched.optBoolean("enabled", true).not()) return true
-            val start = sched.optInt("startMinutes", -1)
-            val end = sched.optInt("endMinutes", -1)
-            val daysArr = sched.optJSONArray("days") ?: return true
-            if (start < 0 || end < 0 || start == end || daysArr.length() == 0) return true
-            val days = HashSet<Int>(daysArr.length())
-            for (i in 0 until daysArr.length()) days.add(daysArr.optInt(i, -1))
             val cal = java.util.Calendar.getInstance()
             // JS Date.getDay(): 0=Sun .. 6=Sat; Calendar.DAY_OF_WEEK: 1=Sun .. 7=Sat.
             val dow = cal.get(java.util.Calendar.DAY_OF_WEEK) - 1
             val mins = cal.get(java.util.Calendar.HOUR_OF_DAY) * 60 + cal.get(java.util.Calendar.MINUTE)
-            return if (start < end) {
-                days.contains(dow) && mins in start until end
-            } else {
-                val prevDow = (dow + 6) % 7
-                (days.contains(dow) && mins >= start) || (days.contains(prevDow) && mins < end)
-            }
+            ScheduleEvaluator.isScheduleActive(sched, dow, mins)
         } catch (e: Exception) {
             // Fail closed on unreadable schedule so a malformed rule never silently unblocks.
-            return true
+            true
         }
     }
 
@@ -1096,7 +1179,9 @@ class IntentionAccessibilityService : AccessibilityService() {
             var bestStart = -1L
             val keys = json.keys()
             while (keys.hasNext()) {
-                val session = json.optJSONObject(keys.next()) ?: continue
+                val sessionKey = keys.next()
+                val session = json.optJSONObject(sessionKey) ?: continue
+                if (StudyPlayerLink.isInAppPlayerSession(sessionKey, session)) continue
                 if (!session.isNull("endedAt")) continue
                 if (!LinkedServices.sameService(session.optString("domain"), key)) continue
                 val start = session.optLong("startTime", 0L)
@@ -1112,6 +1197,16 @@ class IntentionAccessibilityService : AccessibilityService() {
     }
 
     private fun sessionExpiresAt(key: String): Long? {
+        val isApp = key in SharedState.blockedApps(this)
+        if (isFocusWorkBlockingTarget(
+                key,
+                isApp = isApp,
+                blockedDomains = SharedState.blockedDomains(this),
+                blockedApps = SharedState.blockedApps(this)
+            )
+        ) {
+            return null
+        }
         val latest = latestSessionExpiry(key) ?: return null
         return latest.takeIf { System.currentTimeMillis() < it }
     }
@@ -1135,6 +1230,7 @@ class IntentionAccessibilityService : AccessibilityService() {
             while (keys.hasNext()) {
                 val sessionKey = keys.next()
                 val session = json.getJSONObject(sessionKey)
+                if (StudyPlayerLink.isInAppPlayerSession(sessionKey, session)) continue
                 val domain = session.optString("domain")
                 // A site and its app share a pass — see LinkedServices.
                 if (LinkedServices.sameService(domain, key)) {
@@ -1319,8 +1415,9 @@ class IntentionAccessibilityService : AccessibilityService() {
         partNotice: String? = null
     ) {
         // What is on screen, read now — the last moment it is still the app or
-        // page rather than the coach. See ScreenReader for what it skips, and
-        // background.js for the setting that decides whether it is used.
+        // page rather than the coach — only when A11yConsent.screenTextAllowed
+        // is true (checked in captureScreen before touching rootInActiveWindow).
+        // See ScreenReader for what it skips.
         val screen = captureScreen(key, isApp, browserPackage)
         val intent = Intent(this, CoachingActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
@@ -1336,6 +1433,7 @@ class IntentionAccessibilityService : AccessibilityService() {
     }
 
     private fun captureScreen(key: String, isApp: Boolean, browserPackage: String?): String? {
+        if (!A11yConsent.screenTextAllowed(this)) return null
         return try {
             val root = rootInActiveWindow ?: return null
             val pkg = root.packageName?.toString() ?: return null

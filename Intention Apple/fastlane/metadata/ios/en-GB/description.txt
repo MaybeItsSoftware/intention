@@ -1,9 +1,22 @@
-Intention helps you pause before distracting websites and apps. Choose what you want to protect your time from, set an intention for each target, and say why you want to visit before a pass starts. Your reason stays visible in the floating window while you use the time you chose.
+Intention is an app blocker and website blocker that makes you pause before you open something distracting. Choose what to protect your time from, and say what longer visits are for before a pass starts.
 
-Set a number of visits and minutes for each visit, or set a daily time budget and choose how much of the remaining time to spend now. When your intention is used up, your AI coach can talk through your reason and decide whether a short extra pass makes sense. Changes that give you more time usually wait until tomorrow.
+HOW IT BLOCKS
+• Apps are blocked with Apple's Screen Time controls. Apple's block screen only closes the app, so you open Intention to ask for time
+• The apps you choose share one allowance
+• Websites are blocked in Safari with the Intention extension, which you turn on in Settings
 
-The Today view shows how your time adds up by website and, where the device permits it, by app. Familiar marks make the breakdown easy to scan. On iPhone and iPad, Screen Time provides an aggregate for selected apps rather than individual app names or icons.
+YOUR RULES
+• Set a number of visits a day with minutes for each one, or a total time budget for the day
+• With a daily budget, choose how much of the time left to spend now
+• By default, a visit longer than three minutes asks you to say what it is for
+• In Safari, keep most of Reddit blocked while allowing a particular subreddit or post
+• Changes that give you more time usually wait until tomorrow
 
-You can keep most of Reddit behind the gate while allowing a particular subreddit or post. The coach can also remember what you are working on, through the conversations you choose to have, and help you return to it.
+YOUR AI COACH
+When your intention is used up, the AI coach can talk through your reason and decide whether a short extra pass makes sense. It remembers what you have talked about, and you can read it back or delete it. Coaching credit is bought in the app, is used only for AI coaching and does not expire.
 
-Coaching credit can be purchased in the app. It is spent only when you message the AI coach and does not expire. Your settings, usage history, and reasons stay on your device.
+SEE WHERE THE TIME GOES
+The Today view shows how your time on blocked websites adds up. While an app pass is running, a Live Activity can show the time left.
+
+PRIVACY
+There is no account. Your settings and history are saved on your device, and Intention does not sync them. When you open a chat with the coach, your messages and what it needs to reply, such as the site, your reasons, your time there and your earlier conversations, are sent to an AI service.

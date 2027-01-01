@@ -257,4 +257,115 @@ describe('android-bridge.js', () => {
     expect(w.AndroidCallbacks).toBeUndefined();
     expect(w.intentionBilling).toBeUndefined();
   });
+
+  it('does not expose StudyPlayerInterface on android-bridge.js', () => {
+    expect(window.intentionStudyPlayer).toBeUndefined();
+  });
+});
+
+describe('study-player-bridge.js', () => {
+  const SP_BRIDGE = join(REPO_ROOT, 'Intention Android', 'app', 'src', 'main', 'assets', 'study-player-bridge.js');
+  const SP_SOURCE = readFileSync(SP_BRIDGE, 'utf8');
+
+  function loadStudyPlayerBridge({ chrome, withPort = true } = {}) {
+    const posted = [];
+    const listeners = [];
+    const port = withPort ? {
+      postMessage(raw) { posted.push(JSON.parse(raw)); },
+      addEventListener(type, fn) { if (type === 'message') listeners.push(fn); }
+    } : undefined;
+    const context = vm.createContext({
+      ...(port ? { IntentionStudyPlayerPort: port } : {}),
+      console: { error: vi.fn(), log() {}, warn() {} },
+      JSON,
+      Promise
+    });
+    context.window = context;
+    if (chrome) context.chrome = chrome;
+    vm.runInContext(SP_SOURCE, context, { filename: pathToFileURL(SP_BRIDGE).href });
+    const deliver = (payload) => {
+      const data = typeof payload === 'string' ? payload : JSON.stringify(payload);
+      for (const fn of listeners) fn({ data });
+    };
+    return { window: context, posted, deliver };
+  }
+
+  it('exposes only chrome.runtime.sendMessage and window.intentionStudyPlayer via WebMessageListener port', () => {
+    const { window: w } = loadStudyPlayerBridge();
+    expect(typeof w.chrome.runtime.sendMessage).toBe('function');
+    expect(w.chrome.runtime.lastError).toBeNull();
+    expect(w.chrome.storage).toBeUndefined();
+    expect(w.chrome.alarms).toBeUndefined();
+    expect(w.intentionBilling).toBeUndefined();
+    expect(w.intentionApps).toBeUndefined();
+    expect(w.AndroidCallbacks).toBeUndefined();
+    expect(typeof w.intentionStudyPlayer.getSharedPayload).toBe('function');
+    expect(typeof w.intentionStudyPlayer.setPlaybackActive).toBe('function');
+    expect(typeof w.intentionStudyPlayer.closePlayer).toBe('function');
+    expect(typeof w.intentionStudyPlayer.openFallbackUrl).toBe('function');
+  });
+
+  it('round-trips chrome.runtime.sendMessage success and rejection through the port', () => {
+    const { window: w, posted, deliver } = loadStudyPlayerBridge();
+
+    const okCb = vi.fn();
+    w.chrome.runtime.sendMessage({ action: 'evaluateStudyPlayerLink', url: 'https://youtu.be/abc12345678' }, okCb);
+    expect(posted).toHaveLength(1);
+    expect(posted[0].op).toBe('sendMessage');
+    expect(posted[0].message).toEqual({ action: 'evaluateStudyPlayerLink', url: 'https://youtu.be/abc12345678' });
+    expect(posted[0].id).toMatch(/^sp_\d+$/);
+
+    deliver({ id: posted[0].id, ok: true, data: { ok: true, decision: 'allow' } });
+    expect(okCb).toHaveBeenCalledTimes(1);
+    expect(okCb).toHaveBeenCalledWith({ ok: true, decision: 'allow' });
+    expect(w.chrome.runtime.lastError).toBeNull();
+
+    // Duplicate delivery for the same id is ignored.
+    deliver({ id: posted[0].id, ok: true, data: { ok: true, decision: 'gate' } });
+    expect(okCb).toHaveBeenCalledTimes(1);
+
+    // Rejected message sets chrome.runtime.lastError during callback and clears it after.
+    let seenError = null;
+    const errCb = vi.fn((resp) => {
+      seenError = w.chrome.runtime.lastError;
+      expect(resp).toBeUndefined();
+    });
+    w.chrome.runtime.sendMessage({ action: 'getConfig' }, errCb);
+    deliver({ id: posted[1].id, ok: false, error: 'Disallowed action: getConfig' });
+    expect(errCb).toHaveBeenCalledTimes(1);
+    expect(seenError).toEqual({ message: 'Disallowed action: getConfig' });
+    expect(w.chrome.runtime.lastError).toBeNull();
+
+    // Fire-and-forget sendMessage omits id.
+    w.chrome.runtime.sendMessage({ action: 'closeCurrentTab' });
+    expect(posted[2]).toEqual({ op: 'sendMessage', message: { action: 'closeCurrentTab' } });
+  });
+
+  it('round-trips async getSharedPayload and sends player control operations', async () => {
+    const { window: w, posted, deliver } = loadStudyPlayerBridge();
+
+    const p = w.intentionStudyPlayer.getSharedPayload();
+    expect(posted[0].op).toBe('getSharedPayload');
+    deliver({ id: posted[0].id, ok: true, data: { parsed: { canonicalUrl: 'https://www.youtube.com/watch?v=abc12345678', startSeconds: 30 } } });
+    await expect(p).resolves.toEqual({ parsed: { canonicalUrl: 'https://www.youtube.com/watch?v=abc12345678', startSeconds: 30 } });
+
+    w.intentionStudyPlayer.setPlaybackActive(true, 'abc12345678', 'youtube.com');
+    w.intentionStudyPlayer.openFallbackUrl('https://www.youtube.com/watch?v=abc12345678');
+    w.intentionStudyPlayer.closePlayer();
+
+    expect(posted[1]).toEqual({ op: 'setPlaybackActive', active: true, videoId: 'abc12345678', domain: 'youtube.com' });
+    expect(posted[2]).toEqual({ op: 'openFallbackUrl', url: 'https://www.youtube.com/watch?v=abc12345678' });
+    expect(posted[3]).toEqual({ op: 'closePlayer' });
+  });
+
+  it('does nothing without IntentionStudyPlayerPort and leaves browser extension chrome untouched', () => {
+    const { window: noPort } = loadStudyPlayerBridge({ withPort: false });
+    expect(noPort.chrome).toBeUndefined();
+    expect(noPort.intentionStudyPlayer).toBeUndefined();
+
+    const existing = { runtime: { sendMessage: () => {} } };
+    const { window: ext } = loadStudyPlayerBridge({ chrome: existing });
+    expect(ext.chrome).toBe(existing);
+    expect(ext.intentionStudyPlayer).toBeUndefined();
+  });
 });

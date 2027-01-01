@@ -117,6 +117,9 @@ async function checkFitsOnPhones(context, optionsUrl) {
 
     await fits('welcome');
     await tapNext();
+    await fits('mode');
+    await page.click('#setup-mode-ai-btn');
+    await tapNext();
     await fits('apps, empty');
     for (const label of ['Instagram', 'TikTok', 'YouTube', 'Reddit']) {
       await page.locator('#setup-apps-recommend-grid .recommend-card', { hasText: label }).first().click();
@@ -134,6 +137,9 @@ async function checkFitsOnPhones(context, optionsUrl) {
     const sitesMore = page.locator('#setup-sites-recommend-more');
     if (await sitesMore.isVisible()) await sitesMore.click();
     await fits('sites, five picked and the catalogue expanded');
+    await tapNext();
+    await page.click('#setup-time-choices button:last-child');
+    await fits('what the time comes to');
     await tapNext();
     await fits('an intention');
     await page.click('#setup-intention-same-btn');
@@ -187,8 +193,18 @@ async function main() {
     record('the first button says Begin', (await page.textContent('#setup-next-btn')) === 'Begin');
 
     const agenda = await page.textContent('#setup-welcome-checklist');
-    record('the agenda says past an intention the coach decides',
-      /Past that, the coach decides/.test(agenda), agenda.slice(0, 200));
+    record('the agenda lists picking sites and setting limits',
+      /Set a daily limit/.test(agenda), agenda.slice(0, 200));
+
+    // ── Mode choice (two-way choice: Normal mode vs AI mode).
+    await next(page);
+    step = await visibleStep(page);
+    record('reaches the mode page', step.ids.join() === 'setup-step-mode', JSON.stringify(step));
+    record('Continue waits for a mode to be chosen',
+      await page.locator('#setup-next-btn').isDisabled());
+    await page.click('#setup-mode-ai-btn');
+    record('selecting AI mode enables Continue',
+      !(await page.locator('#setup-next-btn').isDisabled()));
 
     // ── Pick. Nothing picked means nowhere to go.
     await next(page);
@@ -209,13 +225,23 @@ async function main() {
     step = await visibleStep(page);
     record('picking does not move the page you are on', step.ids.join() === 'setup-step-sites', JSON.stringify(step));
 
+    // ── What it comes to. A guess, asked once and answered on the spot.
+    await next(page);
+    step = await visibleStep(page);
+    record('then asks how long they take now', step.ids.join() === 'setup-step-time', JSON.stringify(step));
+    record('says nothing before there is an answer', await page.locator('#setup-time-year').isHidden());
+    record('and can be passed without one', !(await page.locator('#setup-next-btn').isDisabled()));
+    await page.click('#setup-time-choices button:has-text("2 hr")');
+    record('two hours a day is 46 waking days a year',
+      (await page.textContent('#setup-time-days')) === '46' && /730 hours/.test(await page.textContent('#setup-time-hours')));
+
     // ── One intention page per site.
     await next(page);
     step = await visibleStep(page);
     record('the first intention page asks about Instagram by name',
       step.ids.join() === 'setup-step-intention' && step.title === 'How much time a day do you want for Instagram?',
       JSON.stringify(step));
-    record('and counts only the intention pages', step.label === 'Intentions · 1 of 2', step.label);
+    record('and counts only the intention pages', step.label === 'Intentions 1 of 2', step.label);
     const startDraft = await page.evaluate(() => setupDomainLimits['instagram.com']);
     record('it starts at the default of 30 minutes a day',
       startDraft?.intentionMode === 'dailyTime' && startDraft?.dailyTimeMinutes === 30, JSON.stringify(startDraft));
@@ -250,7 +276,7 @@ async function main() {
     record('plus and custom minutes land in the draft',
       drafted?.maxGrants === 4 && drafted?.passMinutes === 15, JSON.stringify(drafted));
     const sum = await page.textContent('#setup-intention-sum');
-    record('and the line underneath adds it up as a day', /Up to 60 minutes a day, in four visits/.test(sum), sum);
+    record('and the line underneath adds it up as a day', /60 min a day, in four visits/.test(sum), sum);
     record('offers to use it for the last one',
       (await page.textContent('#setup-intention-same-btn')) === 'Use this for the last one too');
 
@@ -258,7 +284,7 @@ async function main() {
     step = await visibleStep(page);
     record('the second intention page is the hand-typed site',
       step.title === 'How much time a day do you want for some-blog.example?', step.title);
-    record('and its count moved within the run', step.label === 'Intentions · 2 of 2', step.label);
+    record('and its count moved within the run', step.label === 'Intentions 2 of 2', step.label);
     record('the last intention page offers no "use this for the rest"',
       await page.locator('#setup-intention-same-btn').isHidden());
 
@@ -288,7 +314,7 @@ async function main() {
     record('a yes opens one page per service',
       step.ids.join() === 'setup-step-purpose' && step.title === 'When is opening Instagram fair enough?',
       JSON.stringify(step));
-    record('counting only the purpose pages', step.label === 'Purpose · 1 of 2', step.label);
+    record('counting only the purpose pages', step.label === 'Purpose 1 of 2', step.label);
 
     const chip = (service, bucket, id) =>
       page.locator(`[data-service="${service}"] [data-bucket="${bucket}"][data-chip="${id}"]`);
@@ -363,6 +389,13 @@ async function main() {
     step = await visibleStep(page);
     record('explains what happens past an intention',
       step.ids.join() === 'setup-step-access', JSON.stringify(step));
+    record('offers the automatic YouTube check as an option',
+      await page.locator('#setup-auto-judge-yt').isVisible());
+    record('and leaves it unticked by default',
+      !(await page.locator('#setup-auto-judge-yt').isChecked()));
+    record('and says what is sent where',
+      /sends its title[\s\S]*(AI model|own AI provider)[\s\S]*nothing is sent/i.test(await page.locator('#setup-auto-judge-yt-sub').textContent()));
+    await page.locator('#setup-auto-judge-yt').check();
 
     await next(page);
     step = await visibleStep(page);
@@ -382,6 +415,7 @@ async function main() {
     step = await visibleStep(page);
     record('"Skip the rest" goes past the purpose pages',
       step.ids.join() === 'setup-step-access', JSON.stringify(step));
+    record('the YouTube check box remembers the tick', await page.locator('#setup-auto-judge-yt').isChecked());
     await next(page);
 
     await page.click('#setup-save-btn');
@@ -406,6 +440,11 @@ async function main() {
     record('the hand-typed domain kept its own answer',
       stored.serviceReasons?.['some-blog.example']?.purpose === 'Reading one author.');
     record('the draft was cleared on finish', stored.setupDraft === undefined);
+    const auto = await page.evaluate(() => new Promise(done =>
+      chrome.storage.local.get('autoJudgeYouTube', r => done(r.autoJudgeYouTube))));
+    record('a ticked YouTube check reached storage as an explicit yes', auto === true, String(auto));
+    record('and Settings shows it on',
+      (await page.locator('#auto-judge-yt-btn').getAttribute('aria-checked')) === 'true');
 
     // ── The settings row shows it back, and says nothing false about sharing.
     await page.waitForTimeout(200);

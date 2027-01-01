@@ -150,6 +150,14 @@ event fires for a `chrome://` page — is verified there or not at all.
 See [`tests/README.md`](tests/README.md) for the full guide (watch mode, the
 overlay harness, and live-loading the extension in Firefox / Chrome / Safari).
 
+## Accounts and sync
+
+Optional. Signing in (Apple, Google or an emailed link) keeps the blocked list, rules and settings the same across devices, through Firebase's REST APIs (`shared/account.js`). The merge lives in `shared/sync-merge.js` and keeps one promise: sync is never a way round blocking. A tighter rule from another device applies at once; a looser one waits in the same queue as a local loosening. `firestore.rules` and `hosting/` are deployed by hand; `npm run test:rules` checks the rules against the emulator (Java 25). Store form answers: [docs/accounts-store-disclosures.md](docs/accounts-store-disclosures.md).
+
 ## Building & publishing
 
 All shared extension source lives in `shared/`. Edit there, then run `scripts/sync.sh` to propagate to the platform folders (platform manifests are generated from `shared/manifest.base.json` plus a small per-platform overlay). `./build.sh` produces versioned Chrome/Firefox zips (and, with `--all`/`--safari`, the Safari `.app` — macOS + Xcode only) into `build/`; its preflight fails if any platform folder has drifted from `shared/`. `scripts/bump-version.sh <version>` syncs the version across all platforms in one command. See [DEPLOYMENT.md](DEPLOYMENT.md) for the full Chrome Web Store / Firefox AMO / Apple App Store submission guide, including which secrets enable auto-publishing from CI. Data handling is described in [PRIVACY.md](PRIVACY.md).
+
+## Licence
+
+AGPL-3.0. See [LICENSE](./LICENSE).

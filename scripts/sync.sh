@@ -18,7 +18,8 @@
 #   Intention Apple/Shared (Extension)/Resources shared files + fonts + icons + manifest (apple)
 #   Intention Android/app/src/main/assets/       shared files + fonts (no manifest — Android
 #                                                loads these in a WebView and keeps its own
-#                                                android-bridge.js / background.html)
+#                                                android-bridge.js / study-player-bridge.js /
+#                                                background.html)
 
 set -euo pipefail
 
@@ -181,12 +182,13 @@ sync_platform() {
 }
 
 # env.txt is the gitignored dev-only key file (loadEnv() in options.js);
-# android-bridge.js / background.html are Android's WebView scaffolding.
+# android-bridge.js / study-player-bridge.js / background.html are Android's
+# WebView scaffolding.
 sync_platform "$CHROME_DIR" chrome env.txt
 sync_platform "$FIREFOX_DIR" firefox env.txt
 sync_platform "$APPLE_DIR" apple env.txt
 if [[ -d "Intention Android" ]]; then
-  sync_platform "$ANDROID_DIR" "" android-bridge.js background.html
+  sync_platform "$ANDROID_DIR" "" android-bridge.js study-player-bridge.js background.html
 fi
 
 if $CHECK; then

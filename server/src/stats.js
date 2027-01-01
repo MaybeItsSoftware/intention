@@ -103,7 +103,9 @@ function emptyAggregate() {
     money: {
       d30: { sales: 0, fees: 0, credit: 0 },
       all: { sales: 0, fees: 0, credit: 0 }
-    }
+    },
+    // Monthly buckets of paid, unrefunded sales keyed by UTC "YYYY-MM".
+    moneyByMonth: new Map()
   };
 }
 
@@ -114,6 +116,49 @@ function addSale(bucket, platform, rec) {
   bucket.sales += tier.priceGbp;
   bucket.fees += tier.priceGbp * rate;
   bucket.credit += (Number(rec.creditMicros) || 0) / 1_000_000;
+}
+
+function utcMonthKey(ms) {
+  if (!Number.isFinite(ms) || ms <= 0) return null;
+  const d = new Date(ms);
+  if (Number.isNaN(d.getTime())) return null;
+  return `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, '0')}`;
+}
+
+function addMonthlySale(byMonth, platform, rec, at) {
+  const month = utcMonthKey(at);
+  if (!month || !findTopUp(platform, rec.productId)) return;
+  let bucket = byMonth.get(month);
+  if (!bucket) {
+    bucket = { sales: 0, fees: 0, credit: 0 };
+    byMonth.set(month, bucket);
+  }
+  addSale(bucket, platform, rec);
+}
+
+function monthlyPayoutPoints(byMonth, now) {
+  if (!byMonth || byMonth.size === 0) return [];
+  const months = [...byMonth.keys()].sort();
+  const [firstY, firstM] = months[0].split('-').map(Number);
+  const lastSale = months[months.length - 1];
+  const current = utcMonthKey(now);
+  const endKey = current && current > lastSale ? current : lastSale;
+  const [endY, endM] = endKey.split('-').map(Number);
+
+  const points = [];
+  let y = firstY;
+  let m = firstM;
+  while (y < endY || (y === endY && m <= endM)) {
+    const key = `${y}-${String(m).padStart(2, '0')}`;
+    const bucket = byMonth.get(key);
+    points.push({ month: key, value: bucket ? round2(bucket.sales - bucket.fees) : 0 });
+    m += 1;
+    if (m > 12) {
+      m = 1;
+      y += 1;
+    }
+  }
+  return points;
 }
 
 // Whether a credit record came from a redeemed promo code rather than a sale.
@@ -176,6 +221,7 @@ function aggregate(backing, now) {
       if (!rec.refundedAt && !rec.refunded) {
         addSale(agg.money.all, platform, rec);
         if (recent30) addSale(agg.money.d30, platform, rec);
+        if (at > 0) addMonthlySale(agg.moneyByMonth, platform, rec, at);
       }
       if (recent30) {
         counts.d30 += 1;
@@ -329,6 +375,16 @@ export function buildStats({ backing, usage = chatUsage, storeHealthy, now = Dat
     metric('chat_upstream_errors_24h', 'LLM upstream errors', chat.upstreamErrors, null, '24h')
   );
 
+  const series = [];
+  if (agg) {
+    series.push({
+      key: 'payout_gbp_by_month',
+      label: 'Income after store fees',
+      unit: 'GBP',
+      points: monthlyPayoutPoints(agg.moneyByMonth, now)
+    });
+  }
+
   const status = !storeHealthy ? 'down'
     : alerts.some(a => a.level === 'danger' || a.level === 'warning') ? 'degraded'
     : 'ok';
@@ -339,6 +395,7 @@ export function buildStats({ backing, usage = chatUsage, storeHealthy, now = Dat
     generatedAt: new Date(now).toISOString(),
     status,
     metrics,
+    series,
     alerts
   };
 }

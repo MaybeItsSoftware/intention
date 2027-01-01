@@ -1,29 +1,20 @@
 name: Automated Release
 
-# Every green CI run on main cuts a release, which is right when main only
-# moves for work that is ready to ship — and wrong when a batch of it lands at
-# once and the release should wait. workflow_dispatch is the way to hold it:
-# disable this workflow, push, then enable it and run it here when you actually
-# want the version out. Without a manual trigger the only way back is another
-# push to main, which means an empty commit for no reason but the trigger.
+# Releases are started by hand: Actions -> Automated Release -> Run workflow
+# (or `gh workflow run auto-release.yml`). Merging to main releases nothing.
 #
-# Gated on CI rather than on a push. This used to run on the push itself and
+# Still gated on a passing CI run. This used to run on the push itself and
 # check nothing but `npm test`, so a commit that failed ESLint, the smoke
 # tests, the platform-file check or the Android/Apple compiles was released —
 # and published to every store, Firefox publicly — in parallel with the CI run
-# that was busy saying it was broken. Now a release only starts from a CI run
-# that passed, on a push to main in this repository, and only if that run
-# tested the commit main still points at (see "Release only what CI tested").
+# that was busy saying it was broken. Now a manual run releases only if CI
+# passed on the push of the commit main points at (see "Release only what CI tested").
 #
 # This stays a separate workflow, rather than a job at the end of ci.yml,
 # because the four publish-*.yml workflows chain off it by name with
 # workflow_run; and the release commit semantic-release pushes carries
 # [skip ci], so it does not set CI off and come back round here.
 on:
-  workflow_run:
-    workflows: ["CI"]
-    types: [completed]
-    branches: [main]
   workflow_dispatch: {}
 
 permissions:
@@ -42,14 +33,6 @@ jobs:
   release:
     name: Automated Release
     runs-on: ubuntu-latest
-    # `branches: [main]` above matches a fork's PR from its own `main` too, so
-    # the event and the repository are checked as well as the conclusion.
-    if: >-
-      github.event_name == 'workflow_dispatch' ||
-      (github.event.workflow_run.conclusion == 'success' &&
-       github.event.workflow_run.event == 'push' &&
-       github.event.workflow_run.head_repository.full_name == github.repository)
-
     steps:
       # main rather than the tested SHA directly: semantic-release releases a
       # branch, and refuses to from a detached HEAD or one main has moved past.

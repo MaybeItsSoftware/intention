@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Intention",
-  "version": "1.11.0",
+  "version": "1.13.1",
   "description": "Focus gate for distracting sites. Explain each visit, set daily limits, and see where your time goes.",
   "permissions": [
     "storage",
@@ -75,6 +75,8 @@
       "tracking.js",
       "page_context.js",
       "rules.js",
+      "sync-merge.js",
+      "account.js",
       "background.js"
     ],
     "persistent": false

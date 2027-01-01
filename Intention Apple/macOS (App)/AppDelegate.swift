@@ -68,6 +68,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         }
 
         configureMainWindow()
+        installWindowMenu()
         if launchedAtLogin { hideMainWindow() }
         checkExtensionState()
     }
@@ -168,6 +169,42 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     // loading, so opening Intention later is instant.
     private func hideMainWindow() {
         mainWindow?.orderOut(nil)
+    }
+
+    // MARK: - Window menu
+
+    // App Review rejected macOS 0.24.4 (39) on 20 Nov 2026 under Guideline 4:
+    // "when the user closes the main application window there is no menu item
+    // to re-open it". The storyboard's menu bar has only the app and Help
+    // menus, and the Dock icon doesn't count. This adds the standard Window
+    // menu (Minimize, Zoom, Intention ⌘0, Bring All to Front), placed before
+    // Help. Setting it as NSApp.windowsMenu also has AppKit list open windows
+    // there, as in any other Mac app.
+    private func installWindowMenu() {
+        guard let mainMenu = NSApp.mainMenu, NSApp.windowsMenu == nil else { return }
+
+        let menu = NSMenu(title: "Window")
+        menu.addItem(withTitle: "Minimize", action: #selector(NSWindow.performMiniaturize(_:)), keyEquivalent: "m")
+        menu.addItem(withTitle: "Zoom", action: #selector(NSWindow.performZoom(_:)), keyEquivalent: "")
+        menu.addItem(.separator())
+        let show = menu.addItem(withTitle: "Intention", action: #selector(showMainWindow(_:)), keyEquivalent: "0")
+        show.target = self
+        menu.addItem(.separator())
+        menu.addItem(withTitle: "Bring All to Front", action: #selector(NSApplication.arrangeInFront(_:)), keyEquivalent: "")
+
+        let item = NSMenuItem(title: "Window", action: nil, keyEquivalent: "")
+        item.submenu = menu
+        let helpIndex = mainMenu.items.firstIndex { $0.submenu != nil && $0.submenu === NSApp.helpMenu }
+        mainMenu.insertItem(item, at: helpIndex ?? mainMenu.items.count)
+        NSApp.windowsMenu = menu
+    }
+
+    // The same way back in as clicking the Dock icon (applicationShouldHandleReopen):
+    // become an ordinary app again if this was a quiet login launch, then show the window.
+    @objc private func showMainWindow(_ sender: Any?) {
+        leaveBackgroundLaunch()
+        mainWindow?.makeKeyAndOrderFront(nil)
+        NSApp.activate(ignoringOtherApps: true)
     }
 
     // MARK: - Accessory launch

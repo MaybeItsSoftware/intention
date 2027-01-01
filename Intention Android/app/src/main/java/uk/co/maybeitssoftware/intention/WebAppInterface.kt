@@ -114,6 +114,22 @@ class WebAppInterface(
         }
     }
 
+    // ---- Signing in (AuthManager.kt) ----
+
+    @JavascriptInterface
+    fun authGoogle(serverClientId: String, callbackId: String) {
+        val activity = context as? Activity
+            ?: return respond(callbackId, JSONObject().put("error", "Open Intention to sign in."))
+        AuthManager.google(activity, serverClientId) { result -> respond(callbackId, result) }
+    }
+
+    @JavascriptInterface
+    fun authBrowser(url: String, callbackId: String) {
+        val activity = context as? Activity
+            ?: return respond(callbackId, JSONObject().put("error", "Open Intention to sign in."))
+        AuthManager.browser(activity, url) { result -> respond(callbackId, result) }
+    }
+
     // ---- In-app purchases (Google Play Billing) ----
     //
     // Mirrors the Apple bridge in ios-bridge.js: billing.js sees the same
@@ -183,6 +199,8 @@ class WebAppInterface(
             JSONObject()
                 .put("token", token)
                 .put("restored", BillingManager.accountTokenRestored())
+                // Absent when null. See DeviceRecoveryId.
+                .put("recovery", BillingManager.recoveryToken())
         )
     }
 
@@ -372,6 +390,17 @@ class WebAppInterface(
         val intent = Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS)
         intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         context.startActivity(intent)
+    }
+
+    // Turning on "Let the coach read what's on screen" from Settings must go
+    // through the full-screen Accessibility disclosure rather than saving
+    // directly. Only MainActivity handles it; CoachingActivity ignores it.
+    @JavascriptInterface
+    fun openAccessibilityDisclosure() {
+        val activity = context as? MainActivity ?: return
+        Handler(Looper.getMainLooper()).post {
+            activity.showAccessibilityDisclosure()
+        }
     }
 
     // The gate's seven-day strip for one blocked app (gate-ui.js's

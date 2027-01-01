@@ -1,4 +1,7 @@
 {
+  "permissions+": [
+    "identity"
+  ],
   "browser_specific_settings": {
     "gecko": {
       "id": "intention@maybeitsadam",
@@ -24,6 +27,8 @@
       "tracking.js",
       "page_context.js",
       "rules.js",
+      "sync-merge.js",
+      "account.js",
       "background.js"
     ]
   }

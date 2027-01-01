@@ -183,16 +183,20 @@ describe('page_context.js', () => {
     });
 
     // handleChat re-derives page context on every turn of the conversation, so
-    // without a memo a ten-message chat is ten identical fetches.
+    // without a memo a ten-message chat is ten identical fetches. YouTube video
+    // enrichment issues two parallel cookie-less requests (oEmbed + watch HTML)
+    // on a cold miss and serves subsequent lookups from cache (0 extra calls).
     it('fetches once per URL and serves the rest from cache', async () => {
       const mockFetch = makeMockFetch({ json: { title: 'A video', author_name: 'Someone' } });
       const baseCtx = loadSource('page_context.js', { fetch: mockFetch });
-      const input = { url: 'https://www.youtube.com/watch?v=abc123' };
+      const input = { url: 'https://www.youtube.com/watch?v=abc12345678' };
 
       const first = await baseCtx.enrichPageContext({ ...input });
+      const callsAfterFirst = mockFetch.calls.length;
       const second = await baseCtx.enrichPageContext({ ...input });
 
-      expect(mockFetch.calls.length).toBe(1);
+      expect(callsAfterFirst).toBe(2);
+      expect(mockFetch.calls.length).toBe(callsAfterFirst);
       expect(second.videoTitle).toBe(first.videoTitle);
     });
 
@@ -200,12 +204,14 @@ describe('page_context.js', () => {
     it('caches a failed lookup instead of retrying it every turn', async () => {
       const mockFetch = makeMockFetch(() => { throw new Error('offline'); });
       const baseCtx = loadSource('page_context.js', { fetch: mockFetch });
-      const input = { url: 'https://www.youtube.com/watch?v=zzz999' };
+      const input = { url: 'https://www.youtube.com/watch?v=zzz99911122' };
 
       const enriched = await baseCtx.enrichPageContext({ ...input });
+      const callsAfterFirst = mockFetch.calls.length;
       await baseCtx.enrichPageContext({ ...input });
 
-      expect(mockFetch.calls.length).toBe(1);
+      expect(callsAfterFirst).toBe(2);
+      expect(mockFetch.calls.length).toBe(callsAfterFirst);
       expect(enriched.url).toBe(input.url); // best-effort: context survives
       expect(enriched.enriched).toBeUndefined();
     });
@@ -278,13 +284,13 @@ describe('page_context.js', () => {
         storage: { session: makeStorageArea(store) },
         runtime: { lastError: null }
       };
-      const url = 'https://www.youtube.com/watch?v=persisted';
+      const url = 'https://www.youtube.com/watch?v=persisted01';
       const canned = { json: { title: 'Cached Title', author_name: 'Cached Channel' } };
 
       const first = makeMockFetch(canned);
       await loadSource('page_context.js', { fetch: first, chrome: chromeStub })
         .enrichPageContext({ url });
-      expect(first.calls.length).toBe(1);
+      expect(first.calls.length).toBe(2);
 
       // A fresh evaluation of the file is a fresh worker: the Map is empty and
       // only chrome.storage.session carries anything over.
@@ -358,5 +364,83 @@ describe('X is recognised by its own hosts only', () => {
   it('still reads x.com and twitter.com', () => {
     expect(ctx.extractPageContextFromUrl('https://x.com/jack/status/20').contentType).toMatch(/Tweet/);
     expect(ctx.extractPageContextFromUrl('https://mobile.twitter.com/jack/status/20').contentType).toMatch(/Tweet/);
+  });
+});
+
+describe('rich YouTube watch metadata & canonical video caching (P1.2)', () => {
+  const sampleWatchHtml = `<html><head><title>Lecture 7: Virtual Memory - YouTube</title></head><body>
+    <script>var ytInitialPlayerResponse = {
+      "videoDetails": {
+        "videoId": "vidLECTURE1",
+        "title": "Lecture 7: Virtual Memory",
+        "lengthSeconds": "3120",
+        "channelId": "UCYO_jab_esuFRV4b17AJtAw",
+        "author": "MIT OCW",
+        "shortDescription": "MIT 6.828 Operating Systems.\\n0:00 Intro\\n12:30 Page tables\\n38:15 TLB shootdown",
+        "isLiveContent": false
+      },
+      "microformat": {
+        "playerMicroformatRenderer": {
+          "category": "Education"
+        }
+      }
+    };</script>
+  </body></html>`;
+
+  it('parses duration, channelId, category, description, live flag, and chapters from watch HTML', () => {
+    const ctx = loadSource('page_context.js');
+    const parsed = ctx.parseYouTubeWatchHtml(sampleWatchHtml);
+    expect(parsed).toMatchObject({
+      videoTitle: 'Lecture 7: Virtual Memory',
+      channel: 'MIT OCW',
+      channelId: 'UCYO_jab_esuFRV4b17AJtAw',
+      durationSeconds: 3120,
+      duration: '52 minutes',
+      category: 'Education'
+    });
+    expect(parsed.isLive).toBeUndefined();
+    expect(parsed.description).toContain('MIT 6.828 Operating Systems');
+    expect(parsed.chapters).toEqual(['Intro', 'Page tables', 'TLB shootdown']);
+  });
+
+  it('enriches YouTube via parallel oEmbed + cookie-less watch HTML and caches canonically by videoId', async () => {
+    const mockFetch = makeMockFetch((url) => {
+      if (String(url).includes('youtube.com/oembed')) {
+        return { json: { title: 'Lecture 7: Virtual Memory', author_name: 'MIT OCW', author_url: 'https://www.youtube.com/@mitocw' } };
+      }
+      return { json: sampleWatchHtml };
+    });
+    const ctx = loadSource('page_context.js', { fetch: mockFetch });
+
+    const first = await ctx.enrichPageContext({ url: 'https://www.youtube.com/watch?v=vidLECTURE1&t=45s' });
+    expect(first.enriched).toBe(true);
+    expect(first.durationSeconds).toBe(3120);
+    expect(first.duration).toBe('52 minutes');
+    expect(first.category).toBe('Education');
+    expect(first.channelId).toBe('UCYO_jab_esuFRV4b17AJtAw');
+    expect(first.chapters).toHaveLength(3);
+    expect(mockFetch.calls).toHaveLength(2);
+    expect(mockFetch.calls.every(c => c.init && c.init.credentials === 'omit')).toBe(true);
+
+    // Different query params / youtu.be short URL for same videoId hits the canonical cache
+    const second = await ctx.enrichPageContext({ url: 'https://youtu.be/vidLECTURE1?si=xyz' });
+    expect(mockFetch.calls).toHaveLength(2);
+    expect(second.durationSeconds).toBe(3120);
+    expect(second.category).toBe('Education');
+  });
+
+  it('gracefully falls back to oEmbed when watch HTML hits a consent wall', async () => {
+    const mockFetch = makeMockFetch((url) => {
+      if (String(url).includes('youtube.com/oembed')) {
+        return { json: { title: 'Real Lecture Title', author_name: 'Prof Smith' } };
+      }
+      return { json: '<html><head><title>Before you continue to YouTube</title></head><body>consent.youtube.com</body></html>' };
+    });
+    const ctx = loadSource('page_context.js', { fetch: mockFetch });
+    const enriched = await ctx.enrichPageContext({ url: 'https://www.youtube.com/watch?v=consent1234' });
+    expect(enriched.enriched).toBe(true);
+    expect(enriched.videoTitle).toBe('Real Lecture Title');
+    expect(enriched.channel).toBe('Prof Smith');
+    expect(enriched.category).toBeUndefined();
   });
 });

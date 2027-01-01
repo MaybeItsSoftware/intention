@@ -9,7 +9,7 @@
 // apple.js's certificate chain-of-trust walk is exercised separately with a
 // locally generated (deliberately untrusted) chain.
 
-import { describe, it, expect, beforeEach, vi } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import crypto from 'node:crypto';
 import { mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -27,7 +27,7 @@ process.env.INTENTION_ALLOW_UNVERIFIED_RECEIPTS = '1';
 // credit — so an unconfigured secret must never mean "no auth required".
 process.env.INTENTION_WEBHOOK_SECRET = 'test-webhook-secret';
 
-const { handleRequest } = await import('../server/src/app.js');
+const { handleRequest, resetAiHealthCache } = await import('../server/src/app.js');
 const { signToken, verifyToken, subjectFor } = await import('../server/src/tokens.js');
 const {
   MemoryStore, FileStore, adjustBalance, getBalanceMicros, alreadyCredited, markCredited, refundTopUp, getCreditRecord,
@@ -1791,6 +1791,149 @@ describe('health reflects store readiness', () => {
   });
 });
 
+describe('GET /health/ai', () => {
+  const aiHealth = (d, ip = '1.2.3.4') => handleRequest({ method: 'GET', path: '/health/ai', ip }, d);
+
+  beforeEach(() => {
+    resetAiHealthCache();
+    vi.useRealTimers();
+  });
+
+  afterEach(() => {
+    resetAiHealthCache();
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+  });
+
+  it('returns 200 ok after a tiny tool-less LLM probe using default provider/model', async () => {
+    const calls = [];
+    const res = await aiHealth(deps({
+      callCoachLLM: async (args, opts) => {
+        calls.push({ args, opts });
+        return { text: 'ok', toolCalls: [], usage: { inputTokens: 5, outputTokens: 1 } };
+      }
+    }));
+    expect(res).toEqual({ status: 200, body: { ok: true } });
+    expect(calls).toHaveLength(1);
+    expect(calls[0].args.tools).toEqual([]);
+    expect(calls[0].args.messages).toHaveLength(1);
+    expect(calls[0].opts.maxTokens).toBe(16);
+    expect(calls[0].opts.timeoutMs).toBe(6_000);
+    expect(calls[0].opts.provider).toBeUndefined();
+    expect(calls[0].opts.model).toBeUndefined();
+  });
+
+  it('returns 503 llm_unavailable on failure without leaking upstream error text and logs it', async () => {
+    const errSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const err = new UpstreamError('Anthropic 500: secret upstream trace', 502);
+    const res = await aiHealth(deps({
+      callCoachLLM: async () => { throw err; }
+    }));
+    expect(res).toEqual({ status: 503, body: { ok: false, code: 'llm_unavailable' } });
+    expect(JSON.stringify(res.body)).not.toContain('Anthropic');
+    expect(JSON.stringify(res.body)).not.toContain('secret');
+    expect(errSpy).toHaveBeenCalledWith('[intention] AI health probe failed', err);
+  });
+
+  it('returns 503 llm_unavailable after a 6s timeout and logs it', async () => {
+    vi.useFakeTimers();
+    const errSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    let settled = false;
+    const pending = aiHealth(deps({
+      callCoachLLM: () => new Promise(() => {})
+    })).then((res) => { settled = true; return res; });
+
+    await vi.advanceTimersByTimeAsync(5_999);
+    expect(settled).toBe(false);
+
+    await vi.advanceTimersByTimeAsync(1);
+    const res = await pending;
+    expect(res).toEqual({ status: 503, body: { ok: false, code: 'llm_unavailable' } });
+    expect(errSpy).toHaveBeenCalled();
+  });
+
+  it('caches a successful probe for 5 minutes and re-probes once expired', async () => {
+    vi.useFakeTimers();
+    let calls = 0;
+    const d = deps({
+      callCoachLLM: async () => {
+        calls += 1;
+        return { text: 'ok', toolCalls: [], usage: { inputTokens: 5, outputTokens: 1 } };
+      }
+    });
+
+    expect(await aiHealth(d)).toEqual({ status: 200, body: { ok: true } });
+    expect(calls).toBe(1);
+
+    await vi.advanceTimersByTimeAsync(5 * 60_000 - 1);
+    expect(await aiHealth(d)).toEqual({ status: 200, body: { ok: true } });
+    expect(calls).toBe(1);
+
+    await vi.advanceTimersByTimeAsync(1);
+    expect(await aiHealth(d)).toEqual({ status: 200, body: { ok: true } });
+    expect(calls).toBe(2);
+  });
+
+  it('caches a failed probe for 1 minute and re-probes once expired', async () => {
+    vi.useFakeTimers();
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    let calls = 0;
+    let shouldFail = true;
+    const d = deps({
+      callCoachLLM: async () => {
+        calls += 1;
+        if (shouldFail) throw new UpstreamError('upstream down', 502);
+        return { text: 'ok', toolCalls: [], usage: { inputTokens: 5, outputTokens: 1 } };
+      }
+    });
+
+    expect(await aiHealth(d)).toEqual({ status: 503, body: { ok: false, code: 'llm_unavailable' } });
+    expect(calls).toBe(1);
+
+    shouldFail = false;
+    await vi.advanceTimersByTimeAsync(60_000 - 1);
+    expect(await aiHealth(d)).toEqual({ status: 503, body: { ok: false, code: 'llm_unavailable' } });
+    expect(calls).toBe(1);
+
+    await vi.advanceTimersByTimeAsync(1);
+    expect(await aiHealth(d)).toEqual({ status: 200, body: { ok: true } });
+    expect(calls).toBe(2);
+  });
+
+  it('shares a single in-flight probe across concurrent requests', async () => {
+    let calls = 0;
+    let resolveProbe;
+    const d = deps({
+      callCoachLLM: () => {
+        calls += 1;
+        return new Promise((resolve) => { resolveProbe = resolve; });
+      }
+    });
+
+    const p1 = aiHealth(d, '1.1.1.1');
+    const p2 = aiHealth(d, '2.2.2.2');
+    const p3 = aiHealth(d, '3.3.3.3');
+    expect(calls).toBe(1);
+
+    resolveProbe({ text: 'ok', toolCalls: [], usage: { inputTokens: 5, outputTokens: 1 } });
+    const results = await Promise.all([p1, p2, p3]);
+    for (const res of results) {
+      expect(res).toEqual({ status: 200, body: { ok: true } });
+    }
+    expect(calls).toBe(1);
+  });
+
+  it('rate-limits floods per IP like /health', async () => {
+    const d = deps();
+    let limited = 0;
+    for (let i = 0; i < 200; i++) {
+      if ((await aiHealth(d, '9.9.9.9')).status === 429) limited += 1;
+    }
+    expect(limited).toBeGreaterThan(0);
+    expect((await aiHealth(d, '1.1.1.1')).status).toBe(200);
+  });
+});
+
 // A rate-limit key is per-IP and its counter only ever expires lazily, when
 // someone reads that same key again. An address that hits once and never comes
 // back therefore left its entry in the Map for the life of the process — one
@@ -1893,5 +2036,67 @@ describe('normalisePem', () => {
       expect(parses(normalisePem(raw))).toBe(true);
     }
     expect(normalisePem('')).toBe('');
+  });
+});
+
+describe('POST /v1/classify and fast-tier routing (P3.2)', () => {
+  let token, store, sub;
+  beforeEach(() => {
+    store = new MemoryStore();
+    sub = subjectFor('apple', 'acct-classify-1');
+    adjustBalance(sub, 1_000_000, store);
+    token = signToken({ sub, platform: 'apple', productId: appleResult.productId }, SECRET, 60_000);
+  });
+
+  const auth = () => ({ authorization: `Bearer ${token}` });
+
+  it('routes POST /v1/classify to fastModel and fastMaxTokens and bills at fast-model pricing', async () => {
+    const calls = [];
+    const res = await post('/v1/classify', {
+      system: 'Classify video',
+      messages: [{ role: 'user', content: 'Classify.' }],
+      tools: [{ name: 'classify_video', description: 'd', schema: { type: 'object' } }]
+    }, auth(), deps({
+      store,
+      callCoachLLM: async (args, opts) => {
+        calls.push({ args, opts });
+        return {
+          text: '',
+          toolCalls: [{ id: '1', name: 'classify_video', input: { category: 'worthwhile', confidence: 0.92 } }],
+          usage: { inputTokens: 800, outputTokens: 120 }
+        };
+      }
+    }));
+
+    expect(res.status).toBe(200);
+    expect(res.body.toolCalls[0].name).toBe('classify_video');
+    expect(calls).toHaveLength(1);
+    expect(calls[0].opts.model).toBeTruthy();
+    expect(calls[0].opts.maxTokens).toBeLessThanOrEqual(400);
+    expect(res.body.balanceMicros).toBeLessThan(1_000_000);
+  });
+
+  it('supports tier:"fast" on POST /v1/chat and rejects invalid tiers', async () => {
+    const seen = [];
+    const okRes = await post('/v1/chat', {
+      tier: 'fast',
+      system: 'Classify video',
+      messages: [{ role: 'user', content: 'hi' }]
+    }, auth(), deps({
+      store,
+      callCoachLLM: async (args, opts) => {
+        seen.push({ args, opts });
+        return { text: '{}', toolCalls: [], usage: { inputTokens: 200, outputTokens: 50 } };
+      }
+    }));
+    expect(okRes.status).toBe(200);
+    expect(seen[0].opts.model).toBeTruthy();
+
+    const badRes = await post('/v1/chat', {
+      tier: 'ultra-expensive',
+      messages: [{ role: 'user', content: 'hi' }]
+    }, auth(), deps({ store }));
+    expect(badRes.status).toBe(400);
+    expect(badRes.body.code).toBe('bad_request');
   });
 });

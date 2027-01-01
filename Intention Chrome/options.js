@@ -112,10 +112,11 @@ const BOOT_WATCHDOG_MS = 15000;
 // Named rather than "everything": not every native bridge reads a null key list
 // as the whole store.
 const BOOT_STORAGE_KEYS = [
-  'setupComplete', 'setupCompletedAt', 'blockedDomains', 'domainLimits', 'blockedApps',
+  'aiMode', 'setupComplete', 'setupCompletedAt', 'blockedDomains', 'domainLimits', 'blockedApps',
   'appLimits', 'appLabels', 'serviceReasons', 'pendingChanges', 'userContext',
-  'contextProjects', 'contextReasons', 'coachInstructions', 'coachPersonality', 'provider', 'model',
-  'apiKey', 'entitlement', 'leaveDelayMinutes', 'reasonFreeMinutes', 'promptNewApps',
+  'contextProjects', 'contextReasons', 'plannedEvents', 'autoJudgeYouTube',
+  'studyPassCapMinutes', 'studyPlayerEnabled', 'coachInstructions', 'coachPersonality', 'provider', 'model',
+  'apiKey', 'entitlement', 'leaveDelayMinutes', 'reasonFreeMinutes', 'gatePauseSeconds', 'gateLine', 'promptNewApps',
   'coachReadsScreen'
 ];
 
@@ -352,6 +353,194 @@ function applySettingsTab() {
   document.getElementById('websites-card').classList.toggle('tab-hidden', activeSettingsTab !== 'websites');
 }
 
+// ---- Reusable custom dropdown (replaces bare <select>) --------------------
+// Designed app-style dropdown with keyboard/ARIA support and bottom-sheet
+// presentation on phones (options.css @media (max-width: 600px)).
+let openCustomSelectClose = null;
+
+function createCustomSelect(host, { options = [], value = '', ariaLabel = '', onChange = null } = {}) {
+  const wrap = host || document.createElement('div');
+  if (!wrap.className) wrap.className = 'custom-select';
+  else if (!String(wrap.className).split(' ').includes('custom-select')) wrap.className += ' custom-select';
+
+  let items = [];
+  let currentValue = '';
+  let isOpen = false;
+  let changeHandler = onChange;
+  const externalChangeListeners = [];
+
+  wrap.textContent = '';
+  const trigger = document.createElement('button');
+  trigger.type = 'button';
+  trigger.className = 'custom-select-trigger';
+  trigger.setAttribute('aria-haspopup', 'listbox');
+  trigger.setAttribute('aria-expanded', 'false');
+  if (ariaLabel) trigger.setAttribute('aria-label', ariaLabel);
+
+  const labelEl = document.createElement('span');
+  labelEl.className = 'custom-select-label';
+  const caret = document.createElement('span');
+  caret.className = 'custom-select-caret';
+  caret.setAttribute('aria-hidden', 'true');
+  if (typeof document.createElementNS === 'function') {
+    const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    svg.setAttribute('viewBox', '0 0 16 16');
+    svg.setAttribute('fill', 'none');
+    svg.setAttribute('stroke', 'currentColor');
+    svg.setAttribute('stroke-width', '1.8');
+    const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+    path.setAttribute('d', 'M4 6l4 4 4-4');
+    path.setAttribute('stroke-linecap', 'round');
+    path.setAttribute('stroke-linejoin', 'round');
+    svg.appendChild(path);
+    caret.appendChild(svg);
+  }
+  trigger.append(labelEl, caret);
+
+  const backdrop = document.createElement('div');
+  backdrop.className = 'custom-select-backdrop';
+  backdrop.hidden = true;
+
+  const menu = document.createElement('div');
+  menu.className = 'custom-select-menu';
+  menu.setAttribute('role', 'listbox');
+  if (ariaLabel) menu.setAttribute('aria-label', ariaLabel);
+  menu.hidden = true;
+
+  wrap.append(trigger, backdrop, menu);
+
+  const close = (restoreFocus = false) => {
+    if (!isOpen) return;
+    isOpen = false;
+    menu.hidden = true;
+    backdrop.hidden = true;
+    trigger.setAttribute('aria-expanded', 'false');
+    wrap.classList.remove('open');
+    if (openCustomSelectClose === close) openCustomSelectClose = null;
+    if (restoreFocus && typeof trigger.focus === 'function') trigger.focus();
+  };
+
+  const open = () => {
+    if (isOpen) return;
+    if (openCustomSelectClose && openCustomSelectClose !== close) openCustomSelectClose(false);
+    isOpen = true;
+    openCustomSelectClose = close;
+    menu.hidden = false;
+    backdrop.hidden = false;
+    trigger.setAttribute('aria-expanded', 'true');
+    wrap.classList.add('open');
+    const activeBtn = menu.children && [...menu.children].find(b => b.getAttribute('aria-selected') === 'true');
+    if (activeBtn && typeof activeBtn.focus === 'function') activeBtn.focus();
+  };
+
+  const syncDisplay = () => {
+    const found = items.find(o => o.value === currentValue) || items[0] || null;
+    labelEl.textContent = found ? found.label : '';
+    if (menu.children) {
+      for (const btn of menu.children) {
+        const selected = btn.value === currentValue;
+        btn.classList.toggle('selected', selected);
+        btn.setAttribute('aria-selected', String(selected));
+      }
+    }
+  };
+
+  const pick = (nextVal) => {
+    const changed = nextVal !== currentValue;
+    currentValue = String(nextVal);
+    syncDisplay();
+    close(true);
+    if (!changed) return;
+    if (typeof changeHandler === 'function') changeHandler(currentValue, wrap);
+    for (const fn of externalChangeListeners) fn({ target: wrap, currentTarget: wrap });
+    if (typeof wrap.dispatchEvent === 'function' && typeof Event === 'function') {
+      wrap.dispatchEvent(new Event('change', { bubbles: true }));
+    }
+  };
+
+  const setOptions = (nextOptions, selectedValue) => {
+    items = (nextOptions || []).map(o => Array.isArray(o)
+      ? { value: String(o[0]), label: String(o[1]) }
+      : { value: String(o.value), label: String(o.label) });
+    menu.textContent = '';
+    for (const opt of items) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'custom-select-option';
+      btn.setAttribute('role', 'option');
+      btn.setAttribute('data-value', opt.value);
+      btn.value = opt.value;
+      btn.textContent = opt.label;
+      btn.addEventListener('click', () => pick(opt.value));
+      btn.addEventListener('keydown', (e) => {
+        const opts = [...menu.children];
+        const idx = opts.indexOf(btn);
+        if (e.key === 'ArrowDown') {
+          e.preventDefault();
+          opts[(idx + 1) % opts.length]?.focus();
+        } else if (e.key === 'ArrowUp') {
+          e.preventDefault();
+          opts[(idx - 1 + opts.length) % opts.length]?.focus();
+        } else if (e.key === 'Home') {
+          e.preventDefault();
+          opts[0]?.focus();
+        } else if (e.key === 'End') {
+          e.preventDefault();
+          opts[opts.length - 1]?.focus();
+        } else if (e.key === 'Escape') {
+          e.preventDefault();
+          close(true);
+        }
+      });
+      menu.appendChild(btn);
+    }
+    const targetVal = selectedValue !== undefined ? String(selectedValue) : currentValue;
+    currentValue = items.some(o => o.value === targetVal)
+      ? targetVal
+      : (items[0] ? items[0].value : '');
+    syncDisplay();
+  };
+
+  trigger.addEventListener('click', () => {
+    if (isOpen) close(false);
+    else open();
+  });
+  trigger.addEventListener('keydown', (e) => {
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp' || e.key === 'Enter' || e.key === ' ') {
+      e.preventDefault();
+      open();
+    } else if (e.key === 'Escape') {
+      close(false);
+    }
+  });
+  backdrop.addEventListener('click', () => close(true));
+  if (typeof document.addEventListener === 'function') {
+    document.addEventListener('click', (e) => {
+      if (!isOpen) return;
+      if (typeof wrap.contains === 'function' && !wrap.contains(e.target)) close(false);
+    });
+  }
+
+  Object.defineProperty(wrap, 'value', {
+    configurable: true,
+    get: () => currentValue,
+    set: (v) => {
+      currentValue = String(v == null ? '' : v);
+      syncDisplay();
+    }
+  });
+  Object.defineProperty(wrap, 'options', {
+    configurable: true,
+    get: () => items.map(o => ({ value: o.value, textContent: o.label }))
+  });
+  wrap.setOptions = setOptions;
+  wrap.setOnChange = (fn) => { changeHandler = fn; };
+  wrap.onValueChange = (fn) => { externalChangeListeners.push(fn); };
+
+  setOptions(options, value);
+  return wrap;
+}
+
 // ---- Section tabs (Today / Intentions / Coach / Settings) ----
 //
 // Today used to be split across Blocking (the streak, what starts tomorrow),
@@ -363,10 +552,34 @@ function applySettingsTab() {
 const SETTINGS_SECTIONS = ['today', 'intentions', 'coach', 'settings'];
 const SECTION_ALIASES = { blocking: 'intentions', activity: 'today', unlock: 'today' };
 const SECTION_TITLES = { today: 'Today', intentions: 'Intentions', coach: 'Coach', settings: 'Settings' };
+let currentAiMode = true;
 
 function resolveSection(name) {
   const section = SECTION_ALIASES[name] || name;
+  if (!currentAiMode && section === 'coach') return 'today';
   return SETTINGS_SECTIONS.includes(section) ? section : null;
+}
+
+function applyAiModeUI(enabled) {
+  currentAiMode = enabled !== false;
+  const coachTab = document.querySelector('#section-tabs [data-section-tab="coach"]');
+  if (coachTab) coachTab.hidden = !currentAiMode;
+  const todayCoach = document.getElementById('today-coach-card');
+  if (todayCoach) todayCoach.hidden = !currentAiMode;
+  const aiAccess = document.getElementById('ai-access-card');
+  if (aiAccess) aiAccess.hidden = !currentAiMode;
+  const chip = document.getElementById('credit-chip');
+  if (chip && !currentAiMode) chip.hidden = true;
+  for (const [id, val] of [['settings-mode-normal-btn', false], ['settings-mode-ai-btn', true]]) {
+    const btn = document.getElementById(id);
+    if (!btn) continue;
+    const active = currentAiMode === val;
+    btn.classList.toggle('selected', active);
+    btn.setAttribute('aria-checked', String(active));
+  }
+  if (!currentAiMode && activeSettingsSection === 'coach') {
+    setSettingsSection('today');
+  }
 }
 
 let activeSettingsSection = (() => {
@@ -432,20 +645,22 @@ function applyDeepLinkSection() {
 async function refreshCreditChip() {
   const chip = document.getElementById('credit-chip');
   if (!chip) return;
+  if (!currentAiMode) {
+    chip.hidden = true;
+    return;
+  }
   const access = await getAccessState();
   // Chrome and Firefox run on the user's own key and nothing else, so there is
   // no balance to show even before a key is saved — "Credit 0" in the sidebar
   // would offer them something those builds cannot sell.
-  if (!access || access.route === 'byok' || BILLING_MODE === 'byok') {
+  if (!access || access.route === 'disabled' || access.route === 'byok' || BILLING_MODE === 'byok') {
     chip.hidden = true;
     return;
   }
   const credits = Number(access.balanceCredits || 0);
   const shown = credits.toLocaleString();
-  document.getElementById('credit-chip-value').textContent = shown;
+  document.getElementById('credit-chip-value').textContent = `${shown} credits${access.lowCredit ? ' left' : ''}`;
   chip.classList.toggle('credit-chip-low', !!access.lowCredit);
-  // The two spans read as "CREDIT 1,240" to the eye and as nothing much to a
-  // screen reader, so it gets the sentence and the destination.
   chip.setAttribute('aria-label', `Coaching credit: ${shown}. Open AI access.`);
   chip.title = `Coaching credit: ${shown}. Open AI access.`;
   chip.hidden = false;
@@ -643,9 +858,10 @@ function renderContextCard(userContext) {
   contextDisplay.hidden = !hasContext;
   contextEditInput.hidden = hasContext;
   saveContextBtn.hidden = hasContext;
-  contextSubtitle.textContent = hasContext
-    ? "The coach updates this only through conversation with you, so you can't silently rewrite the rules in a weak moment."
-    : "Nothing set yet. Write it yourself, or talk it through with your coach.";
+  if (contextSubtitle) {
+    contextSubtitle.textContent = '';
+    contextSubtitle.hidden = true;
+  }
   if (hasContext) {
     contextDisplay.textContent = userContext;
   } else {
@@ -655,7 +871,8 @@ function renderContextCard(userContext) {
   if (todayContext) {
     todayContext.hidden = !hasContext;
     todayContext.textContent = hasContext ? userContext.trim() : '';
-    document.getElementById('today-coach-empty').hidden = hasContext;
+    const todayEmpty = document.getElementById('today-coach-empty');
+    if (todayEmpty) todayEmpty.hidden = true;
   }
 }
 
@@ -890,9 +1107,37 @@ function renderCoachPersonalityCard(currentPersonality) {
   // paywall/credit refreshes below. On a fresh install those can involve a
   // native bridge or a slow backend check; showing Settings while its lists
   // are still empty looks like the rules vanished just after setup.
+  currentAiMode = state.aiMode !== false;
+  applyAiModeUI(currentAiMode);
+
+  const switchMode = async (nextAiMode) => {
+    if (currentAiMode === nextAiMode) return;
+    await sendBg({ action: 'saveSettings', config: { aiMode: nextAiMode } });
+    const fresh = await getConfig();
+    applyAiModeUI(fresh?.aiMode !== false);
+    renderDomains(fresh.blockedDomains || [], fresh.domainLimits || {}, fresh.serviceReasons || {});
+    if (HAS_APP_BLOCKING) {
+      renderApps(fresh.blockedApps || [], fresh.appLimits || {}, fresh.appLabels || {}, fresh.serviceReasons || {});
+    }
+    if (currentAiMode) {
+      refreshAccessUI('access-paywall').catch(() => {});
+      refreshCreditChip().catch(() => {});
+    }
+    setStatus('mode-status', currentAiMode ? 'AI mode enabled.' : 'Normal mode enabled.', 'success');
+  };
+  bindOnce('settings-mode-normal-btn', 'click', () => switchMode(false));
+  bindOnce('settings-mode-ai-btn', 'click', () => switchMode(true));
+
   renderDomains(state.blockedDomains || [], state.domainLimits || {}, state.serviceReasons || {});
   renderPendingChanges(state);
   renderReasonFreeMinutes(state);
+  renderGateCard(state);
+  renderPlannedEventsCard(state);
+  wirePlannedEventsCard();
+  renderFocusCard(state);
+  wireFocusCard();
+  renderAutoJudgeCard(state);
+  wireAutoJudgeCard();
   refreshToday(state);
   wireAddModals();
 
@@ -912,11 +1157,13 @@ function renderCoachPersonalityCard(currentPersonality) {
   // that — a slow store or backend left a page that looked loaded and did
   // nothing when tapped. It catches its own failures (see the end of
   // refreshAccessUI); the .catch is for anything that slips past.
-  refreshAccessUI('access-paywall')
-    .catch((e) => console.warn('Intention: could not render AI access', e));
+  if (currentAiMode) {
+    refreshAccessUI('access-paywall')
+      .catch((e) => console.warn('Intention: could not render AI access', e));
+    refreshCreditChip()
+      .catch((e) => console.warn('Intention: could not refresh the credit chip', e));
+  }
   wireAccessRefreshOnReturn('access-paywall');
-  refreshCreditChip()
-    .catch((e) => console.warn('Intention: could not refresh the credit chip', e));
   bindOnce('credit-chip', 'click', () => {
     setSettingsSection('settings');
     document.getElementById('ai-access-card')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
@@ -924,6 +1171,7 @@ function renderCoachPersonalityCard(currentPersonality) {
 
   initSettingsTabs();
   initSectionTabs();
+  initAccountCard();
 
   bindOnce('today-coach-btn', 'click', async () => {
     if (await requireAccess()) openCoachModal();
@@ -948,6 +1196,7 @@ function renderCoachPersonalityCard(currentPersonality) {
   if (deleteBlock) deleteBlock.hidden = BILLING_MODE !== 'store';
   bindOnce('delete-data-btn', 'click', deleteCoachingDataFlow);
   bindOnce('export-list-btn', 'click', exportBlocklistFile);
+  bindOnce('usage-csv-btn', 'click', exportUsageCsv);
   bindOnce('import-list-btn', 'click', () => document.getElementById('import-list-input')?.click());
   bindOnce('import-list-input', 'change', importBlocklistFile);
   applyLeaveDeepLink();
@@ -1007,15 +1256,17 @@ function applyLeaveDeepLink() {
 // much a part of the format as what is.
 const EXPORT_VERSION = 2;
 const IMPORTABLE_LIST_KEYS = [
-  'blockedDomains', 'domainLimits', 'blockedApps', 'appLimits', 'appLabels',
+  'aiMode', 'blockedDomains', 'domainLimits', 'blockedApps', 'appLimits', 'appLabels',
   'serviceReasons', 'userContext', 'contextProjects', 'contextReasons',
-  'coachInstructions', 'coachPersonality', 'leaveDelayMinutes'
+  'plannedEvents', 'autoJudgeYouTube', 'studyPassCapMinutes', 'studyPlayerEnabled',
+  'focusPresets', 'coachInstructions', 'coachPersonality', 'leaveDelayMinutes', 'gatePauseSeconds', 'gateLine'
 ];
 
 function buildExportPayload(state) {
   return {
     v: EXPORT_VERSION,
     exportedAt: new Date().toISOString(),
+    aiMode: state.aiMode !== false,
     blockedDomains: state.blockedDomains || [],
     domainLimits: state.domainLimits || {},
     blockedApps: state.blockedApps || [],
@@ -1025,9 +1276,16 @@ function buildExportPayload(state) {
     userContext: state.userContext || '',
     contextProjects: state.contextProjects || '',
     contextReasons: state.contextReasons || '',
+    plannedEvents: sanitizePlannedEvents(state.plannedEvents),
+    autoJudgeYouTube: state.autoJudgeYouTube === true,
+    studyPassCapMinutes: normalizeStudyPassCap(state.studyPassCapMinutes),
+    studyPlayerEnabled: state.studyPlayerEnabled !== false,
+    focusPresets: sanitizeFocusPresets(state.focusPresets),
     coachInstructions: state.coachInstructions || '',
     coachPersonality: normalizeCoachPersonality(state.coachPersonality),
-    leaveDelayMinutes: normalizeLeaveDelay(state.leaveDelayMinutes)
+    leaveDelayMinutes: normalizeLeaveDelay(state.leaveDelayMinutes),
+    gatePauseSeconds: normalizeGatePause(state.gatePauseSeconds),
+    gateLine: sanitizeGateLine(state.gateLine)
   };
 }
 
@@ -1056,11 +1314,16 @@ async function importBlocklistFile(event) {
   if (!file) return;
   try {
     const config = importedListConfig(JSON.parse(await file.text()));
-    if (!window.confirm('Restore this list and replace the blocking rules and coach context currently on this device? API keys, credit and activity history stay untouched.')) return;
-    const result = await sendBg({ action: 'saveSettings', config });
+    if (!window.confirm('Restore this list? Tighter rules apply now; any removals or looser limits wait until tomorrow. API keys, credit and activity history stay untouched.')) return;
+    const result = await sendBg({ action: 'importBlocklist', config });
     if (result?.error) throw new Error(result.error);
     await renderCurrentView();
-    setStatus('backup-status', 'List restored. API keys, credit and history were left on this device.', 'success');
+    const message = result?.deferredCount > 0
+      ? 'Tighter rules restored now. Removals and looser limits are queued for tomorrow.'
+      : 'List restored. API keys, credit and history were left on this device.';
+    const kept = result?.contextKept
+      ? ' What your coach knows about you was left as it is; talk to your coach to change it.' : '';
+    setStatus('backup-status', message + kept, 'success');
   } catch (e) {
     setStatus('backup-status', String(e.message || e), 'error');
   } finally {
@@ -1117,22 +1380,62 @@ async function deleteCoachingDataFlow() {
   }
 }
 
-async function exportBlocklistFile() {
-  const state = await getConfig();
-  const payload = buildExportPayload(state);
-  const stamp = new Date().toISOString().slice(0, 10);
-  const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
-  const url = URL.createObjectURL(blob);
+function downloadTextFile(name, text, type) {
+  const url = URL.createObjectURL(new Blob([text], { type }));
   const a = document.createElement('a');
   a.href = url;
-  a.download = `intention-list-${stamp}.json`;
+  a.download = name;
   document.body.appendChild(a);
   a.click();
   a.remove();
   // Revoked on a turn of the event loop rather than immediately: Safari has
   // not always started the download by the time click() returns.
   setTimeout(() => URL.revokeObjectURL(url), 10000);
+}
+
+async function exportBlocklistFile() {
+  const state = await getConfig();
+  const payload = buildExportPayload(state);
+  const stamp = new Date().toISOString().slice(0, 10);
+  downloadTextFile(`intention-list-${stamp}.json`, JSON.stringify(payload, null, 2), 'application/json');
   setStatus('backup-status', 'Saved. Keep it somewhere you’ll find it.', 'success');
+}
+
+const USAGE_CSV_COLUMNS = [
+  ['Date', 'date'], ['Site or app', 'name'], ['Minutes', 'minutes'], ['Visits', 'visits'],
+  ['Of which from the coach', 'coachPasses'], ['Walked away', 'walkedAway'],
+  ['Study minutes', 'studyMinutes'], ['Planned leisure minutes', 'leisureMinutes']
+];
+
+// An app's label comes from whoever published the app, and a spreadsheet runs
+// a cell that opens with one of these as a formula. The leading quote is how
+// spreadsheets themselves mark a cell as plain text.
+function csvCell(value) {
+  let text = String(value == null ? '' : value);
+  if (typeof value !== 'number' && /^[=+\-@\t\r]/.test(text)) text = `'${text}`;
+  return /[",\r\n]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
+}
+
+function usageCsv(rows, appLabels = {}) {
+  const lines = [USAGE_CSV_COLUMNS.map(([heading]) => csvCell(heading))];
+  for (const row of rows || []) {
+    const named = { ...row, name: appLabels[row.target] || row.target };
+    lines.push(USAGE_CSV_COLUMNS.map(([, key]) => csvCell(named[key])));
+  }
+  return lines.map(cells => cells.join(',')).join('\r\n') + '\r\n';
+}
+
+async function exportUsageCsv() {
+  const rows = await sendBg({ action: 'getUsageExport' });
+  if (!Array.isArray(rows)) {
+    setStatus('usage-csv-status', 'Couldn’t read your usage. Please try again.', 'error');
+    return;
+  }
+  const { appLabels = {} } = await getConfig();
+  const stamp = new Date().toISOString().slice(0, 10);
+  // The byte-order mark is what makes Excel read the file as UTF-8.
+  downloadTextFile(`intention-usage-${stamp}.csv`, '\ufeff' + usageCsv(rows, appLabels), 'text/csv;charset=utf-8');
+  setStatus('usage-csv-status', 'Saved.', 'success');
 }
 
 // ---- iOS Screen Time apps card ----
@@ -1295,6 +1598,7 @@ async function addDomainToBlocklist(domain) {
   limits[domain] = { ...NEW_TARGET_INTENTION };
   await sendBg({ action: 'saveSettings', config: { blockedDomains: domains, domainLimits: limits } });
   renderDomains(domains, limits, state.serviceReasons || {});
+  renderPlannedEventsCard({ ...state, blockedDomains: domains, domainLimits: limits });
   refreshAndroidAppReminder();
   return true;
 }
@@ -1360,22 +1664,44 @@ async function addDomain() {
 // `isApp`/`appLabel` only say what the target IS, so the coach can call it "the
 // Instagram app" rather than reciting a package name.
 async function requestLoosening({ isApp, appLabel, changeType, domain, newValue, currentValue, title, subtitle, onApproved }) {
-  if (changeType === 'uninstall') {
-    openGateModal({ changeType, domain, isApp, appLabel, currentValue, newValue, title, subtitle, onApproved });
-    return;
-  }
   const modal = document.getElementById('loosen-modal');
-  document.getElementById('loosen-title').textContent = title;
-  document.getElementById('loosen-subtitle').textContent = subtitle || '';
-  document.getElementById('loosen-when').textContent = changeType === 'decrease_leave_delay'
-    ? 'Saved changes to the cool-off start once your current wait would have run out.'
-    : 'Saved changes like this start tomorrow.';
-  const close = () => { modal.hidden = true; };
   const later = document.getElementById('loosen-later-btn');
   const now = document.getElementById('loosen-now-btn');
   const cancel = document.getElementById('loosen-cancel-btn');
+  const close = () => { modal.hidden = true; };
+
+  if (changeType === 'uninstall') {
+    if (currentAiMode) {
+      openGateModal({ changeType, domain, isApp, appLabel, currentValue, newValue, title, subtitle, onApproved });
+      return;
+    }
+    document.getElementById('loosen-title').textContent = 'Remove Intention';
+    document.getElementById('loosen-subtitle').textContent = '';
+    document.getElementById('loosen-when').textContent = 'Removing Intention stops all blocking.';
+    later.textContent = 'Remove Intention';
+    now.hidden = true;
+    cancel.hidden = false;
+    later.onclick = async () => {
+      close();
+      await sendBg({ action: 'beginLeave', reason: 'anyway' });
+      await finishRemoval();
+    };
+    cancel.onclick = async () => {
+      close();
+      await sendBg({ action: 'beginLeave', reason: 'declined' });
+    };
+    modal.hidden = false;
+    later.focus();
+    return;
+  }
+
+  document.getElementById('loosen-title').textContent = title;
+  document.getElementById('loosen-subtitle').textContent = subtitle || '';
+  document.getElementById('loosen-when').textContent = changeType === 'decrease_leave_delay'
+    ? 'Starts after your current wait ends.'
+    : 'Starts tomorrow.';
   later.textContent = changeType === 'decrease_leave_delay' ? 'Save for later' : 'Save for tomorrow';
-  now.hidden = false;
+  now.hidden = !currentAiMode;
   cancel.hidden = false;
   later.onclick = async () => {
     later.disabled = true;
@@ -1408,6 +1734,7 @@ async function requestLoosening({ isApp, appLabel, changeType, domain, newValue,
     }
   };
   now.onclick = () => {
+    if (!currentAiMode) return;
     close();
     openGateModal({ changeType, domain, isApp, appLabel, currentValue, newValue, title, subtitle, onApproved });
   };
@@ -1447,6 +1774,51 @@ function renderReasonFreeMinutes(state) {
   }));
 }
 
+// The wait and the user's own line, both shown by every gate.
+function renderGateCard(state) {
+  const select = document.getElementById('gate-pause-select');
+  const line = document.getElementById('gate-line-input');
+  if (!select || !line || !state) return;
+  const current = normalizeGatePause(state.gatePauseSeconds);
+  const options = GATE_PAUSE_CHOICES.map(seconds => [String(seconds), seconds ? `${seconds} seconds` : 'No wait']);
+  const handleChange = async (rawNext) => {
+    const next = normalizeGatePause(rawNext);
+    const repaint = async () => renderGateCard(await getConfig());
+    if (next > current) {
+      await sendBg({ action: 'saveSettings', config: { gatePauseSeconds: next } });
+      await repaint();
+      return;
+    }
+    select.value = String(current);
+    requestLoosening({
+      changeType: 'shorten_gate_pause',
+      domain: null,
+      currentValue: current,
+      newValue: next,
+      title: next ? `Shorten the wait to ${next} seconds?` : 'Take away the wait?',
+      subtitle: `Currently ${current} seconds.`,
+      onApproved: repaint
+    });
+  };
+  if (typeof select.setOptions === 'function') {
+    select.setOptions(options, String(current));
+    select.setOnChange(handleChange);
+  } else {
+    createCustomSelect(select, {
+      options,
+      value: String(current),
+      ariaLabel: 'Wait before opening',
+      onChange: handleChange
+    });
+  }
+  if (document.activeElement !== line) line.value = state.gateLine || '';
+  line.onchange = async () => {
+    line.value = sanitizeGateLine(line.value);
+    await sendBg({ action: 'saveSettings', config: { gateLine: line.value } });
+    setStatus('gate-status', 'Saved.', 'success');
+  };
+}
+
 // What is waiting for tomorrow, and a way to take it back. Taking one back is
 // a tightening, so it is free and immediate.
 function renderPendingChanges(state) {
@@ -1483,27 +1855,84 @@ function renderPendingList(state, cardId, listId) {
   }
 }
 
+// A loosening another device asked for, waiting here like one of our own.
+function describeSyncChange(change, labels = {}) {
+  const key = (change && change.key) || '';
+  if (key.startsWith('set:')) {
+    const value = change.to;
+    switch (key.slice(4)) {
+      case 'leaveDelayMinutes': return value ? `Wait ${formatLeaveDelay(value)} before leaving` : 'No wait before leaving';
+      case 'reasonFreeMinutes': return `Reasons for visits over ${value} min`;
+      case 'gatePauseSeconds': return value ? `Wait ${value} seconds at the gate` : 'No wait at the gate';
+      case 'studyPassCapMinutes': return `Study passes up to ${value} min`;
+      case 'studyPlayerEnabled': return 'Turn on Watch with Intention';
+      default: return 'Change a setting';
+    }
+  }
+  const unit = change && change.remove ? key : key.slice(0, key.lastIndexOf('|'));
+  const target = unit.replace(/^(site:|app:android:|app:ios:)/, '');
+  const name = labels[target] || (target === IOS_APPS_TARGET ? 'Blocked apps' : target);
+  if (change.remove) return `Stop blocking ${name}`;
+  switch (key.slice(key.lastIndexOf('|') + 1)) {
+    case 'intention': return `${name}: ${describeIntention(resolveIntention(change.to))}`;
+    case 'schedule': return `${name}: schedule (${describeSchedule(change.to)})`;
+    case 'longer': return `${name}: longer allowance (${describeLongerAllowance(change.to)})`;
+    case 'parts': return `Block less of ${name}`;
+    case 'noPasses': return `Allow passes on ${name}`;
+    case 'hideTab': return `Show the tab in ${name}`;
+    case 'hideUi': return `Show more of ${name}`;
+    case 'grayscale': return `${name}: ${describeGrayscale(change.to)}`;
+    default: return `Always allow more on ${name}`;
+  }
+}
+
 function describePendingChange(p, labels) {
   const name = (p.domain && labels[p.domain]) ||
     (p.domain === IOS_APPS_TARGET ? 'Blocked apps' : p.domain) || '';
   switch (p.changeType) {
+    case 'sync_loosen': return `${describeSyncChange(p.newValue, labels)}, from another device`;
     case 'remove':
     case 'remove_app': return `Stop blocking ${name}`;
     case 'increase_limit':
     case 'increase_app_limit': return `${name}: ${describeIntention(resolveIntention(p.newValue))}`;
+    case 'loosen_longer_allowance':
+    case 'loosen_app_longer_allowance': return `${name}: longer allowance (${describeLongerAllowance(p.newValue)})`;
+    case 'loosen_schedule':
+    case 'loosen_app_schedule': return `${name}: schedule (${describeSchedule(p.newValue)})`;
     case 'narrow_block_scope':
     case 'narrow_app_block_scope': return `Block less of ${name}`;
     case 'allow_accounts': {
       const handles = (Array.isArray(p.newValue) ? p.newValue : []).map(h => `@${h}`);
       return `Always allow ${handles.join(', ') || 'an account'} on ${name}`;
     }
+    case 'allow_channel_ids': {
+      const ids = Array.isArray(p.newValue) ? p.newValue : [];
+      return `Always allow ${ids.join(', ') || 'a channel'} on ${name}`;
+    }
+    case 'allow_playlists': {
+      const pls = Array.isArray(p.newValue) ? p.newValue : [];
+      const names = pls.map(pl => (pl && (pl.title || pl.id)) || '').filter(Boolean);
+      return `Always allow playlist${names.length === 1 ? '' : 's'} ${names.join(', ') || ''} on ${name}`;
+    }
     case 'allow_reddit': {
       const value = p.newValue || {};
       return `Reddit: ${describeRedditAllowForHuman(value)}`;
     }
+    case 'allow_passes': return `${name} can be opened again`;
+    case 'loosen_grayscale': return `${name}: ${describeGrayscale(p.newValue)}`;
+    case 'loosen_hide_ui': return `${name}: ${describeHideUiForHuman(p.newValue, name, p.domain)}`;
+    case 'loosen_app_tab_cover': {
+      const cover = tabCoverForApp(p.domain);
+      return `${name}: show ${cover ? cover.tabName : 'hidden tab'}`;
+    }
     case 'disable_all': return 'Clear all blocking rules';
     case 'decrease_leave_delay': return `Cool-off: ${formatLeaveDelay(p.newValue) || 'none'}`;
+    case 'shorten_gate_pause': return normalizeGatePause(p.newValue)
+      ? `Wait ${normalizeGatePause(p.newValue)} seconds at the gate` : 'No wait at the gate';
     case 'increase_reason_free_minutes': return `Visits up to ${normalizeReasonFreeMinutes(p.newValue)} min open without a reason`;
+    case 'enable_auto_judge_youtube': return 'Turn on automatic YouTube checking';
+    case 'enable_study_player': return 'Turn Watch with Intention back on';
+    case 'increase_study_pass_cap': return `Maximum study pass length: ${normalizeStudyPassCap(p.newValue)} min`;
     default: return 'A change to your rules';
   }
 }
@@ -1529,6 +1958,38 @@ async function refreshToday(state) {
   renderStreak(summary);
   renderWeek(summary, config);
   renderTodayTargets(summary, config);
+  hideEmptyHistory(summary, config);
+}
+
+// Before there is anything on the list, a streak of one and a chart of zeros
+// only push the way to add something further away.
+function hideEmptyHistory(summary, config) {
+  const week = (summary && summary.week) || [];
+  const nothing = !todayTargets(config).length && !week.some(d => d.minutes > 0);
+  const weekCard = document.getElementById('week-card');
+  const streakCard = document.getElementById('streak-line');
+  if (weekCard) weekCard.hidden = nothing;
+  if (streakCard && nothing) streakCard.hidden = true;
+}
+
+// The empty Today card's way forward: the Intentions tab with the add dialog
+// already open. Android blocks apps natively, so there an app comes first.
+function renderTodayEmptyActions(empty) {
+  const actions = document.getElementById('today-empty-actions');
+  if (!actions) return;
+  actions.hidden = !empty;
+  const appBtn = document.getElementById('today-add-app-btn');
+  const siteBtn = document.getElementById('today-add-site-btn');
+  if (appBtn) appBtn.hidden = !HAS_APP_BLOCKING;
+  if (siteBtn) siteBtn.className = HAS_APP_BLOCKING ? 'secondary' : 'primary';
+  bindOnce('today-add-app-btn', 'click', () => addFromToday('apps', 'open-add-app-btn'));
+  bindOnce('today-add-site-btn', 'click', () => addFromToday('websites', 'open-add-site-btn'));
+}
+
+function addFromToday(tab, openerId) {
+  setSettingsSection('intentions');
+  setSettingsTab(tab);
+  document.getElementById(openerId)?.click();
 }
 
 // Apps can't rely on visibilitychange for an app switch, so the hosts fire
@@ -1543,6 +2004,9 @@ function wireTodayRefresh() {
     const state = await getConfig();
     refreshToday(state);
     renderPendingChanges(state);
+    renderPlannedEventsCard(state);
+    renderFocusCard(state);
+    renderAutoJudgeCard(state);
     refreshUsageLog(state);
     refreshSideNote();
   };
@@ -1568,7 +2032,7 @@ function renderStreak(summary) {
 
   const tag = document.getElementById('streak-today');
   tag.className = `status-tag ${streak.todayKept ? 'ok' : 'warn'}`;
-  tag.textContent = streak.todayKept ? 'Today kept so far' : 'Today needed more';
+  tag.textContent = streak.todayKept ? 'Today kept so far' : 'Over intention today';
 
   const list = document.getElementById('streak-days');
   list.textContent = '';
@@ -1591,11 +2055,13 @@ function renderStreak(summary) {
   const missed = week.filter(d => d.counted && !d.kept);
   const graceEl = document.getElementById('streak-grace');
   if (streak.graceLeft > 0) {
-    graceEl.textContent = 'One slip in any seven days is forgiven. You haven’t needed it this week.';
+    graceEl.textContent = '';
+    graceEl.hidden = true;
   } else {
     const last = missed[missed.length - 1];
     const when = last ? shortDay(last.date, 'long') : 'this week';
-    graceEl.textContent = `Grace used on ${when}. Another slip in the same seven days ends the run.`;
+    graceEl.textContent = `This week’s one slip was used on ${when}.`;
+    graceEl.hidden = false;
   }
   el.hidden = false;
 }
@@ -1611,7 +2077,7 @@ function todayTargets(config) {
   }
   return targets.map(t => {
     const entry = limitEntryFor(t.id, config);
-    return { ...t, entry, intention: resolveIntention(entry) };
+    return { ...t, entry, intention: intentionInForce(entry) };
   });
 }
 
@@ -1651,12 +2117,24 @@ function renderWeek(summary, config) {
   const average = counted.length ? Math.round(total / counted.length) : 0;
   const intended = intendedMinutesPerDay(todayTargets(config));
 
-  figures.textContent = '';
-  for (const [label, value] of [
+  const items = [
     ['Today', `${(summary && summary.minutesToday) || 0} min`],
     ['Daily average', `${average} min`],
     ['Intended per day', intended ? `${intended} min` : 'none']
-  ]) {
+  ];
+  const studyToday = Number(summary && summary.worthwhileMinutesToday) || 0;
+  const studyWeek = Number(summary && summary.worthwhileMinutesWeek) || 0;
+  if (studyToday > 0 || studyWeek > 0) {
+    items.push(['Study (not counted)', studyWeek > studyToday ? `${studyToday}m today · ${studyWeek}m wk` : `${studyToday} min`]);
+  }
+  const leisureToday = Number(summary && summary.leisureMinutesToday) || 0;
+  const leisureWeek = Number(summary && summary.leisureMinutesWeek) || 0;
+  if (leisureToday > 0 || leisureWeek > 0) {
+    items.push(['Planned leisure', leisureWeek > leisureToday ? `${leisureToday}m today · ${leisureWeek}m wk` : `${leisureToday} min`]);
+  }
+
+  figures.textContent = '';
+  for (const [label, value] of items) {
     const item = document.createElement('div');
     const dt = document.createElement('dt');
     dt.className = 'micro-label';
@@ -1771,19 +2249,23 @@ function renderTodayTargets(summary, config) {
 
   if (!targets.length) {
     quiet.hidden = false;
-    quiet.textContent = 'Nothing on your list yet. Add a website under Intentions.';
+    quiet.textContent = HAS_APP_BLOCKING ? 'Nothing blocked yet.' : 'No websites blocked yet.';
+    renderTodayEmptyActions(true);
     return;
   }
+  renderTodayEmptyActions(false);
 
   const withStats = targets.map(t => {
     const stat = perTarget[t.id] || {};
     const minutes = Number(stat.minutes) || 0;
     const negotiated = Number(stat.negotiated) || 0;
+    const worthwhileMinutes = Number(stat.worthwhileMinutes) || 0;
+    const leisureMinutes = Number(stat.leisureMinutes) || 0;
     const opensUsed = Math.min(t.intention.opens, Math.max(0, (Number(stat.grants) || 0) - negotiated));
-    return { ...t, minutes, negotiated, opensUsed };
+    return { ...t, minutes, negotiated, opensUsed, worthwhileMinutes, leisureMinutes };
   });
-  const active = withStats.filter(t => t.minutes > 0 || t.opensUsed > 0 || t.negotiated > 0)
-    .sort((a, b) => b.minutes - a.minutes);
+  const active = withStats.filter(t => t.minutes > 0 || t.opensUsed > 0 || t.negotiated > 0 || t.worthwhileMinutes > 0 || t.leisureMinutes > 0)
+    .sort((a, b) => (b.minutes - a.minutes) || ((b.worthwhileMinutes + b.leisureMinutes) - (a.worthwhileMinutes + a.leisureMinutes)));
   const idle = withStats.filter(t => !active.includes(t));
 
   for (const t of active) {
@@ -1791,7 +2273,7 @@ function renderTodayTargets(summary, config) {
     const allowed = mode === 'dailyTime' ? dailyMinutes : opens * minutesEach;
     const ratio = allowed > 0 ? t.minutes / allowed : (t.minutes > 0 ? 1 : 0);
     let tone = 'ok', tagText = 'On track';
-    if (t.negotiated > 0) { tone = 'bad'; tagText = `${t.negotiated} past intention`; }
+    if (t.negotiated > 0) { tone = 'bad'; tagText = `${t.negotiated} extra visit${t.negotiated === 1 ? '' : 's'}`; }
     else if (mode !== 'dailyTime' && opens === 0) { tone = 'info'; tagText = 'Blocked'; }
     else if (ratio >= 1 || (mode !== 'dailyTime' && t.opensUsed >= opens)) { tone = 'warn'; tagText = 'Used up'; }
     else if (ratio >= 0.8) { tone = 'warn'; tagText = 'Nearly used'; }
@@ -1803,10 +2285,7 @@ function renderTodayTargets(summary, config) {
     name.className = 'today-target-name';
     const strong = document.createElement('strong');
     strong.textContent = t.label;
-    const kind = document.createElement('span');
-    kind.className = 'micro-label';
-    kind.textContent = t.kind;
-    name.append(usageMark({ domain: t.id, label: t.label }), strong, kind);
+    name.append(usageMark({ domain: t.id, label: t.label }), strong);
 
     const meter = document.createElement('div');
     meter.className = 'today-meter';
@@ -1827,42 +2306,36 @@ function renderTodayTargets(summary, config) {
     foot.className = 'today-target-foot';
     if (mode === 'dailyTime') {
       const budget = document.createElement('span');
-      budget.textContent = `${Math.max(0, allowed - t.minutes)} min left in today's budget`;
+      budget.textContent = `${Math.max(0, allowed - t.minutes)} min left`;
       foot.appendChild(budget);
     } else if (opens > 0) {
-      const dots = document.createElement('span');
-      dots.className = 'opens-dots';
-      dots.setAttribute('aria-hidden', 'true');
-      for (let i = 0; i < opens; i++) {
-        const dot = document.createElement('i');
-        if (i < t.opensUsed) dot.className = 'used';
-        dots.appendChild(dot);
-      }
-      const opensText = document.createElement('span');
-      opensText.textContent = `${t.opensUsed} of ${opens} ${opens === 1 ? 'open' : 'opens'} × ${minutesEach} min`;
-      foot.append(dots, opensText);
+      const left = Math.max(0, opens - t.opensUsed);
+      const visits = document.createElement('span');
+      visits.textContent = left > 0
+        ? `${left} of ${opens} visit${opens === 1 ? '' : 's'} left, ${minutesEach} min each`
+        : (opens === 1 ? `Your ${minutesEach} min visit is used` : `All ${opens} visits used`);
+      foot.appendChild(visits);
     } else {
       const blocked = document.createElement('span');
-      blocked.textContent = 'Blocked outright';
+      blocked.textContent = 'Blocked';
       foot.appendChild(blocked);
     }
-    const tag = document.createElement('span');
-    tag.className = `status-tag ${tone}`;
-    tag.textContent = tagText;
-    foot.appendChild(tag);
+    const saidInFoot = tagText === 'Used up' && mode !== 'dailyTime' && t.opensUsed >= opens;
+    if (tagText !== 'On track' && tagText !== 'Blocked' && !saidInFoot) {
+      const tag = document.createElement('span');
+      tag.className = `status-tag ${tone}`;
+      tag.textContent = tagText;
+      foot.appendChild(tag);
+    }
 
-    const quickStep = typeof tightenStepFor === 'function' ? tightenStepFor(t.entry) : null;
-    if (quickStep) {
-      const lessBtn = document.createElement('button');
-      lessBtn.type = 'button';
-      lessBtn.className = 'quick-less-btn';
-      lessBtn.textContent = quickStep.label;
-      lessBtn.setAttribute('aria-label', `Less time on ${t.label}: ${quickStep.label}`);
-      lessBtn.addEventListener('click', () => {
-        lessBtn.disabled = true;
-        quickTightenFromToday(t.id, t.kind === 'App', quickStep.next).catch(() => { lessBtn.disabled = false; });
-      });
-      foot.appendChild(lessBtn);
+    if (t.worthwhileMinutes > 0 || t.leisureMinutes > 0) {
+      const extraBits = [];
+      if (t.worthwhileMinutes > 0) extraBits.push(`${t.worthwhileMinutes} min study`);
+      if (t.leisureMinutes > 0) extraBits.push(`${t.leisureMinutes} min planned`);
+      const extraNote = document.createElement('span');
+      extraNote.className = 'today-nonwaste-note';
+      extraNote.textContent = extraBits.join(', ');
+      foot.appendChild(extraNote);
     }
 
     li.append(name, meter, fig, foot);
@@ -1874,8 +2347,8 @@ function renderTodayTargets(summary, config) {
     const names = idle.map(t => t.label);
     const shown = names.slice(0, 6).join(', ') + (names.length > 6 ? ` and ${names.length - 6} more` : '');
     quiet.textContent = active.length
-      ? `No time yet today: ${shown}.`
-      : `No time on anything on your list yet today: ${shown}. Nice.`;
+      ? `Not used today: ${shown}`
+      : `No time used today: ${shown}`;
   }
 
   const nudgeWrap = document.getElementById('today-stepdown-nudges');
@@ -1888,7 +2361,7 @@ function renderTodayTargets(summary, config) {
       for (const t of targets) {
         if (dismissedStepDownTargets.has(t.id)) continue;
         const series = perTargetWeek[t.id] || Array(completedDays).fill(0);
-        const suggestion = stepDownSuggestion(t.entry, series);
+        const suggestion = !neverOpens(t.entry) && stepDownSuggestion(t.entry, series);
         if (suggestion) nudges.push({ target: t, suggestion });
       }
     }
@@ -1899,22 +2372,22 @@ function renderTodayTargets(summary, config) {
       const copy = document.createElement('p');
       copy.className = 'stepdown-nudge-text';
       copy.textContent = suggestion.maxUsed === 0
-        ? `You haven\u2019t used ${t.label} in the last ${suggestion.days} days (allowed ${suggestion.allowed} min/day). Ready to step it down?`
-        : `Your highest day on ${t.label} lately was ${suggestion.maxUsed} min out of ${suggestion.allowed}. Step down to ${suggestion.label}?`;
+        ? `${t.label} unused for ${suggestion.days} days.`
+        : `${t.label} stayed under ${suggestion.maxUsed} min.`;
       const actions = document.createElement('div');
       actions.className = 'stepdown-nudge-actions';
       const applyBtn = document.createElement('button');
       applyBtn.type = 'button';
-      applyBtn.className = 'quick-less-btn';
-      applyBtn.textContent = `Step down to ${suggestion.label}`;
+      applyBtn.className = 'secondary stepdown-apply-btn';
+      applyBtn.textContent = `Set to ${suggestion.label}`;
       applyBtn.addEventListener('click', () => {
         applyBtn.disabled = true;
         quickTightenFromToday(t.id, t.kind === 'App', suggestion.next).catch(() => { applyBtn.disabled = false; });
       });
       const dismissBtn = document.createElement('button');
       dismissBtn.type = 'button';
-      dismissBtn.className = 'stepdown-dismiss-btn';
-      dismissBtn.textContent = 'Not now';
+      dismissBtn.className = 'secondary stepdown-dismiss-btn';
+      dismissBtn.textContent = 'Dismiss';
       dismissBtn.addEventListener('click', () => {
         dismissedStepDownTargets.add(t.id);
         box.remove();
@@ -1959,6 +2432,7 @@ function removeDomain(d) {
     onApproved: async () => {
       const state = await getConfig();
       renderDomains(state.blockedDomains || [], state.domainLimits || {}, state.serviceReasons || {});
+      renderPlannedEventsCard(state);
     }
   });
 }
@@ -1984,6 +2458,7 @@ async function addApp(app) {
     labels[app.packageName] = app.label;
     await sendBg({ action: 'saveSettings', config: { blockedApps: apps, appLimits: limits, appLabels: labels } });
     renderApps(apps, limits, labels, state.serviceReasons || {});
+    renderPlannedEventsCard({ ...state, blockedApps: apps, appLimits: limits, appLabels: labels });
   }
 }
 
@@ -1999,25 +2474,43 @@ function removeApp(pkg, label) {
     onApproved: async () => {
       const state = await getConfig();
       renderApps(state.blockedApps || [], state.appLimits || {}, state.appLabels || {}, state.serviceReasons || {});
+      renderPlannedEventsCard(state);
     }
   });
 }
 
 // Android only: the accessibility service is what reads the screen, so the
 // browser builds (whose page reading is part of what an extension does) have
-// no switch to show.
+// no switch to show. Turning it ON opens the full-screen Accessibility
+// disclosure rather than saving directly; the switch reflects the saved value
+// once MainActivity dispatches intention:consent.
 function wireCoachReadsScreen(state) {
   const card = document.getElementById('screen-read-card');
   const btn = document.getElementById('coach-reads-screen-btn');
   if (!card || !btn) return;
   card.hidden = false;
-  let enabled = state.coachReadsScreen === true;
-  btn.setAttribute('aria-checked', String(enabled));
+  btn.setAttribute('aria-checked', String(state.coachReadsScreen === true));
   bindOnce('coach-reads-screen-btn', 'click', async () => {
-    enabled = !enabled;
-    btn.setAttribute('aria-checked', String(enabled));
-    await sendBg({ action: 'saveSettings', config: { coachReadsScreen: enabled } });
+    const currentlyOn = btn.getAttribute('aria-checked') === 'true';
+    if (currentlyOn) {
+      btn.setAttribute('aria-checked', 'false');
+      await sendBg({ action: 'saveSettings', config: { coachReadsScreen: false } });
+      return;
+    }
+    if (window.intentionApps && typeof window.intentionApps.openAccessibilityDisclosure === 'function') {
+      window.intentionApps.openAccessibilityDisclosure();
+      return;
+    }
+    btn.setAttribute('aria-checked', 'true');
+    await sendBg({ action: 'saveSettings', config: { coachReadsScreen: true } });
   });
+  if (!boundOnce.has('coach-reads-screen-btn:consent')) {
+    boundOnce.add('coach-reads-screen-btn:consent');
+    window.addEventListener('intention:consent', async () => {
+      const fresh = await getConfig();
+      if (fresh) btn.setAttribute('aria-checked', String(fresh.coachReadsScreen === true));
+    });
+  }
 }
 
 function wireAndroidNewAppPrompt(state) {
@@ -2094,12 +2587,13 @@ function renderApps(apps, limits = {}, labels = {}, serviceReasons = {}) {
   const list = document.getElementById('app-list');
   list.innerHTML = '';
   if (!apps.length) {
-    renderEmptyList(list, 'No apps blocked yet. Tap "+ Add app" and it suggests a few.');
+    renderEmptyList(list, 'No apps blocked yet.');
     return;
   }
   const rerender = async () => {
     const state = await getConfig();
     renderApps(state.blockedApps || [], state.appLimits || {}, state.appLabels || {}, state.serviceReasons || {});
+    renderPendingChanges(state);
   };
   for (const pkg of apps) {
     const name = labels[pkg] || pkg;
@@ -2108,7 +2602,6 @@ function renderApps(apps, limits = {}, labels = {}, serviceReasons = {}) {
     const { li, fields } = buildBlockedRow({
       target: pkg,
       label: name,
-      headExtra: buildQuickLessButton({ target: pkg, label: name, limitInfo, kind: ROW_KINDS.app, rerender }),
       onRemove: () => removeApp(pkg, labels[pkg])
     });
 
@@ -2192,7 +2685,7 @@ function renderUsageTotals(entries, appIcons) {
     return;
   }
   const grandTotal = targets.reduce((sum, target) => sum + target.minutes, 0);
-  totalEl.textContent = `${formatUsageMinutes(grandTotal)} total in the last 30 days`;
+  totalEl.textContent = `${formatUsageMinutes(grandTotal)} in total`;
   totalEl.hidden = false;
   for (const target of targets) {
     const li = document.createElement('li');
@@ -2208,11 +2701,25 @@ function renderUsageTotals(entries, appIcons) {
   }
 }
 
+// Nothing recorded and nothing on the list: the history card has nothing to
+// say. It stays if it is asking for Usage Access.
+function hideEmptyUsageCard(entries) {
+  const card = document.getElementById('usage-log-card');
+  if (!card) return;
+  const listed = lastKnownBlocked.domains.length + lastKnownBlocked.apps.length;
+  const access = document.getElementById('usage-log-access');
+  card.hidden = !listed && !(entries || []).length && (!access || access.hidden);
+}
+
 function renderUsageLog(entries, appIcons) {
   const list = document.getElementById('usage-log-list');
   const more = document.getElementById('usage-log-more');
   list.textContent = '';
   renderUsageTotals(entries, appIcons);
+  // Browsers only. The apps' web views have nothing to receive a download, and
+  // a phone's app minutes come from the system rather than from here.
+  const csvBtn = document.getElementById('usage-csv-btn');
+  if (csvBtn) csvBtn.hidden = !entries || !entries.length || HAS_APP_BLOCKING || HAS_IOS_APP_BLOCKING || HAS_SAFARI_EXTENSION;
   if (!entries || !entries.length) {
     const li = document.createElement('li');
     li.className = 'muted history-empty';
@@ -2242,7 +2749,7 @@ function renderUsageLog(entries, appIcons) {
     date.textContent = formatLogDate(day.date);
     const items = document.createElement('span');
     items.className = 'history-items';
-    items.textContent = day.items.map(e => `${e.label || e.domain} ${e.minutes}m`).join(' · ');
+    items.textContent = day.items.map(e => `${e.label || e.domain} ${e.minutes}m`).join(', ');
     const total = document.createElement('span');
     total.className = 'history-total';
     total.textContent = `${day.total} min`;
@@ -2327,12 +2834,615 @@ async function refreshUsageLog(state) {
 
   entries.sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : b.minutes - a.minutes));
   renderUsageLog(entries, appIcons);
+  hideEmptyUsageCard(entries);
   if (iosReportNote) {
     const li = document.createElement('li');
     li.className = 'muted history-empty';
     li.textContent = iosReportNote;
     document.getElementById('usage-log-list').appendChild(li);
   }
+}
+
+// ---- Planned events (P1.6) -------------------------------------------------
+//
+// Pre-declared leisure or scheduled events (minimum 3 hours' notice, up to 3 a
+// week). Cancelling an event is immediate; scheduling enforces the lead time
+// and weekly cap in background.js via rules.js.
+
+function defaultPlannedDateTimeInputs() {
+  const target = new Date(Date.now() + (DEFAULT_PLANNED_EVENT_LEAD_MINUTES + 60) * 60000);
+  target.setMinutes(Math.ceil(target.getMinutes() / 15) * 15, 0, 0);
+  const pad = n => String(n).padStart(2, '0');
+  return {
+    date: `${target.getFullYear()}-${pad(target.getMonth() + 1)}-${pad(target.getDate())}`,
+    time: `${pad(target.getHours())}:${pad(target.getMinutes())}`
+  };
+}
+
+function formatPlannedWindow(startAt, endAt) {
+  const s = new Date(startAt);
+  const e = new Date(endAt);
+  const day = s.toLocaleDateString(undefined, { weekday: 'short', day: 'numeric', month: 'short' });
+  const startStr = s.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+  const endStr = e.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+  return `${day} · ${startStr}–${endStr}`;
+}
+
+function renderPlannedEventsCard(state) {
+  const list = document.getElementById('planned-events-list');
+  const targetsWrap = document.getElementById('planned-event-targets');
+  if (!list || !targetsWrap) return;
+
+  const now = Date.now();
+  const labels = (state && state.appLabels) || {};
+  const events = sanitizePlannedEvents((state && state.plannedEvents) || [], { now })
+    .filter(ev => ev.endAt > now);
+
+  list.textContent = '';
+  if (!events.length) {
+    const empty = document.createElement('li');
+    empty.className = 'muted planned-events-empty';
+    empty.textContent = 'No upcoming planned events.';
+    list.appendChild(empty);
+  } else {
+    for (const ev of events) {
+      const li = document.createElement('li');
+      li.className = 'planned-event-item';
+      const active = now >= ev.startAt && now < ev.endAt;
+
+      const info = document.createElement('div');
+      info.className = 'planned-event-info';
+
+      const top = document.createElement('div');
+      top.className = 'planned-event-top';
+      const titleEl = document.createElement('strong');
+      titleEl.textContent = ev.title;
+      top.appendChild(titleEl);
+      if (active) {
+        const badge = document.createElement('span');
+        badge.className = 'status-tag ok';
+        badge.textContent = 'Active now';
+        top.appendChild(badge);
+      }
+
+      const meta = document.createElement('div');
+      meta.className = 'planned-event-meta';
+      const targetNames = ev.targets.map(t => labels[t] || t).join(', ');
+      meta.textContent = `${formatPlannedWindow(ev.startAt, ev.endAt)} · ${targetNames}`;
+
+      info.append(top, meta);
+
+      const cancelBtn = document.createElement('button');
+      cancelBtn.type = 'button';
+      cancelBtn.className = 'secondary planned-event-cancel';
+      cancelBtn.textContent = 'Cancel';
+      cancelBtn.setAttribute('aria-label', `Cancel planned event ${ev.title}`);
+      cancelBtn.addEventListener('click', async () => {
+        cancelBtn.disabled = true;
+        await sendBg({ action: 'removePlannedEvent', id: ev.id });
+        renderPlannedEventsCard(await getConfig());
+        setStatus('planned-event-status', 'Planned event cancelled.', 'success');
+      });
+
+      li.append(info, cancelBtn);
+      list.appendChild(li);
+    }
+  }
+
+  // Remember already-checked boxes across re-renders so user picks aren't wiped.
+  const checked = new Set(
+    [...targetsWrap.querySelectorAll('input[type="checkbox"]:checked')].map(el => el.value)
+  );
+  targetsWrap.textContent = '';
+
+  const targetChoices = [
+    ...((state && state.blockedDomains) || []).map(d => ({ id: d, label: d })),
+    ...(HAS_APP_BLOCKING ? ((state && state.blockedApps) || []).map(p => ({ id: p, label: labels[p] || p })) : [])
+  ];
+  if (!targetChoices.length) {
+    const note = document.createElement('p');
+    note.className = 'muted planned-targets-empty';
+    note.textContent = 'Add a blocked website or app first.';
+    targetsWrap.appendChild(note);
+  } else {
+    for (const choice of targetChoices) {
+      const wrap = document.createElement('label');
+      wrap.className = 'planned-target-chip';
+      const box = document.createElement('input');
+      box.type = 'checkbox';
+      box.value = choice.id;
+      box.checked = checked.has(choice.id);
+      const span = document.createElement('span');
+      span.textContent = choice.label;
+      wrap.append(box, span);
+      targetsWrap.appendChild(wrap);
+    }
+  }
+
+  const dateInput = document.getElementById('planned-event-date');
+  const startInput = document.getElementById('planned-event-start');
+  const durationSelect = document.getElementById('planned-event-duration');
+  if (durationSelect && typeof durationSelect.setOptions !== 'function') {
+    createCustomSelect(durationSelect, {
+      options: [
+        ['30', '30 min'],
+        ['60', '1 hour'],
+        ['90', '1 hr 30 min'],
+        ['120', '2 hours'],
+        ['180', '3 hours'],
+        ['240', '4 hours']
+      ],
+      value: '120',
+      ariaLabel: 'Duration'
+    });
+  }
+  if (dateInput && startInput && !dateInput.value && !startInput.value) {
+    const def = defaultPlannedDateTimeInputs();
+    dateInput.value = def.date;
+    startInput.value = def.time;
+  }
+}
+
+function wirePlannedEventsCard() {
+  bindOnce('add-planned-event-btn', 'click', async () => {
+    const titleInput = document.getElementById('planned-event-title');
+    const dateInput = document.getElementById('planned-event-date');
+    const startInput = document.getElementById('planned-event-start');
+    const durationSelect = document.getElementById('planned-event-duration');
+    const targetsWrap = document.getElementById('planned-event-targets');
+    const btn = document.getElementById('add-planned-event-btn');
+    if (!titleInput || !dateInput || !startInput || !durationSelect || !targetsWrap) return;
+
+    const title = titleInput.value.trim();
+    const dateParts = String(dateInput.value || '').split('-').map(Number);
+    const timeParts = String(startInput.value || '').split(':').map(Number);
+    if (dateParts.length !== 3 || timeParts.length < 2 || dateParts.some(Number.isNaN) || timeParts.some(Number.isNaN)) {
+      setStatus('planned-event-status', 'Choose a date and start time.', 'error');
+      return;
+    }
+    const startAt = new Date(dateParts[0], dateParts[1] - 1, dateParts[2], timeParts[0], timeParts[1], 0, 0).getTime();
+    const durationMins = Number(durationSelect.value) || 120;
+    const endAt = startAt + durationMins * 60000;
+    const targets = [...targetsWrap.querySelectorAll('input[type="checkbox"]:checked')].map(el => el.value);
+
+    if (btn) btn.disabled = true;
+    try {
+      const res = await sendBg({
+        action: 'addPlannedEvent',
+        event: { title, startAt, endAt, targets, kind: 'leisure' }
+      });
+      if (!res || res.error) {
+        setStatus('planned-event-status', (res && res.error) || 'Could not schedule planned event.', 'error');
+        return;
+      }
+      titleInput.value = '';
+      targetsWrap.querySelectorAll('input[type="checkbox"]').forEach(el => { el.checked = false; });
+      renderPlannedEventsCard(await getConfig());
+      setStatus('planned-event-status', 'Planned event scheduled.', 'success');
+    } finally {
+      if (btn) btn.disabled = false;
+    }
+  });
+}
+
+// ---- Focus Mode + Pomodoro + Focus Stats (P2.2) -------------------------
+
+let focusTickInterval = null;
+let focusEarlyExitReadyAt = 0;
+let focusDraftKind = 'timer';
+let focusDraftMode = 'blocklist';
+let focusCurrentSession = null;
+
+function stopFocusTick() {
+  if (focusTickInterval != null) {
+    clearInterval(focusTickInterval);
+    focusTickInterval = null;
+  }
+}
+
+function updateFocusDraftVisibility() {
+  const timerBtn = document.getElementById('focus-kind-timer');
+  const pomoBtn = document.getElementById('focus-kind-pomodoro');
+  const blockBtn = document.getElementById('focus-mode-blocklist');
+  const allowBtn = document.getElementById('focus-mode-allowlist');
+  const timerFields = document.getElementById('focus-timer-fields');
+  const pomoFields = document.getElementById('focus-pomodoro-fields');
+  const allowWrap = document.getElementById('focus-allowlist-wrap');
+  if (timerBtn) {
+    timerBtn.classList.toggle('selected', focusDraftKind === 'timer');
+    timerBtn.setAttribute('aria-pressed', String(focusDraftKind === 'timer'));
+  }
+  if (pomoBtn) {
+    pomoBtn.classList.toggle('selected', focusDraftKind === 'pomodoro');
+    pomoBtn.setAttribute('aria-pressed', String(focusDraftKind === 'pomodoro'));
+  }
+  if (blockBtn) {
+    blockBtn.classList.toggle('selected', focusDraftMode === 'blocklist');
+    blockBtn.setAttribute('aria-pressed', String(focusDraftMode === 'blocklist'));
+  }
+  if (allowBtn) {
+    allowBtn.classList.toggle('selected', focusDraftMode === 'allowlist');
+    allowBtn.setAttribute('aria-pressed', String(focusDraftMode === 'allowlist'));
+  }
+  if (timerFields) timerFields.hidden = focusDraftKind !== 'timer';
+  if (pomoFields) pomoFields.hidden = focusDraftKind !== 'pomodoro';
+  if (allowWrap) allowWrap.hidden = focusDraftMode !== 'allowlist';
+}
+
+function updateFocusEarlyExitButton() {
+  const confirmBtn = document.getElementById('focus-early-exit-confirm');
+  const reasonInput = document.getElementById('focus-early-exit-reason');
+  if (!confirmBtn) return;
+  const session = focusCurrentSession;
+  if (!session) return;
+  if (session.phase === 'break') {
+    confirmBtn.disabled = false;
+    confirmBtn.textContent = 'Stop Pomodoro';
+    return;
+  }
+  const remSec = focusEarlyExitReadyAt ? Math.max(0, Math.ceil((focusEarlyExitReadyAt - Date.now()) / 1000)) : FOCUS_EARLY_EXIT_WAIT_SECONDS;
+  if (remSec > 0) {
+    confirmBtn.disabled = true;
+    confirmBtn.textContent = `Wait ${remSec}s\u2026`;
+    return;
+  }
+  const reason = (reasonInput && reasonInput.value.trim()) || '';
+  confirmBtn.disabled = reason.length < 3;
+  confirmBtn.textContent = 'End focus session';
+}
+
+function renderFocusCard(state) {
+  const idleView = document.getElementById('focus-idle-view');
+  const runningView = document.getElementById('focus-running-view');
+  const presetSelect = document.getElementById('focus-preset-select');
+  const statsWrap = document.getElementById('focus-stats-wrap');
+  const statsSummary = document.getElementById('focus-stats-summary');
+  const historyList = document.getElementById('focus-history-list');
+  if (!idleView || !runningView) return;
+
+  const now = Date.now();
+  const session = typeof getFocusState === 'function' ? getFocusState(state && state.focusSession, now) : (state && state.focusSession);
+  focusCurrentSession = session || null;
+
+  if (presetSelect) {
+    const presets = sanitizeFocusPresets(state && state.focusPresets);
+    const options = [['', 'Custom'], ...presets.map((p, idx) => [String(idx), p.name])];
+    const applyPreset = (val) => {
+      if (val === '') return;
+      const preset = presets[Number(val)];
+      if (!preset) return;
+      focusDraftKind = preset.kind === 'pomodoro' ? 'pomodoro' : 'timer';
+      focusDraftMode = preset.mode === 'allowlist' ? 'allowlist' : 'blocklist';
+      const durIn = document.getElementById('focus-duration-input');
+      const workIn = document.getElementById('focus-work-input');
+      const breakIn = document.getElementById('focus-break-input');
+      const roundsIn = document.getElementById('focus-rounds-input');
+      const allowIn = document.getElementById('focus-allowlist-input');
+      const labelIn = document.getElementById('focus-label-input');
+      if (durIn && preset.durationMinutes) durIn.value = String(preset.durationMinutes);
+      if (workIn && preset.workMinutes) workIn.value = String(preset.workMinutes);
+      if (breakIn && preset.breakMinutes) breakIn.value = String(preset.breakMinutes);
+      if (roundsIn && preset.rounds) roundsIn.value = String(preset.rounds);
+      if (allowIn && Array.isArray(preset.allowedDomains)) allowIn.value = preset.allowedDomains.join(', ');
+      if (labelIn) labelIn.value = preset.name;
+      updateFocusDraftVisibility();
+    };
+    if (typeof presetSelect.setOptions === 'function') {
+      presetSelect.setOptions(options, presetSelect.value || '');
+      presetSelect.setOnChange(applyPreset);
+    } else {
+      createCustomSelect(presetSelect, {
+        options,
+        value: '',
+        ariaLabel: 'Focus preset',
+        onChange: applyPreset
+      });
+    }
+  }
+
+  const stats = (state && state.focusStats) || summarizeFocusStats([], now);
+  if (statsWrap && statsSummary && historyList) {
+    const hasStats = stats.weekMinutes > 0 || stats.totalCompletedSessions > 0 || stats.totalEarlyExits > 0 || (stats.recent && stats.recent.length > 0);
+    statsWrap.hidden = !hasStats;
+    if (hasStats) {
+      statsSummary.textContent = `Today ${stats.todayMinutes} min, week ${stats.weekMinutes} min, ${stats.totalCompletedSessions} completed`;
+      historyList.textContent = '';
+      for (const item of (stats.recent || []).slice(0, 4)) {
+        const li = document.createElement('li');
+        li.className = 'focus-history-item';
+        const tag = item.outcome === 'completed' ? 'Completed' : 'Ended early';
+        const roundsStr = item.kind === 'pomodoro' ? ` (${item.roundsCompleted}/${item.roundsPlanned} rounds)` : '';
+        li.textContent = `${item.label}, ${item.completedMinutes} min${roundsStr} — ${tag}`;
+        historyList.appendChild(li);
+      }
+    }
+  }
+
+  stopFocusTick();
+  document.getElementById('focus-card')?.classList.toggle('is-running', !!session);
+  const optionsBtn = document.getElementById('focus-options-btn');
+  if (optionsBtn) optionsBtn.hidden = !!session;
+  if (!session) {
+    idleView.hidden = false;
+    runningView.hidden = true;
+    focusEarlyExitReadyAt = 0;
+    const exitPanel = document.getElementById('focus-early-exit-panel');
+    if (exitPanel) exitPanel.hidden = true;
+    updateFocusDraftVisibility();
+    return;
+  }
+
+  idleView.hidden = true;
+  runningView.hidden = false;
+  const phaseLine = document.getElementById('focus-phase-line');
+  const countdownEl = document.getElementById('focus-countdown');
+  const runningMeta = document.getElementById('focus-running-meta');
+  const skipBreakBtn = document.getElementById('focus-skip-break-btn');
+  const endEarlyToggle = document.getElementById('focus-end-early-toggle');
+  const isBreak = session.phase === 'break';
+
+  if (phaseLine) {
+    phaseLine.textContent = session.kind === 'pomodoro'
+      ? `${isBreak ? 'Break' : 'Focusing'} · Round ${session.currentRound} of ${session.rounds}`
+      : 'Focusing';
+  }
+  if (runningMeta) {
+    const modeDesc = session.mode === 'allowlist'
+      ? (session.allowedDomains.length ? `Allowlist (${session.allowedDomains.join(', ')})` : 'Allowlist (all blocked)')
+      : 'Blocking your list';
+    runningMeta.textContent = isBreak
+      ? `${session.label}, break before round ${Math.min(session.rounds, session.currentRound + 1)}.`
+      : `${session.label}. ${modeDesc}.`;
+  }
+  if (skipBreakBtn) skipBreakBtn.hidden = !isBreak;
+  if (endEarlyToggle) endEarlyToggle.textContent = isBreak ? 'Stop Pomodoro' : 'End early';
+
+  const paintCountdown = () => {
+    const rem = Math.max(0, Number(session.endsAt) - Date.now());
+    if (countdownEl) countdownEl.textContent = formatFocusCountdown(rem);
+    const exitPanel = document.getElementById('focus-early-exit-panel');
+    if (exitPanel && !exitPanel.hidden) updateFocusEarlyExitButton();
+    if (rem <= 0) {
+      stopFocusTick();
+      sendBg({ action: 'getFocusState' }).then((fresh) => {
+        if (fresh) renderFocusCard(fresh);
+      }).catch(() => {});
+    }
+  };
+  paintCountdown();
+  focusTickInterval = setInterval(paintCountdown, 1000);
+}
+
+function wireFocusCard() {
+  bindOnce('focus-options-btn', 'click', () => {
+    const panel = document.getElementById('focus-options');
+    panel.hidden = !panel.hidden;
+    const btn = document.getElementById('focus-options-btn');
+    btn.setAttribute('aria-expanded', String(!panel.hidden));
+    // Closed, the button still says when Start would do something unusual.
+    const allowlist = document.getElementById('focus-mode-allowlist').classList.contains('selected');
+    btn.textContent = panel.hidden && allowlist ? 'Options (allowlist)' : 'Options';
+  });
+  bindOnce('focus-kind-timer', 'click', () => {
+    focusDraftKind = 'timer';
+    updateFocusDraftVisibility();
+  });
+  bindOnce('focus-kind-pomodoro', 'click', () => {
+    focusDraftKind = 'pomodoro';
+    updateFocusDraftVisibility();
+  });
+  bindOnce('focus-mode-blocklist', 'click', () => {
+    focusDraftMode = 'blocklist';
+    updateFocusDraftVisibility();
+  });
+  bindOnce('focus-mode-allowlist', 'click', () => {
+    focusDraftMode = 'allowlist';
+    updateFocusDraftVisibility();
+  });
+
+  bindOnce('focus-start-btn', 'click', async () => {
+    const btn = document.getElementById('focus-start-btn');
+    const durIn = document.getElementById('focus-duration-input');
+    const workIn = document.getElementById('focus-work-input');
+    const breakIn = document.getElementById('focus-break-input');
+    const roundsIn = document.getElementById('focus-rounds-input');
+    const allowIn = document.getElementById('focus-allowlist-input');
+    const labelIn = document.getElementById('focus-label-input');
+    if (btn) btn.disabled = true;
+    try {
+      const res = await sendBg({
+        action: 'startFocusSession',
+        config: {
+          kind: focusDraftKind,
+          mode: focusDraftMode,
+          durationMinutes: Number(durIn && durIn.value) || 45,
+          workMinutes: Number(workIn && workIn.value) || 25,
+          breakMinutes: Number(breakIn && breakIn.value) || 5,
+          rounds: Number(roundsIn && roundsIn.value) || 4,
+          allowedDomains: allowIn ? allowIn.value : '',
+          label: labelIn ? labelIn.value.trim() : ''
+        }
+      });
+      if (!res || res.error) {
+        setStatus('focus-status', (res && res.error) || 'Could not start focus mode.', 'error');
+        return;
+      }
+      renderFocusCard(res);
+      setStatus('focus-status', 'Focus mode started.', 'success');
+    } finally {
+      if (btn) btn.disabled = false;
+    }
+  });
+
+  bindOnce('focus-skip-break-btn', 'click', async () => {
+    const res = await sendBg({ action: 'skipFocusBreak' });
+    if (res && res.ok) {
+      renderFocusCard(res);
+      setStatus('focus-status', 'Next focus round started.', 'success');
+    }
+  });
+
+  bindOnce('focus-end-early-toggle', 'click', async () => {
+    if (focusCurrentSession && focusCurrentSession.phase === 'break') {
+      const res = await sendBg({ action: 'stopFocusSession', reason: 'Ended during break' });
+      if (res && res.ok) {
+        renderFocusCard(res);
+        setStatus('focus-status', 'Pomodoro stopped.', 'success');
+      }
+      return;
+    }
+    const panel = document.getElementById('focus-early-exit-panel');
+    const reasonInput = document.getElementById('focus-early-exit-reason');
+    if (!panel) return;
+    panel.hidden = false;
+    focusEarlyExitReadyAt = Date.now() + FOCUS_EARLY_EXIT_WAIT_SECONDS * 1000;
+    updateFocusEarlyExitButton();
+    try {
+      const res = await sendBg({ action: 'requestFocusEarlyExit' });
+      if (res && Number.isFinite(Number(res.readyAt))) {
+        focusEarlyExitReadyAt = Number(res.readyAt);
+        updateFocusEarlyExitButton();
+      }
+    } catch (e) {}
+    if (reasonInput) reasonInput.focus();
+  });
+
+  bindOnce('focus-early-exit-reason', 'input', () => {
+    updateFocusEarlyExitButton();
+  });
+
+  bindOnce('focus-early-exit-confirm', 'click', async () => {
+    const reasonInput = document.getElementById('focus-early-exit-reason');
+    const confirmBtn = document.getElementById('focus-early-exit-confirm');
+    const reason = (reasonInput && reasonInput.value.trim()) || '';
+    if (confirmBtn) confirmBtn.disabled = true;
+    try {
+      const res = await sendBg({ action: 'stopFocusSession', reason });
+      if (!res || res.error) {
+        setStatus('focus-status', (res && res.error) || 'Could not end focus early.', 'error');
+        updateFocusEarlyExitButton();
+        return;
+      }
+      if (reasonInput) reasonInput.value = '';
+      const panel = document.getElementById('focus-early-exit-panel');
+      if (panel) panel.hidden = true;
+      renderFocusCard(res);
+      setStatus('focus-status', 'Focus session ended early and logged.', 'success');
+    } catch (e) {
+      updateFocusEarlyExitButton();
+    }
+  });
+}
+
+// ---- Automatic YouTube check & study pass cap (P1.4, P3.2) ----------------
+
+const STUDY_PASS_CAP_OPTIONS = [
+  ['60', '60 min'],
+  ['90', '90 min'],
+  ['120', '120 min'],
+  ['150', '150 min (default)'],
+  ['180', '180 min'],
+  ['240', '240 min']
+];
+
+function renderAutoJudgeCard(state) {
+  const btn = document.getElementById('auto-judge-yt-btn');
+  const capSelect = document.getElementById('study-pass-cap-select');
+  const spBtn = document.getElementById('study-player-enabled-btn');
+  if (btn) btn.setAttribute('aria-checked', String(state?.autoJudgeYouTube === true));
+  if (capSelect) {
+    const cap = normalizeStudyPassCap(state?.studyPassCapMinutes);
+    const val = STUDY_PASS_CAP_OPTIONS.some(([v]) => Number(v) === cap)
+      ? String(cap)
+      : String(DEFAULT_STUDY_PASS_CAP_MINUTES);
+    if (typeof capSelect.setOptions === 'function') {
+      capSelect.setOptions(STUDY_PASS_CAP_OPTIONS, val);
+    } else {
+      createCustomSelect(capSelect, {
+        options: STUDY_PASS_CAP_OPTIONS,
+        value: val,
+        ariaLabel: 'Maximum study pass length'
+      });
+    }
+  }
+  if (spBtn) {
+    spBtn.hidden = !window.intentionApps;
+    spBtn.setAttribute('aria-checked', String(state?.studyPlayerEnabled !== false));
+  }
+}
+
+function wireAutoJudgeCard() {
+  bindOnce('study-player-enabled-btn', 'click', async () => {
+    const state = await getConfig();
+    const cur = state?.studyPlayerEnabled !== false;
+    if (cur) {
+      await sendBg({ action: 'saveSettings', config: { studyPlayerEnabled: false } });
+      renderAutoJudgeCard(await getConfig());
+      setStatus('auto-judge-status', 'Watch with Intention turned off.', 'success');
+      return;
+    }
+    requestLoosening({
+      changeType: 'enable_study_player',
+      domain: null,
+      currentValue: false,
+      newValue: true,
+      title: 'Turn Watch with Intention back on?',
+      subtitle: 'Re-enabling lets shared YouTube links open in Intention\u2019s in-app player under your normal judging and pass rules.',
+      onApproved: async () => {
+        renderAutoJudgeCard(await getConfig());
+        setStatus('auto-judge-status', 'Watch with Intention turned on.', 'success');
+      }
+    });
+  });
+
+  bindOnce('auto-judge-yt-btn', 'click', async () => {
+    const state = await getConfig();
+    const cur = state?.autoJudgeYouTube === true;
+    if (cur) {
+      await sendBg({ action: 'saveSettings', config: { autoJudgeYouTube: false } });
+      renderAutoJudgeCard(await getConfig());
+      setStatus('auto-judge-status', 'Automatic YouTube checking turned off.', 'success');
+      return;
+    }
+    requestLoosening({
+      changeType: 'enable_auto_judge_youtube',
+      domain: null,
+      currentValue: false,
+      newValue: true,
+      title: 'Turn on automatic YouTube checking?',
+      subtitle: 'Blocked YouTube videos\u2019 details and your study notes will be sent to an AI model, so lectures can open with a 1-tap study pass without talking to the coach first.',
+      onApproved: async () => {
+        renderAutoJudgeCard(await getConfig());
+        setStatus('auto-judge-status', 'Automatic YouTube checking turned on.', 'success');
+      }
+    });
+  });
+
+  bindOnce('study-pass-cap-select', 'change', async (e) => {
+    const select = e.target;
+    const state = await getConfig();
+    const cur = normalizeStudyPassCap(state?.studyPassCapMinutes);
+    const next = normalizeStudyPassCap(select.value);
+    if (next <= cur) {
+      await sendBg({ action: 'saveSettings', config: { studyPassCapMinutes: next } });
+      renderAutoJudgeCard(await getConfig());
+      setStatus('auto-judge-status', `Maximum study pass set to ${next} min.`, 'success');
+      return;
+    }
+    select.value = String(cur);
+    requestLoosening({
+      changeType: 'increase_study_pass_cap',
+      domain: null,
+      currentValue: cur,
+      newValue: next,
+      title: `Raise maximum study pass to ${next} min?`,
+      subtitle: `Currently capped at ${cur} min per video.`,
+      onApproved: async () => {
+        renderAutoJudgeCard(await getConfig());
+        setStatus('auto-judge-status', `Maximum study pass set to ${next} min.`, 'success');
+      }
+    });
+  });
 }
 
 // Shared by the coach and settings-gate modals below.
@@ -2356,6 +3466,7 @@ function addRetryButton(container, onRetry) {
 
 function setStatus(id, text, variant = '') {
   const el = document.getElementById(id);
+  if (!el) return;
   el.textContent = text;
   el.className = 'status ' + variant;
   // Confirmations can disappear on their own — the user saw the thing they

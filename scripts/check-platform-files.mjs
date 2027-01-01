@@ -26,7 +26,7 @@ const PLATFORMS = [
 
 // Non-script files every platform copy needs. The scripts themselves come out
 // of the manifests below.
-const ASSETS = ['options.html', 'coaching.html', 'content.css', 'options.css', 'tokens.css', 'paywall.css'];
+const ASSETS = ['options.html', 'coaching.html', 'study-player.html', 'content.css', 'options.css', 'tokens.css', 'paywall.css'];
 
 const contexts = scriptContexts(join(ROOT, 'shared'));
 const required = [...new Set([...Object.values(contexts).flat(), ...ASSETS])].sort();

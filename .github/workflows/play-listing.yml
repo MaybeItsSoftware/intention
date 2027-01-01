@@ -4,7 +4,8 @@ name: Update Google Play listing
 # (title, short and full description) to Google Play. Manual only: the release
 # workflow deliberately never touches the listing, so this is the one place
 # the repo copy becomes the live one. Images, screenshots and changelogs are
-# skipped — those stay edited in the Play console.
+# skipped — those stay edited in the Play console. The text is saved, never
+# sent for review: do that from Publishing overview in the Play console.
 
 on:
   workflow_dispatch:
@@ -56,4 +57,6 @@ jobs:
             --skip_upload_aab true \
             --skip_upload_images true \
             --skip_upload_screenshots true \
-            --skip_upload_changelogs true
+            --skip_upload_changelogs true \
+            --changes_not_sent_for_review true \
+            --rescue_changes_not_sent_for_review false

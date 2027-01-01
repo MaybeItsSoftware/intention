@@ -9,7 +9,11 @@
 /* Begin PBXBuildFile section */
 		AD10C0DE0000000000000A01 /* parts.js in Resources */ = {isa = PBXBuildFile; fileRef = 5375E5AA0000000000006000 /* parts.js */; };
 		AD10C0DE0000000000000A02 /* rules.js in Resources */ = {isa = PBXBuildFile; fileRef = 5375E5AA0000000000006001 /* rules.js */; };
+		355DC653A2CA1220DDDAA0E2 /* sync-merge.js in Resources */ = {isa = PBXBuildFile; fileRef = 922DD47FB9BE27CB5EF7DFAE /* sync-merge.js */; };
+		D2AF7C84255DAC86A08A49B6 /* account.js in Resources */ = {isa = PBXBuildFile; fileRef = DABF40779AE98A6D925E1122 /* account.js */; };
+		B0756E00D9CF6553B2FAF34D /* options-account.js in Resources */ = {isa = PBXBuildFile; fileRef = 15ABA37D99495F16A7E5C58B /* options-account.js */; };
 		AD10C0DE0000000000000A03 /* gate-ui.js in Resources */ = {isa = PBXBuildFile; fileRef = 5375E5AA0000000000006002 /* gate-ui.js */; };
+		57D1A7E20000000000002001 /* study-player.js in Resources */ = {isa = PBXBuildFile; fileRef = 57D1A7E20000000000002000 /* study-player.js */; };
 		AD10C0DE0000000000000A04 /* options-access.js in Resources */ = {isa = PBXBuildFile; fileRef = 5375E5AA0000000000006003 /* options-access.js */; };
 		AD10C0DE0000000000000A05 /* options-coach.js in Resources */ = {isa = PBXBuildFile; fileRef = 5375E5AA0000000000006004 /* options-coach.js */; };
 		AD10C0DE0000000000000A06 /* options-lists.js in Resources */ = {isa = PBXBuildFile; fileRef = 5375E5AA0000000000006005 /* options-lists.js */; };
@@ -26,6 +30,7 @@
 		AD10C0DE0000000000000A11 /* providers.js in Resources */ = {isa = PBXBuildFile; fileRef = 66B8D0762FE985EF00BC0D7F /* providers.js */; };
 		AD10C0DE0000000000000A12 /* billing.js in Resources */ = {isa = PBXBuildFile; fileRef = BB10C0DE000000000000FE01 /* billing.js */; };
 		AD10C0DE0000000000000A13 /* coaching.html in Resources */ = {isa = PBXBuildFile; fileRef = 66B8D1012FE985EF00BC0D7F /* coaching.html */; };
+		57D1A7E20000000000001001 /* study-player.html in Resources */ = {isa = PBXBuildFile; fileRef = 57D1A7E20000000000001000 /* study-player.html */; };
 		AD10C0DE0000000000000A14 /* coaching.js in Resources */ = {isa = PBXBuildFile; fileRef = 66B8D1042FE985EF00BC0D7F /* coaching.js */; };
 		AD10C0DE0000000000000A15 /* content.css in Resources */ = {isa = PBXBuildFile; fileRef = 66B8D06D2FE985EF00BC0D7F /* content.css */; };
 		AD10C0DE0000000000000A16 /* prompts.js in Resources */ = {isa = PBXBuildFile; fileRef = 66B8D06C2FE985EF00BC0D7F /* prompts.js */; };
@@ -37,7 +42,11 @@
 		AD10C0DE0000000000000B01 /* BackgroundJSHost.swift in Sources */ = {isa = PBXBuildFile; fileRef = B6E8DE891D3027AFE96FF98E /* BackgroundJSHost.swift */; };
 		5375E5AA0000000000007000 /* parts.js in Resources */ = {isa = PBXBuildFile; fileRef = 5375E5AA0000000000006000 /* parts.js */; };
 		5375E5AA0000000000007001 /* rules.js in Resources */ = {isa = PBXBuildFile; fileRef = 5375E5AA0000000000006001 /* rules.js */; };
+		464277E1A294B5C6676D4C5C /* sync-merge.js in Resources */ = {isa = PBXBuildFile; fileRef = 922DD47FB9BE27CB5EF7DFAE /* sync-merge.js */; };
+		0EE44BE350D790233300C71D /* account.js in Resources */ = {isa = PBXBuildFile; fileRef = DABF40779AE98A6D925E1122 /* account.js */; };
+		5EFDCEA20106CFCD8C345E57 /* options-account.js in Resources */ = {isa = PBXBuildFile; fileRef = 15ABA37D99495F16A7E5C58B /* options-account.js */; };
 		5375E5AA0000000000007002 /* gate-ui.js in Resources */ = {isa = PBXBuildFile; fileRef = 5375E5AA0000000000006002 /* gate-ui.js */; };
+		57D1A7E20000000000002002 /* study-player.js in Resources */ = {isa = PBXBuildFile; fileRef = 57D1A7E20000000000002000 /* study-player.js */; };
 		5375E5AA0000000000007003 /* options-access.js in Resources */ = {isa = PBXBuildFile; fileRef = 5375E5AA0000000000006003 /* options-access.js */; };
 		5375E5AA0000000000007004 /* options-coach.js in Resources */ = {isa = PBXBuildFile; fileRef = 5375E5AA0000000000006004 /* options-coach.js */; };
 		5375E5AA0000000000007005 /* options-lists.js in Resources */ = {isa = PBXBuildFile; fileRef = 5375E5AA0000000000006005 /* options-lists.js */; };
@@ -45,7 +54,11 @@
 		5375E5AA0000000000007007 /* options-wizard.js in Resources */ = {isa = PBXBuildFile; fileRef = 5375E5AA0000000000006007 /* options-wizard.js */; };
 		5375E5AA0000000000008000 /* parts.js in Resources */ = {isa = PBXBuildFile; fileRef = 5375E5AA0000000000006000 /* parts.js */; };
 		5375E5AA0000000000008001 /* rules.js in Resources */ = {isa = PBXBuildFile; fileRef = 5375E5AA0000000000006001 /* rules.js */; };
+		F02D8C286CA8497883A9312D /* sync-merge.js in Resources */ = {isa = PBXBuildFile; fileRef = 922DD47FB9BE27CB5EF7DFAE /* sync-merge.js */; };
+		708AA76B2F63A2B8E1A4CDF3 /* account.js in Resources */ = {isa = PBXBuildFile; fileRef = DABF40779AE98A6D925E1122 /* account.js */; };
+		68B5870AA9A32D4869717208 /* options-account.js in Resources */ = {isa = PBXBuildFile; fileRef = 15ABA37D99495F16A7E5C58B /* options-account.js */; };
 		5375E5AA0000000000008002 /* gate-ui.js in Resources */ = {isa = PBXBuildFile; fileRef = 5375E5AA0000000000006002 /* gate-ui.js */; };
+		57D1A7E20000000000002003 /* study-player.js in Resources */ = {isa = PBXBuildFile; fileRef = 57D1A7E20000000000002000 /* study-player.js */; };
 		5375E5AA0000000000008003 /* options-access.js in Resources */ = {isa = PBXBuildFile; fileRef = 5375E5AA0000000000006003 /* options-access.js */; };
 		5375E5AA0000000000008004 /* options-coach.js in Resources */ = {isa = PBXBuildFile; fileRef = 5375E5AA0000000000006004 /* options-coach.js */; };
 		5375E5AA0000000000008005 /* options-lists.js in Resources */ = {isa = PBXBuildFile; fileRef = 5375E5AA0000000000006005 /* options-lists.js */; };
@@ -53,7 +66,11 @@
 		5375E5AA0000000000008007 /* options-wizard.js in Resources */ = {isa = PBXBuildFile; fileRef = 5375E5AA0000000000006007 /* options-wizard.js */; };
 		5375E5AA0000000000009000 /* parts.js in Resources */ = {isa = PBXBuildFile; fileRef = 5375E5AA0000000000006000 /* parts.js */; };
 		5375E5AA0000000000009001 /* rules.js in Resources */ = {isa = PBXBuildFile; fileRef = 5375E5AA0000000000006001 /* rules.js */; };
+		3F00DCDD8B7CDF8418682A3B /* sync-merge.js in Resources */ = {isa = PBXBuildFile; fileRef = 922DD47FB9BE27CB5EF7DFAE /* sync-merge.js */; };
+		E195B865499424BDF6326592 /* account.js in Resources */ = {isa = PBXBuildFile; fileRef = DABF40779AE98A6D925E1122 /* account.js */; };
+		6FA09F20D333B98F95B4AE30 /* options-account.js in Resources */ = {isa = PBXBuildFile; fileRef = 15ABA37D99495F16A7E5C58B /* options-account.js */; };
 		5375E5AA0000000000009002 /* gate-ui.js in Resources */ = {isa = PBXBuildFile; fileRef = 5375E5AA0000000000006002 /* gate-ui.js */; };
+		57D1A7E20000000000002004 /* study-player.js in Resources */ = {isa = PBXBuildFile; fileRef = 57D1A7E20000000000002000 /* study-player.js */; };
 		5375E5AA0000000000009003 /* options-access.js in Resources */ = {isa = PBXBuildFile; fileRef = 5375E5AA0000000000006003 /* options-access.js */; };
 		5375E5AA0000000000009004 /* options-coach.js in Resources */ = {isa = PBXBuildFile; fileRef = 5375E5AA0000000000006004 /* options-coach.js */; };
 		5375E5AA0000000000009005 /* options-lists.js in Resources */ = {isa = PBXBuildFile; fileRef = 5375E5AA0000000000006005 /* options-lists.js */; };
@@ -74,6 +91,7 @@
 		BB10C0DE00000000000000B2 /* billing.js in Resources */ = {isa = PBXBuildFile; fileRef = BB10C0DE000000000000FE01 /* billing.js */; };
 		BB10C0DE00000000000000B3 /* billing.js in Resources */ = {isa = PBXBuildFile; fileRef = BB10C0DE000000000000FE01 /* billing.js */; };
 		BC10C0DE00000000000000B1 /* coaching.html in Resources */ = {isa = PBXBuildFile; fileRef = 66B8D1012FE985EF00BC0D7F /* coaching.html */; };
+		57D1A7E20000000000001002 /* study-player.html in Resources */ = {isa = PBXBuildFile; fileRef = 57D1A7E20000000000001000 /* study-player.html */; };
 		BC10C0DE00000000000000B2 /* coaching.js in Resources */ = {isa = PBXBuildFile; fileRef = 66B8D1042FE985EF00BC0D7F /* coaching.js */; };
 		BC10C0DE00000000000000B3 /* content.css in Resources */ = {isa = PBXBuildFile; fileRef = 66B8D06D2FE985EF00BC0D7F /* content.css */; };
 		3A17ECA87CF0BC7FC6F1C80E /* providers.js in Resources */ = {isa = PBXBuildFile; fileRef = 66B8D0762FE985EF00BC0D7F /* providers.js */; };
@@ -134,7 +152,9 @@
 		5275E5AA0000000000005302 /* tokens.css in Resources */ = {isa = PBXBuildFile; fileRef = 5275E5AA0000000000005300 /* tokens.css */; };
 		66B8D0942FE985EF00BC0D7F /* icon32.png in Resources */ = {isa = PBXBuildFile; fileRef = 66B8D0782FE985EF00BC0D7F /* icon32.png */; };
 		66B8D1022FE985EF00BC0D7F /* coaching.html in Resources */ = {isa = PBXBuildFile; fileRef = 66B8D1012FE985EF00BC0D7F /* coaching.html */; };
+		57D1A7E20000000000001003 /* study-player.html in Resources */ = {isa = PBXBuildFile; fileRef = 57D1A7E20000000000001000 /* study-player.html */; };
 		66B8D1032FE985EF00BC0D7F /* coaching.html in Resources */ = {isa = PBXBuildFile; fileRef = 66B8D1012FE985EF00BC0D7F /* coaching.html */; };
+		57D1A7E20000000000001004 /* study-player.html in Resources */ = {isa = PBXBuildFile; fileRef = 57D1A7E20000000000001000 /* study-player.html */; };
 		66B8D1052FE985EF00BC0D7F /* coaching.js in Resources */ = {isa = PBXBuildFile; fileRef = 66B8D1042FE985EF00BC0D7F /* coaching.js */; };
 		66B8D1062FE985EF00BC0D7F /* coaching.js in Resources */ = {isa = PBXBuildFile; fileRef = 66B8D1042FE985EF00BC0D7F /* coaching.js */; };
 		76E2C3F3EF9D235A2AC0F8E1 /* ios-bridge.js in Resources */ = {isa = PBXBuildFile; fileRef = 8B14A43335CF347D3C27E481 /* ios-bridge.js */; };
@@ -267,7 +287,11 @@
 /* Begin PBXFileReference section */
 		5375E5AA0000000000006000 /* parts.js */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.javascript; name = parts.js; path = "../../Intention Chrome/parts.js"; sourceTree = "<group>"; };
 		5375E5AA0000000000006001 /* rules.js */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.javascript; name = rules.js; path = "../../Intention Chrome/rules.js"; sourceTree = "<group>"; };
+		922DD47FB9BE27CB5EF7DFAE /* sync-merge.js */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.javascript; name = sync-merge.js; path = "../../Intention Chrome/sync-merge.js"; sourceTree = "<group>"; };
+		DABF40779AE98A6D925E1122 /* account.js */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.javascript; name = account.js; path = "../../Intention Chrome/account.js"; sourceTree = "<group>"; };
+		15ABA37D99495F16A7E5C58B /* options-account.js */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.javascript; name = options-account.js; path = "../../Intention Chrome/options-account.js"; sourceTree = "<group>"; };
 		5375E5AA0000000000006002 /* gate-ui.js */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.javascript; name = gate-ui.js; path = "../../Intention Chrome/gate-ui.js"; sourceTree = "<group>"; };
+		57D1A7E20000000000002000 /* study-player.js */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.javascript; name = study-player.js; path = "../../Intention Chrome/study-player.js"; sourceTree = "<group>"; };
 		5375E5AA0000000000006003 /* options-access.js */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.javascript; name = options-access.js; path = "../../Intention Chrome/options-access.js"; sourceTree = "<group>"; };
 		5375E5AA0000000000006004 /* options-coach.js */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.javascript; name = options-coach.js; path = "../../Intention Chrome/options-coach.js"; sourceTree = "<group>"; };
 		5375E5AA0000000000006005 /* options-lists.js */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.javascript; name = options-lists.js; path = "../../Intention Chrome/options-lists.js"; sourceTree = "<group>"; };
@@ -316,6 +340,7 @@
 		5275E5AA0000000000005300 /* tokens.css */ = {isa = PBXFileReference; lastKnownFileType = text.css; name = tokens.css; path = "../../Intention Chrome/tokens.css"; sourceTree = "<group>"; };
 		66B8D0782FE985EF00BC0D7F /* icon32.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; name = icon32.png; path = "../../Intention Chrome/icon32.png"; sourceTree = "<group>"; };
 		66B8D1012FE985EF00BC0D7F /* coaching.html */ = {isa = PBXFileReference; lastKnownFileType = text.html; name = coaching.html; path = "../../Intention Chrome/coaching.html"; sourceTree = "<group>"; };
+		57D1A7E20000000000001000 /* study-player.html */ = {isa = PBXFileReference; lastKnownFileType = text.html; name = study-player.html; path = "../../Intention Chrome/study-player.html"; sourceTree = "<group>"; };
 		66B8D1042FE985EF00BC0D7F /* coaching.js */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.javascript; name = coaching.js; path = "../../Intention Chrome/coaching.js"; sourceTree = "<group>"; };
 		66B8D1072FE985EF00BC0D7F /* fonts */ = {isa = PBXFileReference; lastKnownFileType = folder; name = fonts; path = "../../Intention Chrome/fonts"; sourceTree = "<group>"; };
 		68A62FDB51C54FAF28354D17 /* iOS (Extension).entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = "iOS (Extension).entitlements"; sourceTree = "<group>"; };
@@ -533,7 +558,11 @@
 				66B8D06C2FE985EF00BC0D7F /* prompts.js */,
 				5375E5AA0000000000006000 /* parts.js */,
 				5375E5AA0000000000006001 /* rules.js */,
+				922DD47FB9BE27CB5EF7DFAE /* sync-merge.js */,
+				DABF40779AE98A6D925E1122 /* account.js */,
+				15ABA37D99495F16A7E5C58B /* options-account.js */,
 				5375E5AA0000000000006002 /* gate-ui.js */,
+				57D1A7E20000000000002000 /* study-player.js */,
 				5375E5AA0000000000006003 /* options-access.js */,
 				5375E5AA0000000000006004 /* options-coach.js */,
 				5375E5AA0000000000006005 /* options-lists.js */,
@@ -558,6 +587,7 @@
 				5275E5AA0000000000005300 /* tokens.css */,
 				66B8D0782FE985EF00BC0D7F /* icon32.png */,
 				66B8D1012FE985EF00BC0D7F /* coaching.html */,
+				57D1A7E20000000000001000 /* study-player.html */,
 				66B8D1042FE985EF00BC0D7F /* coaching.js */,
 				66B8D1072FE985EF00BC0D7F /* fonts */,
 			);
@@ -853,7 +883,11 @@
 			files = (
 				5375E5AA0000000000009000 /* parts.js in Resources */,
 				5375E5AA0000000000009001 /* rules.js in Resources */,
+				3F00DCDD8B7CDF8418682A3B /* sync-merge.js in Resources */,
+				E195B865499424BDF6326592 /* account.js in Resources */,
+				6FA09F20D333B98F95B4AE30 /* options-account.js in Resources */,
 				5375E5AA0000000000009002 /* gate-ui.js in Resources */,
+				57D1A7E20000000000002004 /* study-player.js in Resources */,
 				5375E5AA0000000000009003 /* options-access.js in Resources */,
 				5375E5AA0000000000009004 /* options-coach.js in Resources */,
 				5375E5AA0000000000009005 /* options-lists.js in Resources */,
@@ -874,6 +908,7 @@
 				3A17ECA87CF0BC7FC6F1C80E /* providers.js in Resources */,
 				BB10C0DE00000000000000B1 /* billing.js in Resources */,
 				BC10C0DE00000000000000B1 /* coaching.html in Resources */,
+				57D1A7E20000000000001002 /* study-player.html in Resources */,
 				BC10C0DE00000000000000B2 /* coaching.js in Resources */,
 				BC10C0DE00000000000000B3 /* content.css in Resources */,
 				1EDF5969600008746A5F0B50 /* prompts.js in Resources */,
@@ -891,7 +926,11 @@
 			files = (
 				AD10C0DE0000000000000A01 /* parts.js in Resources */,
 				AD10C0DE0000000000000A02 /* rules.js in Resources */,
+				355DC653A2CA1220DDDAA0E2 /* sync-merge.js in Resources */,
+				D2AF7C84255DAC86A08A49B6 /* account.js in Resources */,
+				B0756E00D9CF6553B2FAF34D /* options-account.js in Resources */,
 				AD10C0DE0000000000000A03 /* gate-ui.js in Resources */,
+				57D1A7E20000000000002001 /* study-player.js in Resources */,
 				AD10C0DE0000000000000A04 /* options-access.js in Resources */,
 				AD10C0DE0000000000000A05 /* options-coach.js in Resources */,
 				AD10C0DE0000000000000A06 /* options-lists.js in Resources */,
@@ -908,6 +947,7 @@
 				AD10C0DE0000000000000A11 /* providers.js in Resources */,
 				AD10C0DE0000000000000A12 /* billing.js in Resources */,
 				AD10C0DE0000000000000A13 /* coaching.html in Resources */,
+				57D1A7E20000000000001001 /* study-player.html in Resources */,
 				AD10C0DE0000000000000A14 /* coaching.js in Resources */,
 				AD10C0DE0000000000000A15 /* content.css in Resources */,
 				AD10C0DE0000000000000A16 /* prompts.js in Resources */,
@@ -928,7 +968,11 @@
 			files = (
 				5375E5AA0000000000007000 /* parts.js in Resources */,
 				5375E5AA0000000000007001 /* rules.js in Resources */,
+				464277E1A294B5C6676D4C5C /* sync-merge.js in Resources */,
+				0EE44BE350D790233300C71D /* account.js in Resources */,
+				5EFDCEA20106CFCD8C345E57 /* options-account.js in Resources */,
 				5375E5AA0000000000007002 /* gate-ui.js in Resources */,
+				57D1A7E20000000000002002 /* study-player.js in Resources */,
 				5375E5AA0000000000007003 /* options-access.js in Resources */,
 				5375E5AA0000000000007004 /* options-coach.js in Resources */,
 				5375E5AA0000000000007005 /* options-lists.js in Resources */,
@@ -955,6 +999,7 @@
 				66B8D08B2FE985EF00BC0D7F /* icon48.png in Resources */,
 				66B8D08D2FE985EF00BC0D7F /* icon128.png in Resources */,
 				66B8D1022FE985EF00BC0D7F /* coaching.html in Resources */,
+				57D1A7E20000000000001003 /* study-player.html in Resources */,
 				66B8D1052FE985EF00BC0D7F /* coaching.js in Resources */,
 				AA10C0DE000000000000FE02 /* fonts in Resources */,
 			);
@@ -966,7 +1011,11 @@
 			files = (
 				5375E5AA0000000000008000 /* parts.js in Resources */,
 				5375E5AA0000000000008001 /* rules.js in Resources */,
+				F02D8C286CA8497883A9312D /* sync-merge.js in Resources */,
+				708AA76B2F63A2B8E1A4CDF3 /* account.js in Resources */,
+				68B5870AA9A32D4869717208 /* options-account.js in Resources */,
 				5375E5AA0000000000008002 /* gate-ui.js in Resources */,
+				57D1A7E20000000000002003 /* study-player.js in Resources */,
 				5375E5AA0000000000008003 /* options-access.js in Resources */,
 				5375E5AA0000000000008004 /* options-coach.js in Resources */,
 				5375E5AA0000000000008005 /* options-lists.js in Resources */,
@@ -993,6 +1042,7 @@
 				66B8D07D2FE985EF00BC0D7F /* icon48.png in Resources */,
 				66B8D07F2FE985EF00BC0D7F /* icon128.png in Resources */,
 				66B8D1032FE985EF00BC0D7F /* coaching.html in Resources */,
+				57D1A7E20000000000001004 /* study-player.html in Resources */,
 				66B8D1062FE985EF00BC0D7F /* coaching.js in Resources */,
 				AA10C0DE000000000000FE03 /* fonts in Resources */,
 			);
@@ -1320,7 +1370,7 @@
 				CODE_SIGN_ENTITLEMENTS = "iOS (Extension)/iOS (Extension).entitlements";
 				CODE_SIGN_IDENTITY = "Apple Distribution";
 				CODE_SIGN_STYLE = Manual;
-				CURRENT_PROJECT_VERSION = 49;
+				CURRENT_PROJECT_VERSION = 53;
 				DEVELOPMENT_TEAM = 6NQNU5YSC2;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = "iOS (Extension)/Info.plist";
@@ -1332,7 +1382,7 @@
 					"@executable_path/Frameworks",
 					"@executable_path/../../Frameworks",
 				);
-				MARKETING_VERSION = 1.11.0;
+				MARKETING_VERSION = 1.13.1;
 				OTHER_LDFLAGS = (
 					"-framework",
 					SafariServices,
@@ -1357,7 +1407,7 @@
 				CODE_SIGN_ENTITLEMENTS = "iOS (Extension)/iOS (Extension).entitlements";
 				CODE_SIGN_IDENTITY = "Apple Distribution";
 				CODE_SIGN_STYLE = Manual;
-				CURRENT_PROJECT_VERSION = 49;
+				CURRENT_PROJECT_VERSION = 53;
 				DEVELOPMENT_TEAM = 6NQNU5YSC2;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = "iOS (Extension)/Info.plist";
@@ -1369,7 +1419,7 @@
 					"@executable_path/Frameworks",
 					"@executable_path/../../Frameworks",
 				);
-				MARKETING_VERSION = 1.11.0;
+				MARKETING_VERSION = 1.13.1;
 				OTHER_LDFLAGS = (
 					"-framework",
 					SafariServices,
@@ -1397,7 +1447,7 @@
 				CODE_SIGN_ENTITLEMENTS = "iOS (App)/iOS (App).entitlements";
 				CODE_SIGN_IDENTITY = "Apple Distribution";
 				CODE_SIGN_STYLE = Manual;
-				CURRENT_PROJECT_VERSION = 49;
+				CURRENT_PROJECT_VERSION = 53;
 				DEVELOPMENT_TEAM = 6NQNU5YSC2;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = "iOS (App)/Info.plist";
@@ -1412,7 +1462,7 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				MARKETING_VERSION = 1.11.0;
+				MARKETING_VERSION = 1.13.1;
 				OTHER_LDFLAGS = (
 					"-framework",
 					SafariServices,
@@ -1441,7 +1491,7 @@
 				CODE_SIGN_ENTITLEMENTS = "iOS (App)/iOS (App).entitlements";
 				CODE_SIGN_IDENTITY = "Apple Distribution";
 				CODE_SIGN_STYLE = Manual;
-				CURRENT_PROJECT_VERSION = 49;
+				CURRENT_PROJECT_VERSION = 53;
 				DEVELOPMENT_TEAM = 6NQNU5YSC2;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = "iOS (App)/Info.plist";
@@ -1456,7 +1506,7 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				MARKETING_VERSION = 1.11.0;
+				MARKETING_VERSION = 1.13.1;
 				OTHER_LDFLAGS = (
 					"-framework",
 					SafariServices,
@@ -1484,7 +1534,7 @@
 				CODE_SIGN_ENTITLEMENTS = "macOS (Extension)/macOS (Extension).entitlements";
 				CODE_SIGN_IDENTITY = "Apple Development";
 				CODE_SIGN_STYLE = Manual;
-				CURRENT_PROJECT_VERSION = 49;
+				CURRENT_PROJECT_VERSION = 53;
 				DEVELOPMENT_TEAM = 6NQNU5YSC2;
 				ENABLE_APP_SANDBOX = YES;
 				ENABLE_HARDENED_RUNTIME = YES;
@@ -1500,7 +1550,7 @@
 					"@executable_path/../../../../Frameworks",
 				);
 				MACOSX_DEPLOYMENT_TARGET = 10.14;
-				MARKETING_VERSION = 1.11.0;
+				MARKETING_VERSION = 1.13.1;
 				OTHER_LDFLAGS = (
 					"-framework",
 					SafariServices,
@@ -1524,7 +1574,7 @@
 				CODE_SIGN_ENTITLEMENTS = "macOS (Extension)/macOS (Extension).entitlements";
 				CODE_SIGN_IDENTITY = "Apple Development";
 				CODE_SIGN_STYLE = Manual;
-				CURRENT_PROJECT_VERSION = 49;
+				CURRENT_PROJECT_VERSION = 53;
 				DEVELOPMENT_TEAM = 6NQNU5YSC2;
 				ENABLE_APP_SANDBOX = YES;
 				ENABLE_HARDENED_RUNTIME = YES;
@@ -1540,7 +1590,7 @@
 					"@executable_path/../../../../Frameworks",
 				);
 				MACOSX_DEPLOYMENT_TARGET = 10.14;
-				MARKETING_VERSION = 1.11.0;
+				MARKETING_VERSION = 1.13.1;
 				OTHER_LDFLAGS = (
 					"-framework",
 					SafariServices,
@@ -1566,7 +1616,7 @@
 				CODE_SIGN_ENTITLEMENTS = "macOS (App)/macOS (App).entitlements";
 				CODE_SIGN_IDENTITY = "Apple Development";
 				CODE_SIGN_STYLE = Manual;
-				CURRENT_PROJECT_VERSION = 49;
+				CURRENT_PROJECT_VERSION = 53;
 				DEVELOPMENT_TEAM = 6NQNU5YSC2;
 				ENABLE_APP_SANDBOX = YES;
 				ENABLE_HARDENED_RUNTIME = YES;
@@ -1583,7 +1633,7 @@
 					"@executable_path/../Frameworks",
 				);
 				MACOSX_DEPLOYMENT_TARGET = 10.14;
-				MARKETING_VERSION = 1.11.0;
+				MARKETING_VERSION = 1.13.1;
 				OTHER_LDFLAGS = (
 					"-framework",
 					SafariServices,
@@ -1612,7 +1662,7 @@
 				CODE_SIGN_ENTITLEMENTS = "macOS (App)/macOS (App).entitlements";
 				CODE_SIGN_IDENTITY = "Apple Development";
 				CODE_SIGN_STYLE = Manual;
-				CURRENT_PROJECT_VERSION = 49;
+				CURRENT_PROJECT_VERSION = 53;
 				DEVELOPMENT_TEAM = 6NQNU5YSC2;
 				ENABLE_APP_SANDBOX = YES;
 				ENABLE_HARDENED_RUNTIME = YES;
@@ -1629,7 +1679,7 @@
 					"@executable_path/../Frameworks",
 				);
 				MACOSX_DEPLOYMENT_TARGET = 10.14;
-				MARKETING_VERSION = 1.11.0;
+				MARKETING_VERSION = 1.13.1;
 				OTHER_LDFLAGS = (
 					"-framework",
 					SafariServices,
@@ -1656,7 +1706,7 @@
 				CODE_SIGN_ENTITLEMENTS = "iOS (Monitor Extension)/Monitor Extension.entitlements";
 				CODE_SIGN_IDENTITY = "Apple Distribution";
 				CODE_SIGN_STYLE = Manual;
-				CURRENT_PROJECT_VERSION = 49;
+				CURRENT_PROJECT_VERSION = 53;
 				DEVELOPMENT_TEAM = 6NQNU5YSC2;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = "iOS (Monitor Extension)/Info.plist";
@@ -1668,7 +1718,7 @@
 					"@executable_path/Frameworks",
 					"@executable_path/../../Frameworks",
 				);
-				MARKETING_VERSION = 1.11.0;
+				MARKETING_VERSION = 1.13.1;
 				PRODUCT_BUNDLE_IDENTIFIER = uk.co.maybeitssoftware.intention.Monitor;
 				PRODUCT_NAME = "Intention Monitor Extension";
 				PROVISIONING_PROFILE_SPECIFIER = "match AppStore uk.co.maybeitssoftware.intention.Monitor";
@@ -1689,7 +1739,7 @@
 				CODE_SIGN_ENTITLEMENTS = "iOS (Monitor Extension)/Monitor Extension.entitlements";
 				CODE_SIGN_IDENTITY = "Apple Distribution";
 				CODE_SIGN_STYLE = Manual;
-				CURRENT_PROJECT_VERSION = 49;
+				CURRENT_PROJECT_VERSION = 53;
 				DEVELOPMENT_TEAM = 6NQNU5YSC2;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = "iOS (Monitor Extension)/Info.plist";
@@ -1701,7 +1751,7 @@
 					"@executable_path/Frameworks",
 					"@executable_path/../../Frameworks",
 				);
-				MARKETING_VERSION = 1.11.0;
+				MARKETING_VERSION = 1.13.1;
 				PRODUCT_BUNDLE_IDENTIFIER = uk.co.maybeitssoftware.intention.Monitor;
 				PRODUCT_NAME = "Intention Monitor Extension";
 				PROVISIONING_PROFILE_SPECIFIER = "match AppStore uk.co.maybeitssoftware.intention.Monitor";
@@ -1723,7 +1773,7 @@
 				CODE_SIGN_ENTITLEMENTS = "iOS (Shield Extension)/Shield Extension.entitlements";
 				CODE_SIGN_IDENTITY = "Apple Distribution";
 				CODE_SIGN_STYLE = Manual;
-				CURRENT_PROJECT_VERSION = 49;
+				CURRENT_PROJECT_VERSION = 53;
 				DEVELOPMENT_TEAM = 6NQNU5YSC2;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = "iOS (Shield Extension)/Info.plist";
@@ -1735,7 +1785,7 @@
 					"@executable_path/Frameworks",
 					"@executable_path/../../Frameworks",
 				);
-				MARKETING_VERSION = 1.11.0;
+				MARKETING_VERSION = 1.13.1;
 				PRODUCT_BUNDLE_IDENTIFIER = uk.co.maybeitssoftware.intention.Shield;
 				PRODUCT_NAME = "Intention Shield Extension";
 				PROVISIONING_PROFILE_SPECIFIER = "match AppStore uk.co.maybeitssoftware.intention.Shield";
@@ -1756,7 +1806,7 @@
 				CODE_SIGN_ENTITLEMENTS = "iOS (Shield Extension)/Shield Extension.entitlements";
 				CODE_SIGN_IDENTITY = "Apple Distribution";
 				CODE_SIGN_STYLE = Manual;
-				CURRENT_PROJECT_VERSION = 49;
+				CURRENT_PROJECT_VERSION = 53;
 				DEVELOPMENT_TEAM = 6NQNU5YSC2;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = "iOS (Shield Extension)/Info.plist";
@@ -1768,7 +1818,7 @@
 					"@executable_path/Frameworks",
 					"@executable_path/../../Frameworks",
 				);
-				MARKETING_VERSION = 1.11.0;
+				MARKETING_VERSION = 1.13.1;
 				PRODUCT_BUNDLE_IDENTIFIER = uk.co.maybeitssoftware.intention.Shield;
 				PRODUCT_NAME = "Intention Shield Extension";
 				PROVISIONING_PROFILE_SPECIFIER = "match AppStore uk.co.maybeitssoftware.intention.Shield";
@@ -1790,7 +1840,7 @@
 				CODE_SIGN_ENTITLEMENTS = "iOS (Shield Action Extension)/Shield Action Extension.entitlements";
 				CODE_SIGN_IDENTITY = "Apple Distribution";
 				CODE_SIGN_STYLE = Manual;
-				CURRENT_PROJECT_VERSION = 49;
+				CURRENT_PROJECT_VERSION = 53;
 				DEVELOPMENT_TEAM = 6NQNU5YSC2;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = "iOS (Shield Action Extension)/Info.plist";
@@ -1802,7 +1852,7 @@
 					"@executable_path/Frameworks",
 					"@executable_path/../../Frameworks",
 				);
-				MARKETING_VERSION = 1.11.0;
+				MARKETING_VERSION = 1.13.1;
 				PRODUCT_BUNDLE_IDENTIFIER = uk.co.maybeitssoftware.intention.ShieldAction;
 				PRODUCT_NAME = "Intention Shield Action Extension";
 				PROVISIONING_PROFILE_SPECIFIER = "match AppStore uk.co.maybeitssoftware.intention.ShieldAction";
@@ -1823,7 +1873,7 @@
 				CODE_SIGN_ENTITLEMENTS = "iOS (Shield Action Extension)/Shield Action Extension.entitlements";
 				CODE_SIGN_IDENTITY = "Apple Distribution";
 				CODE_SIGN_STYLE = Manual;
-				CURRENT_PROJECT_VERSION = 49;
+				CURRENT_PROJECT_VERSION = 53;
 				DEVELOPMENT_TEAM = 6NQNU5YSC2;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = "iOS (Shield Action Extension)/Info.plist";
@@ -1835,7 +1885,7 @@
 					"@executable_path/Frameworks",
 					"@executable_path/../../Frameworks",
 				);
-				MARKETING_VERSION = 1.11.0;
+				MARKETING_VERSION = 1.13.1;
 				PRODUCT_BUNDLE_IDENTIFIER = uk.co.maybeitssoftware.intention.ShieldAction;
 				PRODUCT_NAME = "Intention Shield Action Extension";
 				PROVISIONING_PROFILE_SPECIFIER = "match AppStore uk.co.maybeitssoftware.intention.ShieldAction";
@@ -1857,7 +1907,7 @@
 				CODE_SIGN_ENTITLEMENTS = "iOS (Report Extension)/Report Extension.entitlements";
 				CODE_SIGN_IDENTITY = "Apple Distribution";
 				CODE_SIGN_STYLE = Manual;
-				CURRENT_PROJECT_VERSION = 49;
+				CURRENT_PROJECT_VERSION = 53;
 				DEVELOPMENT_TEAM = 6NQNU5YSC2;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = "iOS (Report Extension)/Info.plist";
@@ -1869,7 +1919,7 @@
 					"@executable_path/Frameworks",
 					"@executable_path/../../Frameworks",
 				);
-				MARKETING_VERSION = 1.11.0;
+				MARKETING_VERSION = 1.13.1;
 				PRODUCT_BUNDLE_IDENTIFIER = uk.co.maybeitssoftware.intention.Report;
 				PRODUCT_NAME = "Intention Report Extension";
 				PROVISIONING_PROFILE_SPECIFIER = "match AppStore uk.co.maybeitssoftware.intention.Report";
@@ -1891,7 +1941,7 @@
 				CODE_SIGN_ENTITLEMENTS = "iOS (Report Extension)/Report Extension.entitlements";
 				CODE_SIGN_IDENTITY = "Apple Distribution";
 				CODE_SIGN_STYLE = Manual;
-				CURRENT_PROJECT_VERSION = 49;
+				CURRENT_PROJECT_VERSION = 53;
 				DEVELOPMENT_TEAM = 6NQNU5YSC2;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = "iOS (Report Extension)/Info.plist";
@@ -1903,7 +1953,7 @@
 					"@executable_path/Frameworks",
 					"@executable_path/../../Frameworks",
 				);
-				MARKETING_VERSION = 1.11.0;
+				MARKETING_VERSION = 1.13.1;
 				PRODUCT_BUNDLE_IDENTIFIER = uk.co.maybeitssoftware.intention.Report;
 				PRODUCT_NAME = "Intention Report Extension";
 				PROVISIONING_PROFILE_SPECIFIER = "match AppStore uk.co.maybeitssoftware.intention.Report";
@@ -1925,7 +1975,7 @@
 			buildSettings = {
 				CODE_SIGN_IDENTITY = "Apple Distribution";
 				CODE_SIGN_STYLE = Manual;
-				CURRENT_PROJECT_VERSION = 49;
+				CURRENT_PROJECT_VERSION = 53;
 				DEVELOPMENT_TEAM = 6NQNU5YSC2;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = "iOS (Widget Extension)/Info.plist";
@@ -1937,7 +1987,7 @@
 					"@executable_path/Frameworks",
 					"@executable_path/../../Frameworks",
 				);
-				MARKETING_VERSION = 1.11.0;
+				MARKETING_VERSION = 1.13.1;
 				PRODUCT_BUNDLE_IDENTIFIER = uk.co.maybeitssoftware.intention.Widget;
 				PRODUCT_NAME = "Intention Widget Extension";
 				PROVISIONING_PROFILE_SPECIFIER = "match AppStore uk.co.maybeitssoftware.intention.Widget";
@@ -1958,7 +2008,7 @@
 			buildSettings = {
 				CODE_SIGN_IDENTITY = "Apple Distribution";
 				CODE_SIGN_STYLE = Manual;
-				CURRENT_PROJECT_VERSION = 49;
+				CURRENT_PROJECT_VERSION = 53;
 				DEVELOPMENT_TEAM = 6NQNU5YSC2;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = "iOS (Widget Extension)/Info.plist";
@@ -1970,7 +2020,7 @@
 					"@executable_path/Frameworks",
 					"@executable_path/../../Frameworks",
 				);
-				MARKETING_VERSION = 1.11.0;
+				MARKETING_VERSION = 1.13.1;
 				PRODUCT_BUNDLE_IDENTIFIER = uk.co.maybeitssoftware.intention.Widget;
 				PRODUCT_NAME = "Intention Widget Extension";
 				PROVISIONING_PROFILE_SPECIFIER = "match AppStore uk.co.maybeitssoftware.intention.Widget";

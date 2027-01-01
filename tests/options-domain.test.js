@@ -164,22 +164,37 @@ describe('which entries are accepted onto the blocklist', () => {
 // ---------------------------------------------------------------------------
 
 describe('computeStepOrder', () => {
-  const withReasons = (state, wants) => JSON.parse(vm.runInContext(`
+  const withReasons = (state, wants, aiMode = true) => JSON.parse(vm.runInContext(`
     setupBlockedDomains = ${JSON.stringify(state.domains || [])};
     setupBlockedApps = ${JSON.stringify(state.apps || [])};
     setupAppLabels = ${JSON.stringify(state.appLabels || {})};
     setupWantsReasons = ${JSON.stringify(wants)};
+    setupAiMode = ${JSON.stringify(aiMode)};
     JSON.stringify(computeStepOrder());
   `, ctx));
 
-  it('asks one intention per site, then offers the purpose pages', () => {
-    expect(withReasons({ domains: ['reddit.com', 'x.com'] }, null)).toEqual([
+  it('asks one intention per site, then offers the purpose pages in AI mode', () => {
+    expect(withReasons({ domains: ['reddit.com', 'x.com'] }, null, true)).toEqual([
       'setup-step-welcome',
+      'setup-step-mode',
       'setup-step-sites',
+      'setup-step-time',
       'setup-step-intention:reddit.com',
       'setup-step-intention:x.com',
       'setup-step-reasons',
       'setup-step-access',
+      'setup-step-done'
+    ]);
+  });
+
+  it('skips coach purpose and access pages in normal mode', () => {
+    expect(withReasons({ domains: ['reddit.com', 'x.com'] }, true, false)).toEqual([
+      'setup-step-welcome',
+      'setup-step-mode',
+      'setup-step-sites',
+      'setup-step-time',
+      'setup-step-intention:reddit.com',
+      'setup-step-intention:x.com',
       'setup-step-done'
     ]);
   });
@@ -206,7 +221,7 @@ describe('computeStepOrder', () => {
 
   it('with nothing picked, skips straight from picking to the end', () => {
     expect(withReasons({}, null)).toEqual([
-      'setup-step-welcome', 'setup-step-sites', 'setup-step-access', 'setup-step-done'
+      'setup-step-welcome', 'setup-step-mode', 'setup-step-sites', 'setup-step-access', 'setup-step-done'
     ]);
   });
 
@@ -217,12 +232,12 @@ describe('computeStepOrder', () => {
 
   it('labels a run of pages by the part of setup, counting only within it', () => {
     const label = vm.runInContext(`
-      setupBlockedDomains = ['reddit.com', 'x.com']; setupWantsReasons = null;
+      setupBlockedDomains = ['reddit.com', 'x.com']; setupWantsReasons = null; setupAiMode = true;
       setupStepOrder = computeStepOrder();
       JSON.stringify(setupStepOrder.map(setupProgressLabel));
     `, ctx);
     expect(JSON.parse(label)).toEqual([
-      'Intention', 'Pick', 'Intentions · 1 of 2', 'Intentions · 2 of 2', 'Purpose', 'More time', 'Ready'
+      'Intention', 'Mode', 'Pick', 'Time', 'Intentions 1 of 2', 'Intentions 2 of 2', 'Purpose', 'More time', 'Ready'
     ]);
   });
 });
