@@ -274,27 +274,28 @@
               <button id="ios-request-time-btn" class="secondary" style="width: 100%;" hidden>Ask coach for time</button>
             </section>
 
+            <section class="card today-card" id="today-card" data-section="today">
+              <div class="card-head">
+                <h2>Time today</h2>
+              </div>
+              <ul class="today-targets" id="today-targets"></ul>
+              <p class="today-quiet" id="today-quiet" hidden></p>
+              <div class="today-empty-actions" id="today-empty-actions" hidden>
+                <button type="button" class="primary" id="today-add-app-btn" hidden>Add an app</button>
+                <button type="button" class="primary" id="today-add-site-btn">Add a website</button>
+              </div>
+              <div id="today-stepdown-nudges" class="stepdown-nudges" hidden></div>
+            </section>
+
             <section class="card focus-card" id="focus-card" data-section="today">
               <div class="card-head">
                 <h2>Focus</h2>
+                <button type="button" class="secondary focus-options-btn" id="focus-options-btn" aria-expanded="false" aria-controls="focus-options">Options</button>
               </div>
 
               <div id="focus-idle-view">
                 <div class="focus-form">
-                  <div class="focus-controls-row">
-                    <div class="focus-control-field">
-                      <label for="focus-preset-select" class="micro-label">Preset</label>
-                      <div id="focus-preset-select" class="custom-select"></div>
-                    </div>
-                    <div class="focus-control-field">
-                      <span class="micro-label">Type</span>
-                      <div class="segmented-control" role="group" aria-label="Focus timer type">
-                        <button type="button" class="seg-btn selected" id="focus-kind-timer" aria-pressed="true">Timer</button>
-                        <button type="button" class="seg-btn" id="focus-kind-pomodoro" aria-pressed="false">Pomodoro</button>
-                      </div>
-                    </div>
-                  </div>
-                  <div class="focus-controls-row">
+                  <div class="focus-main-row">
                     <div class="focus-fields" id="focus-timer-fields">
                       <label class="focus-field-label">
                         <span class="micro-label">Minutes</span>
@@ -315,23 +316,36 @@
                         <input type="number" id="focus-rounds-input" min="1" max="12" value="4">
                       </label>
                     </div>
+                    <button type="button" class="primary" id="focus-start-btn">Start focus</button>
+                  </div>
+                  <div class="focus-options" id="focus-options" hidden>
+                  <div class="focus-controls-row">
                     <div class="focus-control-field">
-                      <span class="micro-label">Blocking</span>
-                      <div class="segmented-control" role="group" aria-label="Focus blocking mode">
-                        <button type="button" class="seg-btn selected" id="focus-mode-blocklist" aria-pressed="true">Block list</button>
-                        <button type="button" class="seg-btn" id="focus-mode-allowlist" aria-pressed="false">Allowlist</button>
+                      <label for="focus-preset-select" class="micro-label">Preset</label>
+                      <div id="focus-preset-select" class="custom-select"></div>
+                    </div>
+                    <div class="focus-control-field">
+                      <span class="micro-label">Type</span>
+                      <div class="segmented-control" role="group" aria-label="Focus timer type">
+                        <button type="button" class="seg-btn selected" id="focus-kind-timer" aria-pressed="true">Timer</button>
+                        <button type="button" class="seg-btn" id="focus-kind-pomodoro" aria-pressed="false">Pomodoro</button>
                       </div>
                     </div>
                   </div>
-                  <div class="focus-allowlist-wrap" id="focus-allowlist-wrap" hidden>
-                    <label class="focus-field-label" for="focus-allowlist-input">
-                      <span class="micro-label">Allowed websites</span>
-                    </label>
-                    <input type="text" id="focus-allowlist-input" placeholder="docs.python.org, scholar.google.com">
+                  <div class="focus-control-field">
+                    <span class="micro-label">Blocking</span>
+                    <div class="segmented-control" role="group" aria-label="Focus blocking mode">
+                      <button type="button" class="seg-btn selected" id="focus-mode-blocklist" aria-pressed="true">Block list</button>
+                      <button type="button" class="seg-btn" id="focus-mode-allowlist" aria-pressed="false">Allowlist</button>
+                    </div>
                   </div>
-                  <div class="focus-start-row">
-                    <input type="text" id="focus-label-input" placeholder="Label (optional)" aria-label="Focus session label">
-                    <button type="button" class="primary" id="focus-start-btn">Start focus</button>
+                <div class="focus-allowlist-wrap" id="focus-allowlist-wrap" hidden>
+                  <label class="focus-field-label" for="focus-allowlist-input">
+                    <span class="micro-label">Allowed websites</span>
+                  </label>
+                  <input type="text" id="focus-allowlist-input" placeholder="docs.python.org, scholar.google.com">
+                </div>
+                  <input type="text" id="focus-label-input" placeholder="Label (optional)" aria-label="Focus session label">
                   </div>
                 </div>
               </div>
@@ -356,15 +370,6 @@
                 <ul class="focus-history-list" id="focus-history-list"></ul>
               </div>
               <div id="focus-status" class="status"></div>
-            </section>
-
-            <section class="card today-card" id="today-card" data-section="today">
-              <div class="card-head">
-                <h2>Time today</h2>
-              </div>
-              <ul class="today-targets" id="today-targets"></ul>
-              <p class="today-quiet" id="today-quiet" hidden></p>
-              <div id="today-stepdown-nudges" class="stepdown-nudges" hidden></div>
             </section>
 
             <section class="card streak-card" id="streak-line" data-section="today" hidden>
@@ -401,7 +406,7 @@
 
             <section class="card history-card" id="usage-log-card" data-section="today">
               <div class="card-head">
-                <h2>Time spent</h2>
+                <h2>Last 30 days</h2>
               </div>
               <div id="usage-log-access" hidden></div>
               <p id="usage-total" class="usage-total" hidden></p>
