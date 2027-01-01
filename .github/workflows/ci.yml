@@ -195,7 +195,7 @@ jobs:
   # that possible on a runner with no certificates.
   apple:
     name: Apple compiles
-    runs-on: macos-15
+    runs-on: xcode-27
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -204,6 +204,17 @@ jobs:
         uses: maxim-lobanov/setup-xcode@ed7a3b1fda3918c0306d1b724322adc0b8cc0a90 # v1.7.0
         with:
           xcode-version: latest-stable
+
+      - name: Require the iOS 27 SDK (ITMS-90725)
+        # App Store Connect refuses iOS uploads built with an SDK older than
+        # iOS 27 from April 2027. Fail here rather than at upload time.
+        run: |
+          sdk="$(xcrun --sdk iphoneos --show-sdk-version)"
+          echo "$(xcodebuild -version | head -1), iOS SDK $sdk"
+          if [ "${sdk%%.*}" -lt 27 ]; then
+            echo "::error::iOS SDK $sdk is older than 27; App Store Connect rejects it from April 2027 (ITMS-90725). Use runs-on: xcode-27."
+            exit 1
+          fi
 
       - name: Build macOS target
         run: |
@@ -233,3 +244,36 @@ jobs:
             CODE_SIGN_IDENTITY="" \
             -quiet \
             build
+
+      # Compiling is not enough for a new SDK: a life-cycle mistake only shows
+      # when the app starts.
+      - name: Launch the iOS and macOS apps
+        run: |
+          app="build/ci-ios/Build/Products/Debug-iphonesimulator/Intention Safari.app"
+          [ -d "$app" ] || app="$(find build/ci-ios/Build/Products/Debug-iphonesimulator -maxdepth 1 -name '*.app' | head -1)"
+          id="$(plutil -extract CFBundleIdentifier raw "$app/Info.plist")"
+          echo "iOS $id built with $(plutil -extract DTSDKName raw "$app/Info.plist")"
+          device=$(xcrun simctl list devices available -j | jq -r '[.devices | to_entries[] | select(.key | test("iOS-27")) | .value[] | select(.name | startswith("iPhone"))][0].udid')
+          xcrun simctl bootstatus "$device" -b
+          xcrun simctl install "$device" "$app"
+          xcrun simctl launch "$device" "$id"
+          sleep 25
+          mkdir -p launch
+          xcrun simctl io "$device" screenshot launch/ios.png
+          xcrun simctl spawn "$device" launchctl list | grep "$id" | awk '$1 != "-"' | grep -q . \
+            || { echo "::error::The iOS app is not running 25 seconds after launch."; exit 1; }
+
+          mac="$(find build/ci-macos/Build/Products/Debug -maxdepth 1 -name '*.app' | head -1)"
+          "$mac/Contents/MacOS/$(plutil -extract CFBundleExecutable raw "$mac/Contents/Info.plist")" &
+          pid=$!
+          sleep 20
+          screencapture -x launch/macos.png || true
+          kill -0 "$pid" || { echo "::error::The macOS app exited within 20 seconds."; exit 1; }
+          kill "$pid"
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: apple-launch
+          path: launch
+          retention-days: 7

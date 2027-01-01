@@ -23,7 +23,7 @@ concurrency:
 
 jobs:
   build:
-    runs-on: macos-15
+    runs-on: xcode-27
     timeout-minutes: 60
     environment: release
     steps:
@@ -63,6 +63,17 @@ jobs:
         uses: maxim-lobanov/setup-xcode@ed7a3b1fda3918c0306d1b724322adc0b8cc0a90 # v1.7.0
         with:
           xcode-version: latest-stable
+
+      - name: Require the iOS 27 SDK (ITMS-90725)
+        # App Store Connect refuses iOS uploads built with an SDK older than
+        # iOS 27 from April 2027. Fail here rather than at upload time.
+        run: |
+          sdk="$(xcrun --sdk iphoneos --show-sdk-version)"
+          echo "$(xcodebuild -version | head -1), iOS SDK $sdk"
+          if [ "${sdk%%.*}" -lt 27 ]; then
+            echo "::error::iOS SDK $sdk is older than 27; App Store Connect rejects it from April 2027 (ITMS-90725). Use runs-on: xcode-27."
+            exit 1
+          fi
 
       - name: Load match-certs SSH key
         uses: webfactory/ssh-agent@dc588b651fe13675774614f8e6a936a468676387 # v0.9.0
