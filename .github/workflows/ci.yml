@@ -244,3 +244,36 @@ jobs:
             CODE_SIGN_IDENTITY="" \
             -quiet \
             build
+
+      # Compiling is not enough for a new SDK: a life-cycle mistake only shows
+      # when the app starts.
+      - name: Launch the iOS and macOS apps
+        run: |
+          app="build/ci-ios/Build/Products/Debug-iphonesimulator/Intention Safari.app"
+          [ -d "$app" ] || app="$(find build/ci-ios/Build/Products/Debug-iphonesimulator -maxdepth 1 -name '*.app' | head -1)"
+          id="$(plutil -extract CFBundleIdentifier raw "$app/Info.plist")"
+          echo "iOS $id built with $(plutil -extract DTSDKName raw "$app/Info.plist")"
+          device=$(xcrun simctl list devices available -j | jq -r '[.devices | to_entries[] | select(.key | test("iOS-27")) | .value[] | select(.name | startswith("iPhone"))][0].udid')
+          xcrun simctl bootstatus "$device" -b
+          xcrun simctl install "$device" "$app"
+          xcrun simctl launch "$device" "$id"
+          sleep 25
+          mkdir -p launch
+          xcrun simctl io "$device" screenshot launch/ios.png
+          xcrun simctl spawn "$device" launchctl list | grep "$id" | awk '$1 != "-"' | grep -q . \
+            || { echo "::error::The iOS app is not running 25 seconds after launch."; exit 1; }
+
+          mac="$(find build/ci-macos/Build/Products/Debug -maxdepth 1 -name '*.app' | head -1)"
+          "$mac/Contents/MacOS/$(plutil -extract CFBundleExecutable raw "$mac/Contents/Info.plist")" &
+          pid=$!
+          sleep 20
+          screencapture -x launch/macos.png || true
+          kill -0 "$pid" || { echo "::error::The macOS app exited within 20 seconds."; exit 1; }
+          kill "$pid"
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: apple-launch
+          path: launch
+          retention-days: 7
