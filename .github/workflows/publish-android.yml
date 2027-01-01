@@ -147,13 +147,12 @@ jobs:
           bundler-cache: true
           working-directory: Intention Apple
 
-      # Always changesNotSentForReview, with no retry that drops it (fastlane has
-      # its own, on by default, hence rescue_...:false). Without the
-      # flag Play sends EVERY saved change on the app for public review, not just
-      # this build: store text, declarations and all. When no review is open Play
-      # may refuse the flag ("Changes are sent for review automatically"); the
-      # run then fails and nothing is committed. Upload that build by hand, or
-      # turn on managed publishing, rather than letting a merge submit the app.
+      # Asks Play not to send anything for review. Play rejects that request
+      # outright when it is sending changes for review automatically, so for
+      # this internal build only, fastlane retries without it
+      # (rescue_...:true). The retry can send other saved changes to review;
+      # Managed publishing is on in the Play console, so nothing approved goes
+      # public until someone presses Publish. Keep it on.
       - name: Upload & publish to Google Play
         if: steps.check.outputs.configured == 'true'
         env:
@@ -174,7 +173,7 @@ jobs:
             track:internal \
             release_status:completed \
             changes_not_sent_for_review:true \
-            rescue_changes_not_sent_for_review:false \
+            rescue_changes_not_sent_for_review:true \
             skip_upload_apk:true \
             skip_upload_metadata:true \
             skip_upload_images:true \
