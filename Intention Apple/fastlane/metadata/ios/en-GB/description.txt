@@ -19,4 +19,4 @@ SEE WHERE THE TIME GOES
 The Today view shows how your time on blocked websites adds up. While an app pass is running, a Live Activity can show the time left.
 
 PRIVACY
-There is no account. Your settings and history are saved on your device, and Intention does not sync them. When you open a chat with the coach, your messages and what it needs to reply, such as the site, your reasons, your time there and your earlier conversations, are sent to an AI service.
+No account is needed. Your settings, usage history and reasons are saved on your device. If you sign in, your blocked list and rules are synced between your devices; your history and chats are not. When you open a chat with the coach, your messages and what it needs to reply, such as the site, your reasons, your time there and your earlier conversations, are sent to an AI service.
