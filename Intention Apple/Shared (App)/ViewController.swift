@@ -85,7 +85,6 @@ class ViewController: PlatformViewController, WKNavigationDelegate, WKScriptMess
         // explicitly or options.html never gets a real, correctly-sized
         // viewport (on iOS) or stops following the window as it resizes (on
         // the Mac).
-        self.webView.translatesAutoresizingMaskIntoConstraints = false
         NSLayoutConstraint.activate([
             self.webView.topAnchor.constraint(equalTo: view.topAnchor),
             self.webView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
@@ -123,6 +122,11 @@ class ViewController: PlatformViewController, WKNavigationDelegate, WKScriptMess
         self.webView.isOpaque = false
         self.webView.backgroundColor = .clear
         self.webView.scrollView.backgroundColor = .clear
+        // The page paints its own solid status bar strip (options.css), so
+        // the system must not blur what scrolls up there.
+        if #available(iOS 26.0, *) {
+            self.webView.scrollView.topEdgeEffect.isHidden = true
+        }
         setUpLaunchPlaceholder()
         self.webView.scrollView.isScrollEnabled = true
         setUpExtensionBanner()

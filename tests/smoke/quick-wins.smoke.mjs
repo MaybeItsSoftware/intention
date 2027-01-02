@@ -165,18 +165,24 @@ async function main() {
       /^intention-usage-\d{4}-\d\d-\d\d\.csv$/.test(download.suggestedFilename()) && csv.includes(`${day},localhost,14,1,0,0,0,0`), csv);
     await shot(settings, 'settings-usage-csv', settings.locator('#usage-log-card'));
 
-    // The profile button, top right on every section.
+    // Account is the first card of Settings, reached via the Settings tab.
     for (const width of [390, 1180]) {
       await settings.setViewportSize({ width, height: 800 });
       await settings.click('[data-section-tab="today"]');
-      await settings.waitForSelector('#account-btn:not([hidden])');
-      await settings.click('#account-btn');
+      await settings.evaluate(() => window.scrollTo(0, 0));
+      await settings.click('[data-section-tab="settings"]');
       const landed = await until(() => settings.evaluate(() => {
-        const r = document.getElementById('account-card').getBoundingClientRect();
-        return activeSettingsSection === 'settings' && r.top >= 0 && r.top < innerHeight - 100
-          && document.activeElement.id === 'account-title';
+        const card = document.getElementById('account-card');
+        if (!card || card.hidden) return false;
+        const firstSettingsCard = [...document.querySelectorAll('.settings-grid > [data-section="settings"]')]
+          .find(el => !el.hidden);
+        const r = card.getBoundingClientRect();
+        return activeSettingsSection === 'settings'
+          && !document.getElementById('account-btn')
+          && firstSettingsCard === card
+          && r.top >= 0 && r.top < innerHeight - 100;
       }));
-      record(`the profile button opens the account section at ${width}px`, !!landed);
+      record(`Settings tab opens with Account first at ${width}px`, !!landed);
     }
 
     await settings.evaluate(() => setSettingsSection('intentions'));
