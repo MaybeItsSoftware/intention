@@ -8,4 +8,4 @@ A visit starts with a reason. That reason stays visible in the floating window w
 
 The Today view adds up time on your blocked sites, shows a breakdown by website and recent day, and uses familiar site marks. You can also allow specific subreddits or posts while leaving the rest of Reddit behind the gate.
 
-Your settings, reasons, and usage history are stored locally. AI coaching uses your own API key, configured under AI access in Settings.
+No account is needed. Your settings, usage history and reasons are saved on your device. If you sign in, your blocked list and rules are synced between your devices; your history and chats are not. AI coaching uses your own API key, configured under AI access in Settings.

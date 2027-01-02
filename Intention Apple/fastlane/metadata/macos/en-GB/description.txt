@@ -6,4 +6,4 @@ The Today view shows how your time adds up by website and, where the device perm
 
 You can keep most of Reddit behind the gate while allowing a particular subreddit or post. The coach can also remember what you are working on, through the conversations you choose to have, and help you return to it.
 
-Coaching credit can be purchased in the app. It is spent only when you message the AI coach and does not expire. Your settings, usage history, and reasons stay on your device.
+Coaching credit can be purchased in the app. It is spent only when you message the AI coach and does not expire. No account is needed. Your settings, usage history and reasons are saved on your device. If you sign in, your blocked list and rules are synced between your devices; your history and chats are not.
